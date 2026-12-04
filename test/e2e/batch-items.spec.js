@@ -42,6 +42,9 @@ test('batch add from JSON previews, edits, and creates a category batch', async 
   const draft = number => dialog.getByRole('region', { name: `Proposed item ${number}` });
   await expect(draft(1).getByLabel('Name *')).toHaveValue(router);
   await expect(draft(3).getByLabel('Name *')).toHaveValue(spare);
+  // A valid draft starts folded; its fields open with Details.
+  await expect(draft(1).getByLabel('Brand')).toBeHidden();
+  await draft(1).getByRole('button', { name: 'Details of proposed item 1' }).click();
   await expect(draft(1).getByRole('checkbox', { name: 'New', exact: true })).toBeChecked();
   await expect(draft(2).getByRole('checkbox', { name: 'New', exact: true })).not.toBeChecked();
   // The preview can change the flag before anything is created.

@@ -2,7 +2,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { closeDatabase, databasePath, dataDir, db, openDatabase } from './db.js';
+import { closeDatabase, databaseGeneration, databasePath, dataDir, db, openDatabase } from './db.js';
 import { BulkReplaceRepository } from './repositories/bulkReplaceRepository.js';
 import { CategoryRepository } from './repositories/categoryRepository.js';
 import { ChecklistRepository } from './repositories/checklistRepository.js';
@@ -61,7 +61,8 @@ import { UpdateService } from './services/updateService.js';
 import { UrlImportAiService } from './services/urlImportAiService.js';
 import { UrlImportService } from './services/urlImportService.js';
 import { errorHandler, maintenanceGuard } from './http/errorHandler.js';
-import { createImageUpload, createRestoreUpload } from './http/uploads.js';
+import { createBatchItemUpload, createImageUpload, createRestoreUpload } from './http/uploads.js';
+import { verifyImage } from './integrations/imageVerifier.js';
 import { createAiRoutes } from './routes/aiRoutes.js';
 import { createBackupRoutes } from './routes/backupRoutes.js';
 import { createCapabilityRoutes } from './routes/capabilityRoutes.js';
@@ -110,7 +111,7 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   const maintenance = new DatabaseMaintenance({
     db,
     // The connection lifecycle of the active database, which a restore or reset replaces as a whole.
-    database: { path: databasePath, close: closeDatabase, open: openDatabase },
+    database: { path: databasePath, close: closeDatabase, open: openDatabase, generation: databaseGeneration },
     dataDir
   });
   const staging = new RestoreStagingStore({ stagingDir, tokenTtlMs });
@@ -145,7 +146,9 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   const categoryService = new CategoryService(categoryRepository);
   const customFieldService = new CustomFieldService(customFieldRepository, categoryService);
   const itemHistoryService = new ItemHistoryService({ itemHistoryRepository });
-  const itemService = new ItemService({ itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService });
+  const itemService = new ItemService({
+    itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService, imageVerifier: verifyImage, writeGate: maintenance
+  });
   const itemTransferService = new ItemTransferService({ itemRepository, itemHistoryRepository, itemHistoryService });
   const itemLifecycleService = new ItemLifecycleService({ itemRepository, itemService, itemHistoryService });
   const bulkReplaceService = new BulkReplaceService({ bulkReplaceRepository, itemHistoryService });
@@ -212,7 +215,7 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   app.use(createDashboardRoutes({ dashboardService }));
   app.use(createDatabaseMetadataRoutes({ databaseMetadataService }));
   app.use(createFieldRoutes({ customFieldService, aiFieldService }));
-  app.use(createItemRoutes({ itemService, bulkReplaceService, itemTransferService, itemLifecycleService }));
+  app.use(createItemRoutes({ itemService, bulkReplaceService, itemTransferService, itemLifecycleService, batchItemUpload: createBatchItemUpload() }));
   app.use(createUrlImportRoutes({ urlImportService, urlImportAiService }));
   app.use(createItemTemplateRoutes({ itemTemplateService }));
   app.use(createChecklistRoutes({ checklistService, checklistRunService }));

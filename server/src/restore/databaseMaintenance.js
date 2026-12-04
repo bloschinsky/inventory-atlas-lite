@@ -44,6 +44,24 @@ export class DatabaseMaintenance {
     if (this.operation) throw conflict('DATABASE_OPERATION_RUNNING');
   }
 
+  /*
+    The write gate of a request that awaits between its checks and its transaction (a batch with
+    photos decodes them first). `writeTicket()` is taken before the wait; `assertWriteTicket()` runs
+    right before the synchronous transaction, so nothing can interleave between it and the write. It
+    refuses while a replacement runs, which may already have taken its safety backup, and when the
+    active database was replaced during the wait, so a write never lands in a database it was not
+    checked against.
+  */
+  writeTicket() {
+    if (this.isMaintenance()) throw unavailable('DATABASE_MAINTENANCE');
+    return this.database.generation();
+  }
+
+  assertWriteTicket(ticket) {
+    if (this.isMaintenance()) throw unavailable('DATABASE_MAINTENANCE');
+    if (this.database.generation() !== ticket) throw unavailable('DATABASE_REPLACED');
+  }
+
   acquire(operation) {
     this.assertIdle();
     this.operation = operation;

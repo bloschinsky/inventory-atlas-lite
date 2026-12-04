@@ -525,16 +525,36 @@ audits, and deleting the container keeps its audits readable.
 4. Press **Preview**. Nothing is saved yet. A document that cannot be read — invalid JSON, a
    different `category`, an unsupported property, an unknown custom field, more than 100 items — is
    reported as one message and stays in the editor for correction.
-5. Review the item cards. Every value can be edited in place, and problems such as a missing name, a
-   non-numeric number field, an invalid date, or an unknown currency are shown under the affected
-   control. Press **Remove** to drop an item from the batch. **Edit JSON** goes back to the pasted
-   text.
+5. Review the item cards. An item without problems starts folded to its name and photos; press
+   **Details** (or **Expand all**) to see its fields. An item that needs attention starts open and is
+   marked **Needs attention**. Every value can be edited in place, and problems such as a missing
+   name, a non-numeric number field, an invalid date, or an unknown currency are shown under the
+   affected control. Each card has an optional **Photos** section: press **Add photos** to choose
+   images (on a phone, also from the photo library), **Take photo** to use the camera where the
+   browser offers it, drag image files from the desktop onto the card, or paste a copied image while
+   the card's **Photos** area or one of its buttons has focus. Pasting text into a field stays a text
+   paste. Up to 10 photos per item, 15 MB and 100 megapixels each, and at most 100 photos and 150 MB
+   per batch; complete JPEG, PNG, WebP, and GIF images only. Use the arrows to reorder, the star to make a photo the **Cover**, the
+   replace button to swap a photo for another file, and the trash button to remove it. The summary
+   counts the items with photos, for example *7 of 10 with photos*; items without photos are fine.
+   Press **Remove** to drop an item and its photos from the batch. **Edit JSON** goes back to the
+   pasted text. When you preview it again, photos stay with an item whose entry in the JSON is
+   unchanged, wherever it moved. If an item changed but kept its unique name, the preview asks whether
+   it is the same item before its photos follow it. Photos of a renamed or removed item, of items
+   that cannot be told apart, or of another category are discarded only after you confirm — a photo
+   is never moved to a different item without your choice.
 6. Press **Create N Items**. The button stays disabled while any item still has a problem. The whole
-   batch is created at once: if anything fails, no item is created. The list then shows the category
-   and a message with the number of created items. **Cancel** or `Escape` discards the draft.
+   batch, photos included, is created at once: if anything fails, no item and no photo is created,
+   and the drafts and photos stay in the dialog so you can fix the problem and try again. While it is
+   being created, the dialog cannot be closed or changed. If the connection breaks before the server
+   answers, or the server reports an unexpected error, the dialog says that the batch may have been
+   created: open the Items list in a new tab
+   and check before you confirm another try, so the batch is not created twice. The list then shows
+   the category, each item with its cover, and a message with the number of created items.
+   **Cancel** or `Escape` discards the draft and its photos.
 
-The document cannot contain IDs, UUIDs, photos, or a containing item. Add photos and **Stored inside**
-afterwards through each item's **Edit** form.
+The document cannot contain IDs, UUIDs, photos, or a containing item: photos are added in the
+preview, and **Stored inside** afterwards through each item's **Edit** form.
 
 ### Create an item from a photo or a description with AI
 
@@ -1588,7 +1608,8 @@ backup, and keep the copies on a different machine than the server.
 - Restore replaces the whole inventory from a full SQLite backup. There is no merge, no selective
   restore of single items or categories, and no CSV import or any export.
 - **Batch Add from JSON** only creates new items, at most 100 per batch, in one existing category.
-  It never creates categories or fields, updates existing items, or imports photos.
+  It never creates categories or fields or updates existing items. Its photos come from this device
+  only, never from addresses or Base64 text in the JSON.
 - Restoring a backup or resetting the inventory replaces or removes all current data. Only
   administrators can do it, after confirming their password; the typed confirmation and the
   single-use token guard against accidents. Accounts, sessions, and API tokens are never part of a

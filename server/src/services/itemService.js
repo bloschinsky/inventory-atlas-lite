@@ -1,6 +1,7 @@
 import { httpError } from '../httpError.js';
 import { errorBody } from '../../../shared/appError.js';
 import { itemImportRequestBody, readItemImportDocument } from '../../../shared/itemImport.js';
+import { readBatchPhotos, verifyBatchPhotos } from '../../../shared/batchPhotos.js';
 import { isCustomColumnKey } from '../../../shared/itemColumns.js';
 import { buildItemColumns } from './itemColumns.js';
 import { readFieldValues, readItemDetails, requiredText, validateIsNew, validateSourceUrl } from '../../../shared/itemValidation.js';
@@ -75,8 +76,12 @@ const listedItemResponse = row => {
 export const MAX_LABELS_PER_PRINT = 500;
 
 export class ItemService {
-  constructor({ itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService }) {
+  // `imageVerifier(buffer, type)` decodes uploaded batch photos; see shared/batchPhotos.js. `writeGate`
+  // (DatabaseMaintenance on the server, absent in the demo) keeps that wait from crossing a restore or reset.
+  constructor({ itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService, imageVerifier, writeGate }) {
     this.items = itemRepository;
+    this.imageVerifier = imageVerifier;
+    this.writeGate = writeGate;
     this.history = itemHistoryService;
     this.fields = customFieldRepository;
     this.photos = itemPhotoRepository;
@@ -383,26 +388,61 @@ export class ItemService {
     Every item then goes through the regular create rules inside one transaction, so a single
     refusal or failure leaves the database exactly as it was.
   */
-  createBatch(body) {
+  readBatch(body) {
     const category = this.categories.findById(Number.parseInt(body?.categoryId));
     if (!category) throw httpError(400, 'CATEGORY_REQUIRED');
     const fields = this.fields.listByCategory(category.id);
-    let drafts;
     try {
-      drafts = readItemImportDocument(body.document, { categoryName: category.name, fields });
+      return { category, fields, drafts: readItemImportDocument(body.document, { categoryName: category.name, fields }) };
     } catch (error) {
       throw error.status ? error : httpError(400, 'INVALID_REQUEST');
     }
-    const ids = this.items.transaction(() => drafts.map((draft, index) => {
+  }
+
+  // A batch without photos: the JSON request. It has no files, so a photo manifest that lists any
+  // (or is malformed) is refused rather than ignored; an absent or empty one is the plain batch.
+  createBatch(body) {
+    const batch = this.readBatch(body);
+    return this.writeBatch(batch, readBatchPhotos(body.photos, [], batch.drafts.length));
+  }
+
+  /*
+    A batch with photos: the uploaded `files` of a multipart request, mapped to the items by
+    `body.photos` (shared/batchPhotos.js). The mapping is checked and every photo is decoded by the
+    injected `imageVerifier` before anything is written; the photos are then stored in the batch's
+    transaction in their submitted order, so the first photo of an item is its cover.
+
+    Decoding awaits, so the database may change meanwhile. After it, with nothing awaited until the
+    transaction ends, the write gate refuses if a restore or reset ran or is running, and the
+    document is read again against the category and fields as they are now: a renamed or deleted
+    category or field refuses the batch instead of writing values checked against old names.
+  */
+  async createBatchWithPhotos(body, files) {
+    const ticket = this.writeGate?.writeTicket();
+    const { drafts } = this.readBatch(body);
+    const photos = readBatchPhotos(body.photos, files, drafts.length);
+    await verifyBatchPhotos(photos, this.imageVerifier);
+    this.writeGate?.assertWriteTicket(ticket);
+    return this.writeBatch(this.readBatch(body), photos);
+  }
+
+  /*
+    The response, each item with its photo metadata, is built inside the transaction too: once it
+    commits, nothing is left that could fail and report an error for a batch that was created.
+  */
+  writeBatch({ category, fields, drafts }, photos) {
+    return this.items.transaction(() => drafts.map((draft, index) => {
+      let itemId;
       try {
-        return this.insertItem(itemImportRequestBody(draft, category.id, fields));
+        itemId = this.insertItem(itemImportRequestBody(draft, category.id, fields));
       } catch (error) {
         // The refusal of one draft names its position; the original reason travels as a nested error.
         if (error.code && error.status) throw httpError(error.status, 'BATCH_ITEM_INVALID', { index: index + 1, reason: errorBody(error) });
         throw error;
       }
-    }));
-    return ids.map(id => this.present(this.items.findDetailed(id)));
+      if (photos[index].length) this.photos.insertMany(itemId, photos[index]);
+      return itemId;
+    }).map(id => ({ ...this.present(this.items.findDetailed(id)), photos: this.photos.listMetadata(id) })));
   }
 
   update(id, body) {

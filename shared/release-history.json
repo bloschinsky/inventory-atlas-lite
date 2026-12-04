@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.75.0",
+    "date": "2026-12-04",
+    "changes": [
+      "Batch Add from JSON can now create items with their photos. Every proposed item has an optional Photos section: choose images, take a photo on a phone, drag files from the desktop onto the item, or paste a copied image. Reorder them, make one the cover, replace or remove a photo, and see how many items have photos before you create the batch.",
+      "Items, their fields, and their photos are created together in one step: if anything is refused, nothing is created, and the drafts and photos stay in the dialog to fix and try again. If the connection breaks before the server answers, or the server reports an unexpected error, the dialog asks you to check the Items list before trying again, so a batch is never created twice by accident.",
+      "Proposed items without problems now start folded to their name and photos, so a long batch is quick to check; Details, Expand all, and Collapse all open the fields, and items that need attention stay open.",
+      "Photos stay with their item when another item is removed or moved and while fields are edited. When the JSON is edited and previewed again, photos follow only an item whose entry is unchanged; for an item that changed but kept its unique name, you confirm first, and photos are never handed to another item or category without your choice. Up to 10 photos per item, 15 MB and 100 megapixels each, and 100 photos or 150 MB per batch.",
+      "Every photo is checked to be a complete JPEG, PNG, WebP, or GIF image before anything is created; a truncated, damaged, or disguised file is refused with the item and file it belongs to.",
+      "A reverse proxy in front of Inventory Atlas must accept request bodies of up to 152 MB for the largest batch with photos."
+    ]
+  },
+  {
     "version": "0.74.7",
     "date": "2026-12-04",
     "changes": [

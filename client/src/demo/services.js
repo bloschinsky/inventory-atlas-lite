@@ -23,6 +23,7 @@ import { ItemService } from '../../../server/src/services/itemService.js';
 import { ItemTransferService } from '../../../server/src/services/itemTransferService.js';
 import { ItemTemplateService } from '../../../server/src/services/itemTemplateService.js';
 import { PhotoService } from '../../../server/src/services/photoService.js';
+import { verifyImageInBrowser } from './imageVerifier.js';
 import { openDemoDatabase } from './sqlite.js';
 
 /*
@@ -43,7 +44,9 @@ export function createDemoServices(SQL) {
   const itemHistoryRepository = new ItemHistoryRepository(db);
   const categoryService = new CategoryService(categoryRepository);
   const itemHistoryService = new ItemHistoryService({ itemHistoryRepository });
-  const itemService = new ItemService({ itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService });
+  const itemService = new ItemService({
+    itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService, imageVerifier: verifyImageInBrowser
+  });
 
   return {
     db,

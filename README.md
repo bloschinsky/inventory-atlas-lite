@@ -236,7 +236,8 @@ proxy, set `ATLAS_TRUST_PROXY` to the proxy's address (`loopback` for a proxy on
 addresses and CIDR ranges separated by commas); only then are its `X-Forwarded-Proto`,
 `X-Forwarded-For`, and `X-Forwarded-Host` headers believed. The proxy must pass the original `Host`
 header (or `X-Forwarded-Host`). `true` and hop counts are refused, so a client can never claim HTTPS
-or another address by sending those headers itself.
+or another address by sending those headers itself. The proxy must also accept request bodies of up to 152 MB, the largest
+Batch Add from JSON with photos (for example `client_max_body_size 160m;` in nginx).
 
 **API tokens.** **Settings → Security & Access → API Access** creates named tokens for scripts:
 `inventory:read` (the default) or `items:write` (item changes as well), with an optional expiry. Send
