@@ -55,7 +55,8 @@ export async function seedScenarioInventory(request) {
   const loan = await request(`/api/items/${flash.id}/transfers`, json('POST', { recipient: 'Synthetic friend', transferred_at: '2026-03-01T10:00:00.000Z' }));
   await request(`/api/items/${flash.id}/transfers/${loan.id}/return`, json('POST', { returned_at: '2026-03-15T18:00:00.000Z' }));
   const tripod = await item({ name: 'Travel tripod', category_id: accessories.id, location: 'Hall closet' });
-  await request(`/api/items/${tripod.id}/transfers`, json('POST', { recipient: 'Synthetic neighbour', expected_return_on: '2026-12-01' }));
+  // A fixed start: a loan started now would be refused once the fixed due date has passed.
+  await request(`/api/items/${tripod.id}/transfers`, json('POST', { recipient: 'Synthetic neighbour', transferred_at: '2026-11-20T10:00:00.000Z', expected_return_on: '2026-12-01' }));
   const kit = await item({ name: 'Lens cleaning kit', category_id: accessories.id, parent_item_id: caseItem.id, description: INJECTION });
 
   const items = { cabinet, caseItem, fm2, fm2Spare, f3, z6, zenit, drill, lensCap, flash, tripod, kit };
