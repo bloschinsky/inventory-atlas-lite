@@ -156,7 +156,10 @@ service.
 ## Request contract
 
 - `POST /api/items/batch` with `Content-Type: application/json` takes `{ "categoryId": 3, "document": { … } }`
-  exactly as before. The client still sends this form when no draft has a photo.
+  exactly as before. The client still sends this form when no draft has a photo. A JSON request
+  carries no files, so a `photos` manifest that lists any is refused (`BATCH_PHOTO_MISSING`) and a
+  malformed one is `BATCH_PHOTOS_MANIFEST_INVALID`, rather than creating the items without them; an
+  absent or empty manifest is the plain batch.
 - With photos it is `multipart/form-data`: one text field `request` holding the JSON of
   `{ "categoryId", "document", "photos" }`, and one file part per photo, whose field name is that
   photo's opaque key. `photos` is the manifest:
@@ -185,6 +188,15 @@ service.
   thumbnail with `failOn: 'truncated'` (JPEG shrinks while it is read), so truncated, corrupt, or
   spoofed data is refused (`BATCH_PHOTO_NOT_IMAGE`) without holding the full bitmap. Every refusal
   names the item and the file, and it comes before the transaction starts.
+- **Decoding never crosses a database change.** The maintenance guard only sees the request arrive,
+  and decoding awaits. `createBatchWithPhotos` therefore takes a write ticket from
+  `DatabaseMaintenance` (the connection generation, which `server/src/db.js` advances whenever it
+  opens a new connection) before decoding. After decoding, with nothing awaited until the transaction
+  ends, it checks the ticket: a restore or reset that is running — and may already have taken its
+  safety backup — is `503 DATABASE_MAINTENANCE`, and one that replaced the database meanwhile is
+  `503 DATABASE_REPLACED`. It then reads the document again against the category and fields as
+  they are now, so a category or custom field renamed, deleted, or retyped during decoding refuses
+  the batch. These answers are definite: nothing was written.
 - **Resource bounds.** `createBatchItemUpload` (`server/src/http/uploads.js`) refuses a multipart
   request without a `Content-Length` (`411`) or one longer than 150 MB plus 2 MB for the document
   (`413 BATCH_PHOTOS_TOO_LARGE`) before reading its body. Multer then keeps the files in memory with
@@ -217,7 +229,8 @@ service.
     resolving custom field names to their IDs.
 - `POST /api/items/batch` takes `{ "categoryId": 3, "document": { … } }` and answers `201` with the
   created items in document order. `ItemService.createBatch` (JSON) and `createBatchWithPhotos`
-  (multipart, which first maps and decodes the photos) share `readBatch` and `writeBatch`.
+  (multipart, which first maps and decodes the photos, then checks its write ticket and reads the
+  document again) share `readBatch` and `writeBatch`.
   `readBatch` resolves the category, re-reads the
   document against the category's current fields rather than trusting the client, and `writeBatch`
   creates every item through the same `insertItem` path as `POST /api/items` — `readAttributes`, UUID
@@ -276,8 +289,11 @@ service.
   oversized images and invalid items that write nothing; a photo insert, and reading the answer,
   that fail after every write and leave no item, photo, or field value; and the HTTP contract over a
   real server: refusals (a truncated JPEG included), a mixed batch, the stored bytes and type, the
-  viewer's `403`, the unchanged JSON request, the photo order in a downloaded backup, and the covers
-  after a restart.
+  viewer's `403`, the unchanged JSON request and the refused JSON request with a manifest, the photo
+  order in a downloaded backup, and the covers after a restart. A verifier that waits for the test to
+  release it makes a restore still running, a reset that finished, and a category rename, field
+  rename, and field type change happen exactly during decoding; each refuses and writes nothing,
+  and the unchanged batch is then created.
 - `test/e2e/batch-item-photos.spec.js` — chosen, dropped, and pasted photos reaching only their own
   card, a text paste left alone, Make cover, Replace, removing the middle draft, Edit JSON with the
   same and with a renamed item (warning, Keep editing), a single create request and the created

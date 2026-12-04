@@ -30,6 +30,8 @@ const openConnection = () => {
 };
 
 let connection = openConnection();
+// Counts the connections opened in this process: a restore, reset, or rollback opens a new one.
+let generation = 1;
 
 /*
   Restoring a backup replaces the database file, so no module may hold the connection object itself.
@@ -45,6 +47,7 @@ export const db = new Proxy({}, {
 });
 
 export const isDatabaseOpen = () => connection.open;
+export const databaseGeneration = () => generation;
 
 export const closeDatabase = () => {
   if (!connection.open) return;
@@ -56,5 +59,6 @@ export const closeDatabase = () => {
 export const openDatabase = () => {
   if (connection.open) return connection;
   connection = openConnection();
+  generation += 1;
   return connection;
 };

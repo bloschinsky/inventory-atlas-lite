@@ -1869,6 +1869,7 @@
     "CLOUD_UPLOAD_NOT_CONFIRMED": "{provider} did not confirm the upload.",
     "CLOUD_UPLOAD_NOT_STARTED": "{provider} did not start the upload.",
     "DATABASE_MAINTENANCE": "The database is being restored or reset. Try again in a moment.",
+    "DATABASE_REPLACED": "The database was restored or reset while this request was being checked. Nothing was saved; reload the page and try again.",
     "DATABASE_METADATA_MISSING": "The database information record is missing. Restart the application to recreate it.",
     "DATABASE_NAME_INVALID": "Database name cannot contain control characters.",
     "DATABASE_NAME_REQUIRED": "Database name is required.",

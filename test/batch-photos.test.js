@@ -27,6 +27,7 @@ const { ItemHistoryService } = await import('../server/src/services/itemHistoryS
 const { CategoryService } = await import('../server/src/services/categoryService.js');
 const { ItemService } = await import('../server/src/services/itemService.js');
 const { verifyImage } = await import('../server/src/integrations/imageVerifier.js');
+const { DatabaseMaintenance } = await import('../server/src/restore/databaseMaintenance.js');
 
 const JPEG = readFileSync('test/fixtures/sound-blaster-audigy-ls-on-bubble-wrap.jpg');
 // Small, complete images of the other three types; every one of them really decodes.
@@ -269,6 +270,69 @@ test('a refused or failing batch with photos writes no item and no photo', async
   assert.deepEqual(counts(db), [0, 0, 0]);
 });
 
+test('a restore, reset, or schema change while photos are decoded refuses the batch instead of writing past it', async () => {
+  const { db, category, itemService } = buildService();
+  let generation = 1;
+  const maintenance = new DatabaseMaintenance({ db, database: { generation: () => generation }, dataDir: os.tmpdir() });
+  // The verifier holds every decode until the test releases it: the steps below happen exactly
+  // between the checks before decoding and the write after it, with no timing involved.
+  let started, release;
+  itemService.imageVerifier = () => new Promise(resolve => { release = () => resolve('ok'); started(); });
+  itemService.writeGate = maintenance;
+  const fieldId = db.prepare("INSERT INTO custom_fields (category_id, name, type) VALUES (?, 'Mount', 'text')").run(category.id).lastInsertRowid;
+  const body = {
+    categoryId: category.id,
+    document: { version: 1, category: 'Tools', items: [{ name: 'Drill', customFields: { Mount: 'M42' } }, { name: 'Saw' }] },
+    photos: [{ item: 1, files: ['a'] }]
+  };
+  const during = async change => {
+    const decoded = new Promise(resolve => { started = resolve; });
+    const result = itemService.createBatchWithPhotos(body, [upload('a')]);
+    await decoded;
+    change();
+    release();
+    return result;
+  };
+
+  // A replacement that is still running may already have taken its safety backup.
+  await assert.rejects(during(() => maintenance.acquire('restore')), { status: 503, code: 'DATABASE_MAINTENANCE' });
+  // One that finished swapped the database: the category and field IDs may now mean something else.
+  maintenance.release();
+  await assert.rejects(during(() => { maintenance.acquire('reset'); generation += 1; maintenance.release(); }),
+    { status: 503, code: 'DATABASE_REPLACED' });
+  // A batch that starts while one runs is refused before anything is decoded.
+  maintenance.acquire('restore');
+  await assert.rejects(itemService.createBatchWithPhotos(body, [upload('a')]), { status: 503, code: 'DATABASE_MAINTENANCE' });
+  maintenance.release();
+
+  // The document is read again against the category and fields as they are when it is written.
+  const rename = (table, id, name) => () => db.prepare(`UPDATE ${table} SET name = ? WHERE id = ?`).run(name, id);
+  await asyncRefusal(() => during(rename('categories', category.id, 'Hand tools')), 'IMPORT_CATEGORY_MISMATCH');
+  rename('categories', category.id, 'Tools')();
+  await asyncRefusal(() => during(rename('custom_fields', fieldId, 'Lens mount')), 'IMPORT_UNKNOWN_CUSTOM_FIELD');
+  rename('custom_fields', fieldId, 'Mount')();
+  // A field whose type changed no longer accepts the value it was checked with.
+  await asyncRefusal(() => during(() => db.prepare("UPDATE custom_fields SET type = 'number' WHERE id = ?").run(fieldId)),
+    'BATCH_ITEM_INVALID');
+  assert.deepEqual(counts(db), [0, 0, 0]);
+
+  // Without a change, the same batch is created with its photo and field value.
+  db.prepare("UPDATE custom_fields SET type = 'text' WHERE id = ?").run(fieldId);
+  const created = await during(() => {});
+  assert.deepEqual(created.map(item => [item.name, item.photos.length]), [['Drill', 1], ['Saw', 0]]);
+  assert.deepEqual(counts(db).slice(0, 2), [2, 1]);
+});
+
+test('a JSON batch refuses a photo manifest it cannot honor instead of ignoring it', () => {
+  const { db, category, itemService } = buildService();
+  const body = photos => ({ categoryId: category.id, document: document(['Drill']), photos });
+  refusal(() => itemService.createBatch(body([{ item: 1, files: ['p0'] }])), 'BATCH_PHOTO_MISSING', { key: 'p0' });
+  refusal(() => itemService.createBatch(body({ item: 1 })), 'BATCH_PHOTOS_MANIFEST_INVALID');
+  assert.equal(count(db, 'items'), 0);
+  assert.equal(itemService.createBatch(body([])).length, 1);
+  assert.equal(itemService.createBatch(body(undefined)).length, 1);
+});
+
 test('the batch endpoint takes multipart photos, keeps JSON batches, and keeps the photos over a restart and in a backup', async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'inventory-batch-photos-http-'));
   let server;
@@ -298,6 +362,13 @@ test('the batch endpoint takes multipart photos, keeps JSON batches, and keeps t
     assert.deepEqual(await error(response), { code: 'BATCH_PHOTOS_ITEM_INVALID', params: { item: '2' } });
     response = await batch(['Zenit', ''], [{ item: 1, files: ['a'] }], [['a', PNG, 'a.png']]);
     assert.equal((await error(response)).code, 'BATCH_ITEM_INVALID');
+    // A JSON request carries no files, so a manifest that lists one is refused, not ignored.
+    response = await call('/api/items/batch', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ categoryId: category.id, document: { version: 1, category: 'Cameras', items: [{ name: 'Zenit' }] }, photos: [{ item: 1, files: ['p0'] }] })
+    });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await error(response), { code: 'BATCH_PHOTO_MISSING', params: { key: 'p0' } });
     const unreadable = new FormData();
     unreadable.append('request', '{"categoryId":');
     assert.deepEqual(await error(await call('/api/items/batch', { method: 'POST', body: unreadable })), { code: 'BATCH_REQUEST_INVALID', params: {} });

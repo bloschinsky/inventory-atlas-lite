@@ -76,10 +76,12 @@ const listedItemResponse = row => {
 export const MAX_LABELS_PER_PRINT = 500;
 
 export class ItemService {
-  // `imageVerifier(buffer, type)` decodes uploaded batch photos; see shared/batchPhotos.js.
-  constructor({ itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService, imageVerifier }) {
+  // `imageVerifier(buffer, type)` decodes uploaded batch photos; see shared/batchPhotos.js. `writeGate`
+  // (DatabaseMaintenance on the server, absent in the demo) keeps that wait from crossing a restore or reset.
+  constructor({ itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService, imageVerifier, writeGate }) {
     this.items = itemRepository;
     this.imageVerifier = imageVerifier;
+    this.writeGate = writeGate;
     this.history = itemHistoryService;
     this.fields = customFieldRepository;
     this.photos = itemPhotoRepository;
@@ -397,10 +399,11 @@ export class ItemService {
     }
   }
 
-  // A batch without photos: the JSON request.
+  // A batch without photos: the JSON request. It has no files, so a photo manifest that lists any
+  // (or is malformed) is refused rather than ignored; an absent or empty one is the plain batch.
   createBatch(body) {
     const batch = this.readBatch(body);
-    return this.writeBatch(batch, batch.drafts.map(() => []));
+    return this.writeBatch(batch, readBatchPhotos(body.photos, [], batch.drafts.length));
   }
 
   /*
@@ -408,12 +411,19 @@ export class ItemService {
     `body.photos` (shared/batchPhotos.js). The mapping is checked and every photo is decoded by the
     injected `imageVerifier` before anything is written; the photos are then stored in the batch's
     transaction in their submitted order, so the first photo of an item is its cover.
+
+    Decoding awaits, so the database may change meanwhile. After it, with nothing awaited until the
+    transaction ends, the write gate refuses if a restore or reset ran or is running, and the
+    document is read again against the category and fields as they are now: a renamed or deleted
+    category or field refuses the batch instead of writing values checked against old names.
   */
   async createBatchWithPhotos(body, files) {
-    const batch = this.readBatch(body);
-    const photos = readBatchPhotos(body.photos, files, batch.drafts.length);
+    const ticket = this.writeGate?.writeTicket();
+    const { drafts } = this.readBatch(body);
+    const photos = readBatchPhotos(body.photos, files, drafts.length);
     await verifyBatchPhotos(photos, this.imageVerifier);
-    return this.writeBatch(batch, photos);
+    this.writeGate?.assertWriteTicket(ticket);
+    return this.writeBatch(this.readBatch(body), photos);
   }
 
   /*

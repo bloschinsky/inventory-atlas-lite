@@ -57,12 +57,24 @@ Batch Add from JSON can now create complete items with photos in one reviewed, a
   transaction, so nothing can fail after the commit; the client also treats `UNEXPECTED_ERROR` as an
   uncertain outcome, which Edit JSON no longer clears.
 
+## Second review fixes (2026-12-05)
+
+- **Database changes during decoding (P1).** The batch with photos takes a write ticket from
+  `DatabaseMaintenance` before decoding (the connection generation, now advanced by
+  `openDatabase`) and checks it right before the synchronous transaction: a running restore or reset
+  is `DATABASE_MAINTENANCE`, a finished one is the new `DATABASE_REPLACED` (both `503`). The
+  document is then read again against the current category and fields, so a rename, deletion, or
+  type change during decoding refuses the batch. Deterministic tests hold the verifier until the
+  test releases it.
+- **JSON request with a manifest (P2).** `createBatch` checks `photos` against no files again, so a
+  manifest that lists photos is refused instead of silently creating the items without them.
+
 ## Verification
 
 - `npm run lint` — passed.
-- `npm test` — 455 of 458 passed, 1 skipped; the 2 failures are the known Windows-only landing guide
+- `npm test` — 457 of 460 passed, 1 skipped; the 2 failures are the known Windows-only landing guide
   tests that read CRLF working copies (`core.autocrlf`) and pass on LF checkouts and CI. The new
-  `test/batch-photos.test.js` (12 tests) passed.
+  `test/batch-photos.test.js` (14 tests) passed.
 - `npm run build` — passed.
 - `npm run test:e2e` (with `APP_VERSION=0.75.0`) — 343 passed, including the new
   `test/e2e/batch-item-photos.spec.js`, the updated `batch-items.spec.js`, and the demo batch test in

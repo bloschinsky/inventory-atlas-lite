@@ -2,7 +2,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { closeDatabase, databasePath, dataDir, db, openDatabase } from './db.js';
+import { closeDatabase, databaseGeneration, databasePath, dataDir, db, openDatabase } from './db.js';
 import { BulkReplaceRepository } from './repositories/bulkReplaceRepository.js';
 import { CategoryRepository } from './repositories/categoryRepository.js';
 import { ChecklistRepository } from './repositories/checklistRepository.js';
@@ -111,7 +111,7 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   const maintenance = new DatabaseMaintenance({
     db,
     // The connection lifecycle of the active database, which a restore or reset replaces as a whole.
-    database: { path: databasePath, close: closeDatabase, open: openDatabase },
+    database: { path: databasePath, close: closeDatabase, open: openDatabase, generation: databaseGeneration },
     dataDir
   });
   const staging = new RestoreStagingStore({ stagingDir, tokenTtlMs });
@@ -147,7 +147,7 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   const customFieldService = new CustomFieldService(customFieldRepository, categoryService);
   const itemHistoryService = new ItemHistoryService({ itemHistoryRepository });
   const itemService = new ItemService({
-    itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService, imageVerifier: verifyImage
+    itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService, imageVerifier: verifyImage, writeGate: maintenance
   });
   const itemTransferService = new ItemTransferService({ itemRepository, itemHistoryRepository, itemHistoryService });
   const itemLifecycleService = new ItemLifecycleService({ itemRepository, itemService, itemHistoryService });
