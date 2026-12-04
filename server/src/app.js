@@ -62,6 +62,7 @@ import { UrlImportAiService } from './services/urlImportAiService.js';
 import { UrlImportService } from './services/urlImportService.js';
 import { errorHandler, maintenanceGuard } from './http/errorHandler.js';
 import { createBatchItemUpload, createImageUpload, createRestoreUpload } from './http/uploads.js';
+import { verifyImage } from './integrations/imageVerifier.js';
 import { createAiRoutes } from './routes/aiRoutes.js';
 import { createBackupRoutes } from './routes/backupRoutes.js';
 import { createCapabilityRoutes } from './routes/capabilityRoutes.js';
@@ -145,7 +146,9 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   const categoryService = new CategoryService(categoryRepository);
   const customFieldService = new CustomFieldService(customFieldRepository, categoryService);
   const itemHistoryService = new ItemHistoryService({ itemHistoryRepository });
-  const itemService = new ItemService({ itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService });
+  const itemService = new ItemService({
+    itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService, imageVerifier: verifyImage
+  });
   const itemTransferService = new ItemTransferService({ itemRepository, itemHistoryRepository, itemHistoryService });
   const itemLifecycleService = new ItemLifecycleService({ itemRepository, itemService, itemHistoryService });
   const bulkReplaceService = new BulkReplaceService({ bulkReplaceRepository, itemHistoryService });

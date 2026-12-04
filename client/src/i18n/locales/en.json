@@ -972,7 +972,7 @@
     "photoCount": "{n} photo | {n} photos",
     "draftCount": "{n} previewed item | {n} previewed items",
     "photoCoverage": "{covered} of {total} with photos, {photos}.",
-    "photosUnmatched": "{photos} of {items} cannot be matched to the new JSON, because an item name changed or is not unique. Previewing discards them; a photo is never moved to another item.",
+    "photosUnmatched": "{photos} of {items} cannot be matched to the new JSON: an item was renamed or removed, its name is not unique, or the category changed. Previewing discards them; a photo is never moved to another item.",
     "discardPhotosAndPreview": "Discard these photos and preview",
     "keepEditing": "Keep editing",
     "uncertainTitle": "The batch may have been created",
@@ -995,7 +995,9 @@
     "replacePhotoNamed": "Replace photo {name}",
     "removePhoto": "Remove photo",
     "removePhotoNamed": "Remove photo {name}",
-    "creating": "Creating…"
+    "creating": "Creating…",
+    "photosChanged": "{photos} of {items} belong to an item whose details changed in the JSON while its name stayed unique. Keep them with the item of the same name only if it is the same physical item.",
+    "keepPhotosByName": "Keep photos with the same-name items and preview"
   },
   "scan": {
     "title": "Scan QR",
@@ -1828,6 +1830,7 @@
     "BATCH_PHOTO_MISSING": "The photo \"{key}\" is listed but was not sent.",
     "BATCH_PHOTO_UNREFERENCED": "The photo \"{key}\" was sent without belonging to an item.",
     "BATCH_PHOTO_NOT_IMAGE": "Item {index}: \"{name}\" is not a JPEG, PNG, WebP, or GIF image.",
+    "BATCH_PHOTO_DIMENSIONS_TOO_LARGE": "Item {index}: \"{name}\" is larger than {max} megapixels.",
     "CATEGORY_IN_USE": "Category is used by {count} item. Move or delete it first. | Category is used by {count} items. Move or delete them first.",
     "CATEGORY_NAME_REQUIRED": "Category name is required.",
     "CATEGORY_NOT_FOUND": "Category not found.",

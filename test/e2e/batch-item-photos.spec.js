@@ -9,6 +9,7 @@ import { createCategory, unique } from './helpers.js';
 const png = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/sample-photo.png'));
 const image = name => ({ name, mimeType: 'image/png', buffer: png });
 
+// `names` are item names, or whole items of the import document.
 async function openBatch(page, categoryName, names) {
   await page.goto('/items');
   // A fresh headless page keeps the pointer at (0, 0), which expands the folded sidebar.
@@ -17,10 +18,11 @@ async function openBatch(page, categoryName, names) {
   await page.getByRole('button', { name: 'More ways to add an item' }).click();
   await page.getByRole('button', { name: 'Batch Add from JSON' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Item import JSON').fill(JSON.stringify({ version: 1, category: categoryName, items: names.map(name => ({ name })) }));
-  await dialog.getByRole('button', { name: 'Preview' }).click();
+  await dialog.getByLabel('Item import JSON').fill(JSON.stringify({ version: 1, category: categoryName, items: names.map(name => (typeof name === 'string' ? { name } : name)) }));
+  await previewButton(dialog).click();
   return dialog;
 }
+const previewButton = dialog => dialog.getByRole('button', { name: 'Preview', exact: true });
 
 const draft = (dialog, n) => dialog.getByRole('region', { name: `Proposed item ${n}` });
 const photoNames = (dialog, n) => draft(dialog, n).getByRole('list', { name: `Photos of proposed item ${n}` }).getByRole('img');
@@ -168,6 +170,82 @@ test('a failed or interrupted batch keeps its drafts and photos and never submit
   const created = (await (await request.get(`/api/items?search=${encodeURIComponent(jupiter)}`)).json()).items;
   expect(created).toHaveLength(1);
   expect(created[0].thumbnail_id).not.toBeNull();
+});
+
+test('a new preview never hands photos to another physical item, and an open question follows the current JSON', async ({ page, request }) => {
+  const categoryName = unique('Rangefinders');
+  const otherCategory = unique('Spare Bodies');
+  await createCategory(request, categoryName);
+  await createCategory(request, otherCategory);
+  const name = unique('Zenit ET');
+  const fed = unique('FED 5');
+  const items = [{ name, serialNumber: '001' }, { name, serialNumber: '002' }, { name: fed }];
+  const dialog = await openBatch(page, categoryName, items);
+  await draft(dialog, 1).getByLabel('Add photos to proposed item 1').setInputFiles(image('serial-001.png'));
+  await draft(dialog, 2).getByLabel('Add photos to proposed item 2').setInputFiles(image('serial-002.png'));
+  await draft(dialog, 3).getByLabel('Add photos to proposed item 3').setInputFiles(image('fed.png'));
+  const editor = dialog.getByLabel('Item import JSON');
+  const json = list => JSON.stringify({ version: 1, category: categoryName, items: list });
+
+  // Two items with one name swap places: each photo stays with its own serial number.
+  await dialog.getByRole('button', { name: 'Edit JSON' }).click();
+  await editor.fill(json([items[1], items[0], items[2]]));
+  await previewButton(dialog).click();
+  await expect(draft(dialog, 1).getByLabel('Serial Number')).toHaveValue('002');
+  await expectPhotos(dialog, 1, ['serial-002.png']);
+  await expectPhotos(dialog, 2, ['serial-001.png']);
+  await expectPhotos(dialog, 3, ['fed.png']);
+
+  // A changed item with a unique name keeps its photo only when the user says it is the same item.
+  await dialog.getByRole('button', { name: 'Edit JSON' }).click();
+  await editor.fill(json([items[1], items[0], { name: fed, location: 'Drawer 2' }]));
+  await previewButton(dialog).click();
+  const question = dialog.getByRole('alert');
+  await expect(question).toContainText('1 photo of 1 previewed item belong to an item whose details changed');
+
+  // The question belongs to the JSON it was asked about: editing the JSON or the category withdraws it.
+  await editor.fill(json([items[1], items[0], { name: fed, location: 'Drawer 3' }]));
+  await expect(question).toBeHidden();
+  await previewButton(dialog).click();
+  await expect(question).toBeVisible();
+  await dialog.getByLabel('Category').selectOption({ label: otherCategory });
+  await expect(question).toBeHidden();
+  await dialog.getByLabel('Category').selectOption({ label: categoryName });
+  await previewButton(dialog).click();
+  await dialog.getByRole('button', { name: 'Keep photos with the same-name items and preview' }).click();
+  await expect(draft(dialog, 3).getByLabel('Location', { exact: true })).toHaveValue('Drawer 3');
+  await expectPhotos(dialog, 3, ['fed.png']);
+  await expectPhotos(dialog, 1, ['serial-002.png']);
+
+  // The same names in another category are other items: their photos are only ever discarded.
+  await dialog.getByRole('button', { name: 'Edit JSON' }).click();
+  await dialog.getByLabel('Category').selectOption({ label: otherCategory });
+  await editor.fill(JSON.stringify({ version: 1, category: otherCategory, items: [items[1], items[0], { name: fed, location: 'Drawer 3' }] }));
+  await previewButton(dialog).click();
+  await expect(question).toContainText('3 photos of 3 previewed items cannot be matched to the new JSON');
+  await expect(dialog.getByRole('button', { name: 'Keep photos with the same-name items and preview' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Discard these photos and preview' }).click();
+  for (const n of [1, 2, 3]) await expectPhotos(dialog, n, []);
+});
+
+test('an unexpected server failure is treated as an uncertain outcome', async ({ page, request }) => {
+  const categoryName = unique('Flashes');
+  await createCategory(request, categoryName);
+  const dialog = await openBatch(page, categoryName, [unique('Metz 45')]);
+  await draft(dialog, 1).getByLabel('Add photos to proposed item 1').setInputFiles(image('metz.png'));
+  await page.route('**/api/items/batch', route => route.fulfill({
+    status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'UNEXPECTED_ERROR', params: {} } })
+  }), { times: 1 });
+  const create = dialog.getByRole('button', { name: 'Create 1 Item' });
+  await create.click();
+  await expect(dialog.getByRole('heading', { name: 'The batch may have been created' })).toBeVisible();
+  await expect(create).toBeDisabled();
+  await expectPhotos(dialog, 1, ['metz.png']);
+  // Going back to the JSON does not forget the open question either.
+  await dialog.getByRole('button', { name: 'Edit JSON' }).click();
+  await previewButton(dialog).click();
+  await expect(dialog.getByRole('heading', { name: 'The batch may have been created' })).toBeVisible();
+  await expect(create).toBeDisabled();
 });
 
 test('a photo the batch cannot take is refused on its card without changing the others', async ({ page, request }) => {

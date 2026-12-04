@@ -33,7 +33,7 @@ export const createItemRoutes = ({ itemService, bulkReplaceService, itemTransfer
     A JSON body is { categoryId, document }. A multipart body carries the same object, plus the photo
     manifest, as the JSON text of its `request` field, and each photo as a file part named by its key.
   */
-  router.post('/api/items/batch', batchItemUpload, (req, res) => {
+  router.post('/api/items/batch', batchItemUpload, async (req, res) => {
     if (!Array.isArray(req.files)) return res.status(201).json(itemService.createBatch(req.body));
     let body;
     try {
@@ -41,7 +41,7 @@ export const createItemRoutes = ({ itemService, bulkReplaceService, itemTransfer
     } catch {
       throw httpError(400, 'BATCH_REQUEST_INVALID');
     }
-    res.status(201).json(itemService.createBatch(body, req.files));
+    res.status(201).json(await itemService.createBatchWithPhotos(body, req.files));
   });
   // Preview never writes; the replacement itself finds its matches again when it runs.
   router.post('/api/items/bulk-replace/preview', (req, res) => res.json(bulkReplaceService.preview(req.body)));

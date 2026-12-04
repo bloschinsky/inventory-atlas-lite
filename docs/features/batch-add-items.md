@@ -123,21 +123,34 @@ service.
   or reordering a draft can therefore never attach its files to another item. Photos survive field
   edits, folding, and failed submissions.
 - **Edit JSON and a new preview.** The entries of the last preview, photos included, are held while
-  the JSON is edited. The next preview carries photos over only where the draft is unambiguously the
-  same (`carryPhotos`): the item names (trimmed, case-insensitive, as they were in the previewed
-  document) are unchanged and in the same order, or the name is unique in both documents. Otherwise
-  the dialog warns how many photos of how many items cannot be matched and offers **Discard these
-  photos and preview** or **Keep editing**; a photo is never moved to a different draft. A change of
-  category goes through the same rule, since a document must name the selected category.
+  the JSON is edited. Each entry remembers its category and what the document said about it when it
+  was parsed: its whole entry (`draftSignature`, edits in the preview do not change it) and its name
+  (trimmed, case-insensitive). A name is not an identity — two items can share one, and another
+  document can reuse the same names — so the next preview (`carryPhotos`) treats a draft in three ways:
+  - **Moved on its own:** the same category, and an entry that is unchanged and unique in both
+    documents. Reordering items keeps their photos with them, also when two items share a name but
+    differ in another value such as the serial number.
+  - **Confirmed by the user:** the same category and a name that is unique in both documents, but
+    the entry changed. The dialog asks; **Keep photos with the same-name items and preview** moves
+    them, and the user decides that it is the same physical item.
+  - **Discarded on confirmation:** a renamed, removed, or unnamed item, a name that is not unique
+    (identical duplicates included), or another category. **Discard these photos and preview**
+    discards them; they never go to another draft.
+
+  The question offers **Keep editing** too. It belongs to the JSON and category it was asked about:
+  any change of the editor or the category withdraws it, and the next **Preview** asks again for the
+  current document.
 - **While creating**, every control of the cards, Remove, Edit JSON, Cancel, the close button,
   `Escape`, and the backdrop are disabled, and **Create** shows *Creating…*, so the batch cannot be
   sent twice or discarded halfway.
-- **An uncertain outcome.** An answer from the application, success or refusal, is definite: the
-  batch is all-or-nothing. When no answer arrives (a network error, or a proxy's error page without
-  the application's `{ error }` body, `REQUEST_FAILED`), the batch may or may not exist. The dialog
+- **An uncertain outcome.** A success, or a refusal with its own code, is definite: the batch is
+  all-or-nothing. When no answer arrives (a network error, or a proxy's error page without the
+  application's `{ error }` body, `REQUEST_FAILED`), or the server reports an unexpected failure
+  (`UNEXPECTED_ERROR`, 500), the batch is treated as possibly created. The server builds its answer
+  inside the transaction, so such a failure does roll back; the client still does not rely on it. The dialog
   then keeps the drafts and photos, says *The batch may have been created*, links to the Items list
   in a new tab, and keeps **Create** disabled until *I checked the Items list: this batch was not
-  created* is ticked. Recovery is to look for the batch's items in that list: because the batch is
+  created* is ticked. **Edit JSON** and a new preview keep this state until the dialog is closed. Recovery is to look for the batch's items in that list: because the batch is
   atomic, either all of them exist (close the dialog) or none does (tick the box and create again).
 
 ## Request contract
@@ -161,10 +174,17 @@ service.
   or receives two parts with one key (`BATCH_PHOTO_KEY_DUPLICATE`), lists a key without a file
   (`BATCH_PHOTO_MISSING`), receives a file no item lists (`BATCH_PHOTO_UNREFERENCED`), gives one item
   more than 10 photos (`BATCH_PHOTOS_TOO_MANY_FOR_ITEM`), or carries more than 100 photos
-  (`BATCH_PHOTOS_TOO_MANY`) or 150 MB (`BATCH_PHOTOS_TOO_LARGE`). Every file must really be an image:
-  its first bytes are checked for the JPEG, PNG, GIF, or WebP signature (`BATCH_PHOTO_NOT_IMAGE`, with
-  the item and file name), and the stored MIME type is the detected one, not the declared one. A
-  `request` field that is missing or not JSON is `BATCH_REQUEST_INVALID`.
+  (`BATCH_PHOTOS_TOO_MANY`) or 150 MB (`BATCH_PHOTOS_TOO_LARGE`). A `request` field that is missing or
+  not JSON is `BATCH_REQUEST_INVALID`.
+- **Real images.** A signature only identifies the claimed format: the first bytes must be those of
+  a JPEG, PNG, GIF, or WebP (`BATCH_PHOTO_NOT_IMAGE`), and the stored MIME type is the detected one,
+  not the declared one. `verifyBatchPhotos` then decodes every photo, four at a time, with the
+  injected verifier, `server/src/integrations/imageVerifier.js` (sharp). It reads the header first:
+  the format must be the detected one, and an image over 100 megapixels is refused before any pixel
+  is decoded (`BATCH_PHOTO_DIMENSIONS_TOO_LARGE`). It then decodes the whole image into a 64 px
+  thumbnail with `failOn: 'truncated'` (JPEG shrinks while it is read), so truncated, corrupt, or
+  spoofed data is refused (`BATCH_PHOTO_NOT_IMAGE`) without holding the full bitmap. Every refusal
+  names the item and the file, and it comes before the transaction starts.
 - **Resource bounds.** `createBatchItemUpload` (`server/src/http/uploads.js`) refuses a multipart
   request without a `Content-Length` (`411`) or one longer than 150 MB plus 2 MB for the document
   (`413 BATCH_PHOTOS_TOO_LARGE`) before reading its body. Multer then keeps the files in memory with
@@ -174,7 +194,8 @@ service.
   (for example `client_max_body_size 160m;` in nginx); Caddy and Traefik have no default limit.
 - The answer is `201` with the created items in document order, as before; each item now also carries
   `photos` (`id`, `filename`, `mime_type`, `sort_order`, `created_at`), empty for an item without
-  photos, so the caller has the cover without another request. Existing clients that ignore the new
+  photos, so the caller has the cover without another request. The answer is read inside the batch
+  transaction, so nothing can fail after the commit. Existing clients that ignore the new
   property are unaffected.
 - The route keeps its `items:write` permission in the authorization matrix; a viewer is refused with
   `403` before the body is read.
@@ -195,25 +216,31 @@ service.
     `itemImportRequestBody(draft, categoryId, fields)` maps a draft to the regular item create body,
     resolving custom field names to their IDs.
 - `POST /api/items/batch` takes `{ "categoryId": 3, "document": { … } }` and answers `201` with the
-  created items in document order. `ItemService.createBatch` resolves the category, re-reads the
-  document against the category's current fields rather than trusting the client, and then creates
-  every item through the same `insertItem` path as `POST /api/items` — `readAttributes`, UUID
+  created items in document order. `ItemService.createBatch` (JSON) and `createBatchWithPhotos`
+  (multipart, which first maps and decodes the photos) share `readBatch` and `writeBatch`.
+  `readBatch` resolves the category, re-reads the
+  document against the category's current fields rather than trusting the client, and `writeBatch`
+  creates every item through the same `insertItem` path as `POST /api/items` — `readAttributes`, UUID
   generation in `ItemRepository.insert`, and the field-value writes — inside one
   `ItemRepository.transaction`. The photos of each item are stored right after it, in the same
   transaction, through `ItemPhotoRepository.insertMany`, the same path as a regular upload, which
   writes `sort_order` `0..n-1` in the submitted order. Any refusal or failure — of an item or of a
-  photo insert — rolls back the whole batch, photos and metadata included. Refusals are
+  photo insert, or of reading the answer — rolls back the whole batch, photos and metadata included.
+  Refusals are
   `400` with the item position prepended, for example `Item 2: Field "Ports" must be a number.`
 - `client/src/components/BatchAddItemsDialog.vue` is the editor and preview; the drafts are reactive
   entries with a stable client id, their photos, and their folded state, and the review is a
-  computed value. `client/src/batchPhotoAssignments.js` holds its DOM-free photo rules: the match
-  key of a draft, `carryPhotos` for a new preview, `photoAdditionError`, and `batchCreateOptions`,
-  which builds the JSON or multipart request.
-- `shared/batchPhotos.js` holds the photo limits, the image signature check, and `readBatchPhotos`.
+  computed value. It uses the same Vue-driven Bootstrap modal markup as the other dialogs, without
+  Bootstrap JavaScript. `client/src/batchPhotoAssignments.js` holds its DOM-free photo rules: the
+  match key and signature of a draft, `carryPhotos` for a new preview, `photoAdditionError`, and
+  `batchCreateOptions`, which builds the JSON or multipart request.
+- `shared/batchPhotos.js` holds the photo and pixel limits, the signature check, `readBatchPhotos`,
+  and `verifyBatchPhotos`.
 - The public demo builds the same route with a stand-in of multer's `.any()` over the request's
   `FormData` (`client/src/demo/backend.js`), so the batch with photos runs on its in-memory database
-  with the same service and rules. It uses the same Vue-driven Bootstrap modal
-  markup as the other dialogs, without Bootstrap JavaScript.
+  with the same service and rules. Its image verifier is the browser's decoder
+  (`client/src/demo/imageVerifier.js`, `createImageBitmap`), which may draw some truncated images that
+  sharp refuses.
 - `client/src/pages/ItemsList.vue` owns the button, the success message, and the list refresh.
 
 ## Boundaries
@@ -240,17 +267,24 @@ service.
   template and check its category fields, preview a three-item document, see and fix an inline error,
   open a folded draft, edit a value, remove one item, create the batch, and check the created items.
 - `test/batch-photos.test.js` — the shared manifest rules (mapping in order, every missing, extra,
-  duplicate, and conflicting mapping, item, file, and batch limits, image signatures and the detected
-  type), `carryPhotos` (same order, unique names, renamed, removed, and duplicated names),
-  `photoAdditionError`, the JSON and multipart request of `batchCreateOptions`, a service batch with
-  ordered photos and covers, refusals that write nothing, a photo insert that fails after earlier
-  items and photos were written and leaves no item, photo, or field value, and the HTTP contract over
-  a real server: refusals, a mixed batch, the stored bytes and type, the viewer's `403`, the
-  unchanged JSON request, the photo order in a downloaded backup, and the covers after a restart.
+  duplicate, and conflicting mapping, item, file, and batch limits, signatures and the detected type);
+  the sharp verifier on complete JPEG, PNG, GIF, and WebP images and on truncated, junk-filled,
+  bare-signature, mistyped, and 108-megapixel ones; `verifyBatchPhotos`; `carryPhotos` (two items of
+  one name swapped, reordering, identical duplicates, another category, a changed item with a unique
+  name, renamed, unnamed, and duplicated names); `photoAdditionError`; the JSON and multipart request
+  of `batchCreateOptions`; a service batch with ordered photos and covers; truncated, spoofed, and
+  oversized images and invalid items that write nothing; a photo insert, and reading the answer,
+  that fail after every write and leave no item, photo, or field value; and the HTTP contract over a
+  real server: refusals (a truncated JPEG included), a mixed batch, the stored bytes and type, the
+  viewer's `403`, the unchanged JSON request, the photo order in a downloaded backup, and the covers
+  after a restart.
 - `test/e2e/batch-item-photos.spec.js` — chosen, dropped, and pasted photos reaching only their own
   card, a text paste left alone, Make cover, Replace, removing the middle draft, Edit JSON with the
   same and with a renamed item (warning, Keep editing), a single create request and the created
   covers and order; a refused batch and an interrupted one that keep drafts and photos, the
-  confirmation before another try, and the disabled controls during the request; refused files and
+  confirmation before another try, and the disabled controls during the request; two items of one
+  name swapped in the JSON, a changed item kept by name only after confirmation, the question
+  withdrawn by an edit of the JSON or the category, and another category's same names discarded; an
+  unexpected 500 handled as uncertain, also after Edit JSON; refused files and
   the per-item limit; and a 390 px phone without sideways scrolling and with 44 px photo controls.
 - `test/e2e/demo.spec.js` — the batch with a photo in the public demo, without any server request.

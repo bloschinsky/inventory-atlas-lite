@@ -1,7 +1,7 @@
 import { httpError } from '../httpError.js';
 import { errorBody } from '../../../shared/appError.js';
 import { itemImportRequestBody, readItemImportDocument } from '../../../shared/itemImport.js';
-import { readBatchPhotos } from '../../../shared/batchPhotos.js';
+import { readBatchPhotos, verifyBatchPhotos } from '../../../shared/batchPhotos.js';
 import { isCustomColumnKey } from '../../../shared/itemColumns.js';
 import { buildItemColumns } from './itemColumns.js';
 import { readFieldValues, readItemDetails, requiredText, validateIsNew, validateSourceUrl } from '../../../shared/itemValidation.js';
@@ -76,8 +76,10 @@ const listedItemResponse = row => {
 export const MAX_LABELS_PER_PRINT = 500;
 
 export class ItemService {
-  constructor({ itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService }) {
+  // `imageVerifier(buffer, type)` decodes uploaded batch photos; see shared/batchPhotos.js.
+  constructor({ itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService, imageVerifier }) {
     this.items = itemRepository;
+    this.imageVerifier = imageVerifier;
     this.history = itemHistoryService;
     this.fields = customFieldRepository;
     this.photos = itemPhotoRepository;
@@ -382,23 +384,44 @@ export class ItemService {
   /*
     The import document is read again here: the client preview is convenience, not the authority.
     Every item then goes through the regular create rules inside one transaction, so a single
-    refusal or failure leaves the database exactly as it was. `files` are the uploaded photos of a
-    multipart request, mapped to the items by `body.photos` (shared/batchPhotos.js); they are checked
-    before anything is written and stored in the same transaction, in their submitted order, so the
-    first photo of an item is its cover.
+    refusal or failure leaves the database exactly as it was.
   */
-  createBatch(body, files = []) {
+  readBatch(body) {
     const category = this.categories.findById(Number.parseInt(body?.categoryId));
     if (!category) throw httpError(400, 'CATEGORY_REQUIRED');
     const fields = this.fields.listByCategory(category.id);
-    let drafts;
     try {
-      drafts = readItemImportDocument(body.document, { categoryName: category.name, fields });
+      return { category, fields, drafts: readItemImportDocument(body.document, { categoryName: category.name, fields }) };
     } catch (error) {
       throw error.status ? error : httpError(400, 'INVALID_REQUEST');
     }
-    const photos = readBatchPhotos(body.photos, files, drafts.length);
-    const ids = this.items.transaction(() => drafts.map((draft, index) => {
+  }
+
+  // A batch without photos: the JSON request.
+  createBatch(body) {
+    const batch = this.readBatch(body);
+    return this.writeBatch(batch, batch.drafts.map(() => []));
+  }
+
+  /*
+    A batch with photos: the uploaded `files` of a multipart request, mapped to the items by
+    `body.photos` (shared/batchPhotos.js). The mapping is checked and every photo is decoded by the
+    injected `imageVerifier` before anything is written; the photos are then stored in the batch's
+    transaction in their submitted order, so the first photo of an item is its cover.
+  */
+  async createBatchWithPhotos(body, files) {
+    const batch = this.readBatch(body);
+    const photos = readBatchPhotos(body.photos, files, batch.drafts.length);
+    await verifyBatchPhotos(photos, this.imageVerifier);
+    return this.writeBatch(batch, photos);
+  }
+
+  /*
+    The response, each item with its photo metadata, is built inside the transaction too: once it
+    commits, nothing is left that could fail and report an error for a batch that was created.
+  */
+  writeBatch({ category, fields, drafts }, photos) {
+    return this.items.transaction(() => drafts.map((draft, index) => {
       let itemId;
       try {
         itemId = this.insertItem(itemImportRequestBody(draft, category.id, fields));
@@ -409,9 +432,7 @@ export class ItemService {
       }
       if (photos[index].length) this.photos.insertMany(itemId, photos[index]);
       return itemId;
-    }));
-    // Each created item carries its photo metadata, so the caller sees the covers without another request.
-    return ids.map(id => ({ ...this.present(this.items.findDetailed(id)), photos: this.photos.listMetadata(id) }));
+    }).map(id => ({ ...this.present(this.items.findDetailed(id)), photos: this.photos.listMetadata(id) })));
   }
 
   update(id, body) {

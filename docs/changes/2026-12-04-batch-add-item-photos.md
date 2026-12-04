@@ -37,13 +37,33 @@ Batch Add from JSON can now create complete items with photos in one reviewed, a
   `docs/HOW-TO.uk.md`, the README's reverse proxy note on the request size, `AGENTS.md`, and the
   release history.
 
+## Pull request review fixes (2026-12-05)
+
+- **Photo identity on a new preview (P1).** A name is no longer treated as an identity, and the
+  shortcut that carried photos by position when the names kept their order is gone. A photo list
+  follows on its own only to a draft of the same category whose whole parsed entry is unchanged and
+  unique in both documents, so two items of one name swapped in the JSON keep their own photos. A
+  changed item with a unique name is moved only after **Keep photos with the same-name items and
+  preview**; identical duplicates, renamed or removed items, and another category are discarded only
+  on confirmation.
+- **Stale question (P2).** Any change of the JSON or the category withdraws the open photo question,
+  and the next preview asks again for the current document.
+- **Real image content (P2).** Signatures only identify the claimed format. Every photo is now
+  decoded before the transaction (`verifyBatchPhotos` with `server/src/integrations/imageVerifier.js`,
+  sharp; the browser decoder in the demo): the header must match the format and stay within 100
+  megapixels (`BATCH_PHOTO_DIMENSIONS_TOO_LARGE`), and a full decode into a small thumbnail refuses
+  truncated, corrupt, or spoofed data. Test images are now complete images generated with sharp.
+- **500 after commit (P2).** The answer, items and photo metadata, is built inside the batch
+  transaction, so nothing can fail after the commit; the client also treats `UNEXPECTED_ERROR` as an
+  uncertain outcome, which Edit JSON no longer clears.
+
 ## Verification
 
 - `npm run lint` — passed.
-- `npm test` — 453 of 456 passed, 1 skipped; the 2 failures are the known Windows-only landing guide
+- `npm test` — 455 of 458 passed, 1 skipped; the 2 failures are the known Windows-only landing guide
   tests that read CRLF working copies (`core.autocrlf`) and pass on LF checkouts and CI. The new
-  `test/batch-photos.test.js` (10 tests) passed.
+  `test/batch-photos.test.js` (12 tests) passed.
 - `npm run build` — passed.
-- `npm run test:e2e` (with `APP_VERSION=0.75.0`) — 341 passed, including the new
+- `npm run test:e2e` (with `APP_VERSION=0.75.0`) — 343 passed, including the new
   `test/e2e/batch-item-photos.spec.js`, the updated `batch-items.spec.js`, and the demo batch test in
   `demo.spec.js`.

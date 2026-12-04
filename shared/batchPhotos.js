@@ -15,6 +15,10 @@ export const MAX_PHOTOS_PER_BATCH_ITEM = 10;
 // The whole batch is held in memory until its single transaction, so the total is bounded too.
 export const MAX_BATCH_PHOTOS = 100;
 export const MAX_BATCH_PHOTO_TOTAL_BYTES = 150 * 1024 * 1024;
+// Decoding is bounded too: a photo may have at most this many pixels (100 megapixels).
+export const MAX_BATCH_PHOTO_PIXELS = 100 * 1000 * 1000;
+// How many photos are decoded at the same time while a batch is verified.
+const VERIFY_CONCURRENCY = 4;
 // The name of the multipart field that carries { categoryId, document, photos } as JSON text.
 export const BATCH_REQUEST_FIELD = 'request';
 
@@ -23,7 +27,8 @@ const MEGABYTE = 1024 * 1024;
 const refuse = (code, params = {}) => new AppError(code, params, 400);
 const isPlainObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
 
-// The image type the bytes really are, from their signature, or null; the declared type is not trusted.
+// The image type the bytes claim to be, from their signature, or null; the declared type is not trusted.
+// This only identifies the format: verifyBatchPhotos() proves that the image really decodes.
 export function detectImageType(bytes) {
   const at = (signature, offset = 0) => signature.every((value, index) => bytes[offset + index] === value);
   if (at([0xff, 0xd8, 0xff])) return 'image/jpeg';
@@ -96,4 +101,25 @@ export function readBatchPhotos(manifest, files, itemCount) {
     // The stored type is the one the bytes prove, so a photo is always served as what it is.
     return { ...file, mimetype: type };
   }));
+}
+
+/*
+  Decodes every photo of a batch read by readBatchPhotos() with `verify(buffer, type)`, an image
+  decoder of the platform (sharp on the server, the browser in the public demo) that answers 'ok',
+  'dimensions', or 'invalid'. A truncated, corrupt, spoofed, or oversized image refuses the whole
+  batch, naming its item and file, before anything is written. Photos are decoded a few at a time.
+*/
+export async function verifyBatchPhotos(photos, verify) {
+  const queue = photos.flatMap((list, index) => list.map(file => ({ file, index: index + 1 })));
+  const work = async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const result = await verify(next.file.buffer, next.file.mimetype);
+      const params = { index: next.index, name: next.file.originalname };
+      // A refusal stops the other workers too: the rest of the batch no longer matters.
+      if (result !== 'ok') queue.length = 0;
+      if (result === 'dimensions') throw refuse('BATCH_PHOTO_DIMENSIONS_TOO_LARGE', { ...params, max: MAX_BATCH_PHOTO_PIXELS / 1000000 });
+      if (result !== 'ok') throw refuse('BATCH_PHOTO_NOT_IMAGE', params);
+    }
+  };
+  await Promise.all(Array.from({ length: VERIFY_CONCURRENCY }, work));
 }

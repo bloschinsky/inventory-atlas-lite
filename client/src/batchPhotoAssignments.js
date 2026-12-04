@@ -10,33 +10,40 @@ import { AppError } from '../../shared/appError.js';
   the rules are tested in Node.
 */
 
-// The name a draft had in the document it was previewed from: the identity a new preview is matched by.
+// The name a draft had in the document it was previewed from.
 export const draftMatchKey = name => String(name ?? '').trim().toLocaleLowerCase();
+// Everything the document said about a draft: its name, attributes, and custom field values.
+export const draftSignature = draft => JSON.stringify(draft);
 
 /*
-  Carries the photos of the previous preview over to the drafts of a new one, only where the draft is
-  unambiguously the same: the whole document kept its item names in the same order, or the name is
-  unique in both documents. `previous` and `next` are entries with `matchKey` and `photos`. Returns
-  the photo lists by position of `next`, and the previous entries whose photos have no unambiguous
-  draft, which the dialog must not drop or move without the user's confirmation.
+  Carries the photos of the previous preview over to the drafts of a new one. `previous` and `next`
+  are entries with `categoryId`, `signature` and `matchKey` (both taken from the document as it was
+  parsed, never from later edits in the preview), and `photos`. A name is not an identity: two items
+  can share it, and a document can be swapped for another one with the same names. So a photo list
+  follows on its own only to a draft of the same category whose whole entry in the document is
+  unchanged and unique in both documents; reordering items keeps their photos with them. Otherwise:
+  - `byName`: the draft's entry changed, but its name is unique in both documents of the same
+    category. The dialog may move these photos only when the user explicitly keeps them.
+  - `lost`: no draft can be told apart (a renamed, removed, or duplicated item, or another category).
+  Returns `assigned` (photo lists by position of `next`), `byName` ([{ index, entry }]), and `lost`.
 */
 export function carryPhotos(previous, next) {
   const assigned = next.map(() => []);
-  const withPhotos = previous.filter(entry => entry.photos.length);
-  if (!withPhotos.length) return { assigned, lost: [] };
-  const sameOrder = previous.length === next.length && previous.every((entry, index) => entry.matchKey === next[index].matchKey);
-  if (sameOrder) return { assigned: previous.map(entry => entry.photos), lost: [] };
-
-  const count = list => list.reduce((counts, entry) => counts.set(entry.matchKey, (counts.get(entry.matchKey) ?? 0) + 1), new Map());
-  const before = count(previous);
-  const after = count(next);
+  const byName = [];
   const lost = [];
-  for (const entry of withPhotos) {
-    const unique = entry.matchKey && before.get(entry.matchKey) === 1 && after.get(entry.matchKey) === 1;
-    if (unique) assigned[next.findIndex(candidate => candidate.matchKey === entry.matchKey)] = entry.photos;
+  const count = (list, key) => list.reduce((counts, entry) => counts.set(entry[key], (counts.get(entry[key]) ?? 0) + 1), new Map());
+  const signatures = [count(previous, 'signature'), count(next, 'signature')];
+  const names = [count(previous, 'matchKey'), count(next, 'matchKey')];
+  const unique = (entry, key, counts) => counts.every(map => map.get(entry[key]) === 1);
+  for (const entry of previous.filter(candidate => candidate.photos.length)) {
+    const sameCategory = next.length > 0 && next[0].categoryId === entry.categoryId;
+    const exact = sameCategory && unique(entry, 'signature', signatures) ? next.findIndex(candidate => candidate.signature === entry.signature) : -1;
+    const named = sameCategory && entry.matchKey && unique(entry, 'matchKey', names) ? next.findIndex(candidate => candidate.matchKey === entry.matchKey) : -1;
+    if (exact >= 0) assigned[exact] = entry.photos;
+    else if (named >= 0) byName.push({ index: named, entry });
     else lost.push(entry);
   }
-  return { assigned, lost };
+  return { assigned, byName, lost };
 }
 
 /*

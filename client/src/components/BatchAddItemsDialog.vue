@@ -14,7 +14,7 @@ import {
   reviewItemDraft
 } from '../../../shared/itemImport.js';
 import { BATCH_PHOTO_TYPES, MAX_BATCH_PHOTO_TOTAL_BYTES, MAX_PHOTOS_PER_BATCH_ITEM } from '../../../shared/batchPhotos.js';
-import { batchCreateOptions, carryPhotos, draftMatchKey, photoAdditionError } from '../batchPhotoAssignments.js';
+import { batchCreateOptions, carryPhotos, draftMatchKey, draftSignature, photoAdditionError } from '../batchPhotoAssignments.js';
 
 const props = defineProps({
   categories: { type: Array, required: true },
@@ -33,8 +33,8 @@ const categoryId = ref(props.initialCategoryId);
 const fields = ref([]);
 const source = ref('');
 /*
-  The previewed drafts, each an entry with a client id that never changes: { id, draft, matchKey,
-  photos, open, photoError }. Vue keys, control ids, and photos follow the id, never the position.
+  The previewed drafts, each an entry with a client id that never changes: { id, draft, categoryId,
+  signature, matchKey, photos, open, photoError }. Vue keys, control ids, and photos follow the id, never the position.
   `held` keeps the entries of the last preview while the JSON is edited, so their photos can return.
 */
 const entries = ref(null);
@@ -83,8 +83,12 @@ const photoSummary = computed(() => t('batchItems.photoCoverage', {
 const releasePhotos = list => list.forEach(entry => entry.photos.forEach(photo => URL.revokeObjectURL(photo.url)));
 
 // A valid draft starts folded so a long batch can be checked quickly; a draft that needs attention starts open.
+// Its identity for a later preview is what the document said, taken before any edit in the preview.
 const newEntry = draft => {
-  const entry = { id: nextId++, draft, matchKey: draftMatchKey(draft.name), photos: [], open: false, photoError: '' };
+  const entry = {
+    id: nextId++, draft, categoryId: category.value.id, signature: draftSignature(draft), matchKey: draftMatchKey(draft.name),
+    photos: [], open: false, photoError: ''
+  };
   entry.open = hasDraftErrors(reviewItemDraft(draft, fields.value));
   return entry;
 };
@@ -97,9 +101,9 @@ function showPreview(next, assigned) {
 }
 
 /*
-  A new preview keeps the photos of the previous one only where the draft is unambiguously the same
-  (batchPhotoAssignments.js). Otherwise it stops and asks before any photo is discarded; a photo is
-  never moved to another draft.
+  A new preview keeps the photos of the previous one on its own only where the draft is unambiguously
+  the same (batchPhotoAssignments.js). Otherwise it stops and asks: photos of a changed item with a
+  unique name move only when the user keeps them, and no photo is discarded without confirmation.
 */
 function preview() {
   error.value = '';
@@ -112,16 +116,23 @@ function preview() {
     return;
   }
   const next = drafts.map(newEntry);
-  const { assigned, lost } = carryPhotos(held.value, next);
-  if (lost.length) pendingPreview.value = { next, assigned, lost };
+  const { assigned, byName, lost } = carryPhotos(held.value, next);
+  if (lost.length || byName.length) pendingPreview.value = { next, assigned, byName, lost };
   else showPreview(next, assigned);
 }
-function confirmPreview() {
-  const { next, assigned, lost } = pendingPreview.value;
+// `keep` moves the photos of changed items to the draft with the same name; everything else listed is discarded.
+function confirmPreview(keep) {
+  const { next, assigned, byName, lost } = pendingPreview.value;
+  for (const { index, entry } of byName) {
+    if (keep) assigned[index] = entry.photos;
+    else releasePhotos([entry]);
+  }
   releasePhotos(lost);
   showPreview(next, assigned);
 }
-const lostPhotoCount = computed(() => pendingPreview.value?.lost.reduce((sum, entry) => sum + entry.photos.length, 0) ?? 0);
+// The decision belongs to the document it was asked about: any change of the JSON or the category withdraws it.
+watch([source, categoryId], () => { pendingPreview.value = null; });
+const photoTotal = list => list.reduce((sum, entry) => sum + entry.photos.length, 0);
 
 function insertTemplate() {
   const current = source.value.trim();
@@ -231,10 +242,11 @@ async function create() {
   } catch (requestError) {
     /*
       Without an answer from the application (no connection, or a proxy's empty error page) the batch
-      may have been created. The drafts stay, but another try waits until the list has been checked,
-      so the same batch is not created twice. An application refusal is definite: nothing was written.
+      may have been created, and so may it after an unexpected server failure. The drafts stay, but
+      another try waits until the list has been checked, so the same batch is not created twice. An
+      application refusal with its own code is definite: nothing was written.
     */
-    if (!(requestError instanceof ApiError) || requestError.code === 'REQUEST_FAILED') {
+    if (!(requestError instanceof ApiError) || ['REQUEST_FAILED', 'UNEXPECTED_ERROR'].includes(requestError.code)) {
       uncertain.value = true;
       checkedList.value = false;
     } else {
@@ -314,17 +326,31 @@ onBeforeUnmount(() => {
               class="alert alert-warning"
               role="alert"
             >
-              <p>
+              <p v-if="pendingPreview.byName.length">
+                {{ $t('batchItems.photosChanged', {
+                  photos: $t('batchItems.photoCount', photoTotal(pendingPreview.byName.map(match => match.entry))),
+                  items: $t('batchItems.draftCount', pendingPreview.byName.length)
+                }) }}
+              </p>
+              <p v-if="pendingPreview.lost.length">
                 {{ $t('batchItems.photosUnmatched', {
-                  photos: $t('batchItems.photoCount', lostPhotoCount),
+                  photos: $t('batchItems.photoCount', photoTotal(pendingPreview.lost)),
                   items: $t('batchItems.draftCount', pendingPreview.lost.length)
                 }) }}
               </p>
               <div class="btn-list">
                 <button
+                  v-if="pendingPreview.byName.length"
+                  type="button"
+                  class="btn btn-primary"
+                  @click="confirmPreview(true)"
+                >
+                  {{ $t('batchItems.keepPhotosByName') }}
+                </button>
+                <button
                   type="button"
                   class="btn btn-warning"
-                  @click="confirmPreview"
+                  @click="confirmPreview(false)"
                 >
                   {{ $t('batchItems.discardPhotosAndPreview') }}
                 </button>

@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import sharp from 'sharp';
 import { signIn, startServer, stopServer } from './serverProcess.js';
 
 // Photos of Batch Add from JSON: the shared manifest rules, the browser's draft assignments, the
@@ -12,9 +13,10 @@ import { signIn, startServer, stopServer } from './serverProcess.js';
 process.env.DATA_DIR = await mkdtemp(path.join(os.tmpdir(), 'inventory-batch-photos-test-'));
 
 const {
-  MAX_BATCH_PHOTOS, MAX_BATCH_PHOTO_TOTAL_BYTES, MAX_PHOTOS_PER_BATCH_ITEM, detectImageType, readBatchPhotos
+  MAX_BATCH_PHOTOS, MAX_BATCH_PHOTO_PIXELS, MAX_BATCH_PHOTO_TOTAL_BYTES, MAX_PHOTOS_PER_BATCH_ITEM, detectImageType, readBatchPhotos,
+  verifyBatchPhotos
 } = await import('../shared/batchPhotos.js');
-const { batchCreateOptions, carryPhotos, draftMatchKey, photoAdditionError } = await import('../client/src/batchPhotoAssignments.js');
+const { batchCreateOptions, carryPhotos, draftMatchKey, draftSignature, photoAdditionError } = await import('../client/src/batchPhotoAssignments.js');
 const { applySchema } = await import('../server/src/db.js');
 const { CategoryRepository } = await import('../server/src/repositories/categoryRepository.js');
 const { CustomFieldRepository } = await import('../server/src/repositories/customFieldRepository.js');
@@ -24,11 +26,14 @@ const { ItemRepository } = await import('../server/src/repositories/itemReposito
 const { ItemHistoryService } = await import('../server/src/services/itemHistoryService.js');
 const { CategoryService } = await import('../server/src/services/categoryService.js');
 const { ItemService } = await import('../server/src/services/itemService.js');
+const { verifyImage } = await import('../server/src/integrations/imageVerifier.js');
 
 const JPEG = readFileSync('test/fixtures/sound-blaster-audigy-ls-on-bubble-wrap.jpg');
-const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
-const GIF = Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1');
-const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 ')]);
+// Small, complete images of the other three types; every one of them really decodes.
+const image = format => sharp({ create: { width: 8, height: 6, channels: 3, background: '#c33' } })[format]().toBuffer();
+const [PNG, GIF, WEBP] = await Promise.all(['png', 'gif', 'webp'].map(image));
+// A PNG of 12,000 x 9,000 pixels: small on disk, but over the 100-megapixel decoding limit.
+const HUGE_PNG = await sharp({ create: { width: 12000, height: 9000, channels: 3, background: '#000' } }).png({ compressionLevel: 9 }).toBuffer();
 
 // multer's shape of one uploaded file.
 const upload = (fieldname, originalname = `${fieldname}.png`, buffer = PNG, mimetype = 'image/png') =>
@@ -40,22 +45,55 @@ const refusal = (work, code, params) => assert.throws(work, error => {
   if (params) assert.deepEqual(error.params, params);
   return true;
 });
+const asyncRefusal = (work, code, params) => assert.rejects(work, error => {
+  assert.equal(error.status, 400, `expected 400, received ${error.status}: ${error.message}`);
+  assert.equal(error.code, code);
+  if (params) assert.deepEqual(error.params, params);
+  return true;
+});
 
-test('image content is recognized by its signature, not by its declared type', () => {
+test('a signature only identifies the claimed format, not a valid image', () => {
   assert.equal(detectImageType(JPEG), 'image/jpeg');
   assert.equal(detectImageType(PNG), 'image/png');
   assert.equal(detectImageType(GIF), 'image/gif');
   assert.equal(detectImageType(WEBP), 'image/webp');
+  // A bare signature is identified as well, which is why every photo is also decoded.
+  assert.equal(detectImageType(Buffer.from([0xff, 0xd8, 0xff])), 'image/jpeg');
   for (const bytes of [Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), Buffer.from('RIFF0000WAVE'), Buffer.alloc(0), Buffer.from('GIF8')]) {
     assert.equal(detectImageType(bytes), null);
   }
+});
+
+test('the server decodes a photo completely before it accepts it', async () => {
+  for (const [bytes, type] of [[JPEG, 'image/jpeg'], [PNG, 'image/png'], [GIF, 'image/gif'], [WEBP, 'image/webp']]) {
+    assert.equal(await verifyImage(bytes, type), 'ok', type);
+  }
+  // Truncated data, a valid signature followed by junk, a bare signature, and a type the bytes are not.
+  assert.equal(await verifyImage(JPEG.subarray(0, JPEG.length / 2), 'image/jpeg'), 'invalid');
+  assert.equal(await verifyImage(PNG.subarray(0, PNG.length - 20), 'image/png'), 'invalid');
+  assert.equal(await verifyImage(Buffer.concat([PNG.subarray(0, 8), Buffer.from('not the rest of a PNG')]), 'image/png'), 'invalid');
+  assert.equal(await verifyImage(Buffer.from([0xff, 0xd8, 0xff, 0xe0]), 'image/jpeg'), 'invalid');
+  assert.equal(await verifyImage(JPEG, 'image/png'), 'invalid');
+  // The size is read from the header, so an oversized image is refused without decoding its pixels.
+  assert.equal(await verifyImage(HUGE_PNG, 'image/png'), 'dimensions');
+});
+
+test('every photo of a batch is verified, and the first refusal names its item and file', async () => {
+  const seen = [];
+  const verify = async (buffer, type) => { seen.push(type); return buffer === GIF ? 'invalid' : buffer === WEBP ? 'dimensions' : 'ok'; };
+  await verifyBatchPhotos([[upload('a')], [], [upload('b', 'b.jpg', JPEG, 'image/jpeg')]], verify);
+  assert.deepEqual(seen.sort(), ['image/jpeg', 'image/png']);
+  await asyncRefusal(() => verifyBatchPhotos([[upload('a')], [upload('b', 'scan.gif', GIF, 'image/gif')]], verify), 'BATCH_PHOTO_NOT_IMAGE',
+    { index: 2, name: 'scan.gif' });
+  await asyncRefusal(() => verifyBatchPhotos([[upload('w', 'pano.webp', WEBP, 'image/webp')]], verify), 'BATCH_PHOTO_DIMENSIONS_TOO_LARGE',
+    { index: 1, name: 'pano.webp', max: MAX_BATCH_PHOTO_PIXELS / 1000000 });
 });
 
 test('the photo manifest maps every file to exactly one item in its submitted order', () => {
   const files = [upload('k2'), upload('k1'), upload('k3', 'photo.jpg', JPEG, 'image/jpeg')];
   const photos = readBatchPhotos([{ item: 3, files: ['k3'] }, { item: 1, files: ['k2', 'k1'] }], files, 3);
   assert.deepEqual(photos.map(list => list.map(file => file.fieldname)), [['k2', 'k1'], [], ['k3']]);
-  // The stored type is the one the bytes prove, whatever the browser declared.
+  // The stored type is the one the bytes show, whatever the browser declared.
   assert.equal(readBatchPhotos([{ item: 1, files: ['a'] }], [upload('a', 'a.png', JPEG, 'image/png')], 1)[0][0].mimetype, 'image/jpeg');
   // No manifest and no files is the batch without photos.
   assert.deepEqual(readBatchPhotos(undefined, [], 2), [[], []]);
@@ -82,7 +120,7 @@ test('a missing, extra, duplicate, or conflicting photo mapping refuses the whol
   refusal(() => readBatchPhotos([{ item: 1, files: ['a'] }], two, 1), 'BATCH_PHOTO_UNREFERENCED', { key: 'b' });
 });
 
-test('photo limits and real image content are enforced per item, per file, and per batch', () => {
+test('photo limits and image signatures are enforced per item, per file, and per batch', () => {
   const keys = count => Array.from({ length: count }, (_value, index) => `k${index}`);
   const eleven = keys(MAX_PHOTOS_PER_BATCH_ITEM + 1);
   refusal(() => readBatchPhotos([{ item: 1, files: eleven }], eleven.map(key => upload(key)), 1), 'BATCH_PHOTOS_TOO_MANY_FOR_ITEM',
@@ -99,21 +137,36 @@ test('photo limits and real image content are enforced per item, per file, and p
     [upload('a'), upload('b', 'notes.png', Buffer.from('not an image'))], 2), 'BATCH_PHOTO_NOT_IMAGE', { index: 2, name: 'notes.png' });
 });
 
-test('a new preview keeps photos only on unambiguously the same draft', () => {
-  const entry = (name, ...photos) => ({ matchKey: draftMatchKey(name), photos });
-  // The same names in the same order keep every assignment, duplicates included.
-  assert.deepEqual(carryPhotos([entry('Lamp', 'a'), entry('Lamp', 'b')], [entry('Lamp'), entry('lamp ')]), { assigned: [['a'], ['b']], lost: [] });
-  // A reordered or shortened document follows unique names.
-  const moved = carryPhotos([entry('Lamp', 'a'), entry('Desk'), entry('Chair', 'c')], [entry('Chair'), entry('Lamp')]);
-  assert.deepEqual(moved, { assigned: [['c'], ['a']], lost: [] });
-  // A renamed, removed, or no longer unique draft is reported and never handed to another draft.
-  const renamed = entry('Lamp', 'a');
-  const duplicate = entry('Desk', 'd');
-  const result = carryPhotos([renamed, duplicate, entry('Chair', 'c')], [entry('Floor lamp'), entry('Desk'), entry('Desk'), entry('Chair')]);
-  assert.deepEqual(result.assigned, [[], [], [], ['c']]);
-  assert.deepEqual(result.lost, [renamed, duplicate]);
-  assert.deepEqual(carryPhotos([entry('', 'a'), entry('Desk')], [entry(''), entry('Chair')]).lost.length, 1);
-  assert.deepEqual(carryPhotos([entry('Lamp')], [entry('Desk')]), { assigned: [[]], lost: [] });
+test('a new preview moves photos on its own only to an unchanged, unique draft of the same category', () => {
+  // As the dialog builds entries: the identity comes from the parsed document.
+  const entry = (draft, photos = [], categoryId = 1) => ({
+    categoryId, signature: draftSignature({ customFields: {}, ...draft }), matchKey: draftMatchKey(draft.name), photos
+  });
+  const zenit1 = { name: 'Zenit ET', serialNumber: '001' };
+  const zenit2 = { name: 'Zenit ET', serialNumber: '002' };
+  // Two items with one name, swapped in the JSON: each photo follows its own serial number, not its position.
+  const swapped = carryPhotos([entry(zenit1, ['one']), entry(zenit2, ['two'])], [entry(zenit2), entry(zenit1)]);
+  assert.deepEqual(swapped, { assigned: [['two'], ['one']], byName: [], lost: [] });
+  // A reordered or shortened document keeps unchanged items with their photos.
+  const lamp = entry({ name: 'Lamp' }, ['a']);
+  const moved = carryPhotos([lamp, entry({ name: 'Desk' }), entry({ name: 'Chair' }, ['c'])], [entry({ name: 'Chair' }), entry({ name: 'Lamp' })]);
+  assert.deepEqual(moved, { assigned: [['c'], ['a']], byName: [], lost: [] });
+  // Identical duplicates cannot be told apart: their photos are reported, never handed out by position.
+  const twin = entry({ name: 'Lamp' }, ['t']);
+  const twins = carryPhotos([twin, entry({ name: 'Lamp' })], [entry({ name: 'Lamp' }), entry({ name: 'Lamp' })]);
+  assert.deepEqual(twins, { assigned: [[], []], byName: [], lost: [twin] });
+  // The same names in another category never inherit photos.
+  const other = carryPhotos([lamp], [entry({ name: 'Lamp' }, [], 2)]);
+  assert.deepEqual(other, { assigned: [[]], byName: [], lost: [lamp] });
+  // A changed item with a unique name is only a candidate the user has to confirm.
+  const changed = carryPhotos([lamp], [entry({ name: 'Desk' }), entry({ name: 'Lamp', location: 'Shelf' })]);
+  assert.deepEqual(changed, { assigned: [[], []], byName: [{ index: 1, entry: lamp }], lost: [] });
+  // A renamed, removed, unnamed, or no longer unique item is lost.
+  const renamed = carryPhotos([lamp, entry({ name: '' }, ['n'])], [entry({ name: 'Floor lamp' }), entry({ name: '', location: 'x' })]);
+  assert.equal(renamed.lost.length, 2);
+  const duplicated = carryPhotos([entry({ name: 'Desk' }, ['d'])], [entry({ name: 'Desk', location: 'a' }), entry({ name: 'Desk', location: 'b' })]);
+  assert.equal(duplicated.lost.length, 1);
+  assert.deepEqual(carryPhotos([entry({ name: 'Lamp' })], [entry({ name: 'Desk' })]), { assigned: [[]], byName: [], lost: [] });
 });
 
 test('the browser checks a photo before it is added to a draft', () => {
@@ -151,23 +204,24 @@ const buildService = () => {
   const category = new CategoryService(categoryRepository).create({ name: 'Tools' });
   const itemService = new ItemService({
     itemHistoryService: new ItemHistoryService({ itemHistoryRepository: new ItemHistoryRepository(db) }),
-    itemRepository, categoryRepository, customFieldRepository: new CustomFieldRepository(db), itemPhotoRepository
+    itemRepository, categoryRepository, customFieldRepository: new CustomFieldRepository(db), itemPhotoRepository, imageVerifier: verifyImage
   });
-  return { db, category, itemService, itemPhotoRepository };
+  return { db, category, itemService, itemRepository, itemPhotoRepository };
 };
 const count = (db, table) => db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count;
+const counts = db => [count(db, 'items'), count(db, 'item_photos'), count(db, 'item_field_values')];
 const document = names => ({ version: 1, category: 'Tools', items: names.map(name => ({ name })) });
 
-test('a batch with photos stores each item with its ordered photos and cover in one transaction', () => {
+test('a batch with photos stores each item with its ordered photos and cover in one transaction', async () => {
   const { db, category, itemService } = buildService();
-  const created = itemService.createBatch({
+  const created = await itemService.createBatchWithPhotos({
     categoryId: category.id,
     document: document(['Drill', 'Saw', 'Hammer']),
     photos: [{ item: 3, files: ['h'] }, { item: 1, files: ['d2', 'd1'] }]
-  }, [upload('d1', 'drill-side.png'), upload('h', 'hammer.jpg', JPEG, 'image/jpeg'), upload('d2', 'drill-front.png')]);
+  }, [upload('d1', 'drill-side.png'), upload('h', 'hammer.jpg', JPEG, 'image/jpeg'), upload('d2', 'drill-front.webp', WEBP, 'image/webp')]);
 
   assert.deepEqual(created.map(item => [item.name, item.photos.map(photo => [photo.filename, photo.sort_order])]), [
-    ['Drill', [['drill-front.png', 0], ['drill-side.png', 1]]], ['Saw', []], ['Hammer', [['hammer.jpg', 0]]]
+    ['Drill', [['drill-front.webp', 0], ['drill-side.png', 1]]], ['Saw', []], ['Hammer', [['hammer.jpg', 0]]]
   ]);
   // The first photo is the cover in the list, exactly as for an item saved through its form.
   const listed = new Map(itemService.list({ categoryId: category.id }).items.map(item => [item.name, item.thumbnail_id]));
@@ -178,13 +232,21 @@ test('a batch with photos stores each item with its ordered photos and cover in 
     { mime_type: 'image/jpeg', bytes: JPEG.length });
 });
 
-test('a refused or failing batch with photos writes no item and no photo', () => {
-  const { db, category, itemService, itemPhotoRepository } = buildService();
+test('a refused or failing batch with photos writes no item and no photo', async () => {
+  const { db, category, itemService, itemRepository, itemPhotoRepository } = buildService();
   const body = { categoryId: category.id, document: document(['Drill', 'Saw', 'Hammer']), photos: [{ item: 1, files: ['a'] }, { item: 3, files: ['b'] }] };
-  // Every check runs before the transaction: an invalid image or item leaves the database untouched.
-  refusal(() => itemService.createBatch(body, [upload('a'), upload('b', 'b.png', Buffer.from('text'))]), 'BATCH_PHOTO_NOT_IMAGE');
-  refusal(() => itemService.createBatch({ ...body, document: document(['Drill', '', 'Hammer']) }, [upload('a'), upload('b')]), 'BATCH_ITEM_INVALID');
-  refusal(() => itemService.createBatch({ ...body, photos: undefined }, [upload('a')]), 'BATCH_PHOTO_UNREFERENCED');
+  // Every check runs before the transaction: an invalid, truncated, spoofed, or oversized image, or an invalid item, writes nothing.
+  await asyncRefusal(() => itemService.createBatchWithPhotos(body, [upload('a'), upload('b', 'b.png', Buffer.from('text'))]), 'BATCH_PHOTO_NOT_IMAGE');
+  await asyncRefusal(() => itemService.createBatchWithPhotos(body, [upload('a'), upload('b', 'cut.jpg', JPEG.subarray(0, 4000), 'image/jpeg')]),
+    'BATCH_PHOTO_NOT_IMAGE', { index: 3, name: 'cut.jpg' });
+  await asyncRefusal(() => itemService.createBatchWithPhotos(body, [upload('a'), upload('b', 'fake.png', Buffer.concat([PNG.subarray(0, 8), Buffer.alloc(64)]))]),
+    'BATCH_PHOTO_NOT_IMAGE', { index: 3, name: 'fake.png' });
+  await asyncRefusal(() => itemService.createBatchWithPhotos(body, [upload('a'), upload('b', 'huge.png', HUGE_PNG)]), 'BATCH_PHOTO_DIMENSIONS_TOO_LARGE',
+    { index: 3, name: 'huge.png', max: 100 });
+  await asyncRefusal(() => itemService.createBatchWithPhotos({ ...body, document: document(['Drill', '', 'Hammer']) }, [upload('a'), upload('b')]),
+    'BATCH_ITEM_INVALID');
+  await asyncRefusal(() => itemService.createBatchWithPhotos({ ...body, photos: undefined }, [upload('a')]), 'BATCH_PHOTO_UNREFERENCED');
+  assert.deepEqual(counts(db), [0, 0, 0]);
 
   // A photo insert that fails after two items and a photo were written rolls back all of them.
   const insertMany = itemPhotoRepository.insertMany.bind(itemPhotoRepository);
@@ -193,9 +255,18 @@ test('a refused or failing batch with photos writes no item and no photo', () =>
     if (++calls === 2) throw new Error('Disk full.');
     return insertMany(itemId, files);
   };
-  assert.throws(() => itemService.createBatch(body, [upload('a'), upload('b')]), /Disk full/);
+  await assert.rejects(() => itemService.createBatchWithPhotos(body, [upload('a'), upload('b')]), /Disk full/);
   assert.equal(calls, 2);
-  assert.deepEqual([count(db, 'items'), count(db, 'item_photos'), count(db, 'item_field_values')], [0, 0, 0]);
+  assert.deepEqual(counts(db), [0, 0, 0]);
+  itemPhotoRepository.insertMany = insertMany;
+
+  // Building the answer is part of the transaction: a failure after every write still leaves nothing,
+  // so an error answer never stands for a batch that was created.
+  const findRoot = itemRepository.findRoot.bind(itemRepository);
+  itemRepository.findRoot = id => { if (id) throw new Error('Read failed.'); return findRoot(id); };
+  await assert.rejects(() => itemService.createBatchWithPhotos(body, [upload('a'), upload('b')]), /Read failed/);
+  assert.throws(() => itemService.createBatch({ ...body, photos: undefined }), /Read failed/);
+  assert.deepEqual(counts(db), [0, 0, 0]);
 });
 
 test('the batch endpoint takes multipart photos, keeps JSON batches, and keeps the photos over a restart and in a backup', async () => {
@@ -219,6 +290,8 @@ test('the batch endpoint takes multipart photos, keeps JSON batches, and keeps t
     let response = await batch(['Zenit'], [{ item: 1, files: ['a'] }], [['a', Buffer.from('plain text'), 'a.png']]);
     assert.equal(response.status, 400);
     assert.deepEqual(await error(response), { code: 'BATCH_PHOTO_NOT_IMAGE', params: { index: 1, name: 'a.png' } });
+    response = await batch(['Zenit'], [{ item: 1, files: ['a'] }], [['a', JPEG.subarray(0, 5000), 'cut.jpg', 'image/jpeg']]);
+    assert.deepEqual(await error(response), { code: 'BATCH_PHOTO_NOT_IMAGE', params: { index: 1, name: 'cut.jpg' } });
     response = await batch(['Zenit'], [{ item: 1, files: ['a'] }], [['a', PNG, 'a.svg', 'image/svg+xml']]);
     assert.deepEqual(await error(response), { code: 'UNSUPPORTED_IMAGE_TYPE', params: {} });
     response = await batch(['Zenit'], [{ item: 2, files: ['a'] }], [['a', PNG, 'a.png']]);

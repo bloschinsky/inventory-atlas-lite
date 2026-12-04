@@ -533,19 +533,22 @@ audits, and deleting the container keeps its audits readable.
    images (on a phone, also from the photo library), **Take photo** to use the camera where the
    browser offers it, drag image files from the desktop onto the card, or paste a copied image while
    the card's **Photos** area or one of its buttons has focus. Pasting text into a field stays a text
-   paste. Up to 10 photos per item, 15 MB each, and at most 100 photos and 150 MB per batch; JPEG,
-   PNG, WebP, and GIF only. Use the arrows to reorder, the star to make a photo the **Cover**, the
+   paste. Up to 10 photos per item, 15 MB and 100 megapixels each, and at most 100 photos and 150 MB
+   per batch; complete JPEG, PNG, WebP, and GIF images only. Use the arrows to reorder, the star to make a photo the **Cover**, the
    replace button to swap a photo for another file, and the trash button to remove it. The summary
    counts the items with photos, for example *7 of 10 with photos*; items without photos are fine.
    Press **Remove** to drop an item and its photos from the batch. **Edit JSON** goes back to the
-   pasted text: when you preview it again, photos stay with the item of the same name. If a name
-   changed or is no longer unique, the preview first asks whether to discard those photos — a photo
-   is never moved to a different item.
+   pasted text. When you preview it again, photos stay with an item whose entry in the JSON is
+   unchanged, wherever it moved. If an item changed but kept its unique name, the preview asks whether
+   it is the same item before its photos follow it. Photos of a renamed or removed item, of items
+   that cannot be told apart, or of another category are discarded only after you confirm — a photo
+   is never moved to a different item without your choice.
 6. Press **Create N Items**. The button stays disabled while any item still has a problem. The whole
    batch, photos included, is created at once: if anything fails, no item and no photo is created,
    and the drafts and photos stay in the dialog so you can fix the problem and try again. While it is
    being created, the dialog cannot be closed or changed. If the connection breaks before the server
-   answers, the dialog says that the batch may have been created: open the Items list in a new tab
+   answers, or the server reports an unexpected error, the dialog says that the batch may have been
+   created: open the Items list in a new tab
    and check before you confirm another try, so the batch is not created twice. The list then shows
    the category, each item with its cover, and a message with the number of created items.
    **Cancel** or `Escape` discards the draft and its photos.
