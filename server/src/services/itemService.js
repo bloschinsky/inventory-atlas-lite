@@ -1,6 +1,7 @@
 import { httpError } from '../httpError.js';
 import { errorBody } from '../../../shared/appError.js';
 import { itemImportRequestBody, readItemImportDocument } from '../../../shared/itemImport.js';
+import { readBatchPhotos } from '../../../shared/batchPhotos.js';
 import { isCustomColumnKey } from '../../../shared/itemColumns.js';
 import { buildItemColumns } from './itemColumns.js';
 import { readFieldValues, readItemDetails, requiredText, validateIsNew, validateSourceUrl } from '../../../shared/itemValidation.js';
@@ -381,9 +382,12 @@ export class ItemService {
   /*
     The import document is read again here: the client preview is convenience, not the authority.
     Every item then goes through the regular create rules inside one transaction, so a single
-    refusal or failure leaves the database exactly as it was.
+    refusal or failure leaves the database exactly as it was. `files` are the uploaded photos of a
+    multipart request, mapped to the items by `body.photos` (shared/batchPhotos.js); they are checked
+    before anything is written and stored in the same transaction, in their submitted order, so the
+    first photo of an item is its cover.
   */
-  createBatch(body) {
+  createBatch(body, files = []) {
     const category = this.categories.findById(Number.parseInt(body?.categoryId));
     if (!category) throw httpError(400, 'CATEGORY_REQUIRED');
     const fields = this.fields.listByCategory(category.id);
@@ -393,16 +397,21 @@ export class ItemService {
     } catch (error) {
       throw error.status ? error : httpError(400, 'INVALID_REQUEST');
     }
+    const photos = readBatchPhotos(body.photos, files, drafts.length);
     const ids = this.items.transaction(() => drafts.map((draft, index) => {
+      let itemId;
       try {
-        return this.insertItem(itemImportRequestBody(draft, category.id, fields));
+        itemId = this.insertItem(itemImportRequestBody(draft, category.id, fields));
       } catch (error) {
         // The refusal of one draft names its position; the original reason travels as a nested error.
         if (error.code && error.status) throw httpError(error.status, 'BATCH_ITEM_INVALID', { index: index + 1, reason: errorBody(error) });
         throw error;
       }
+      if (photos[index].length) this.photos.insertMany(itemId, photos[index]);
+      return itemId;
     }));
-    return ids.map(id => this.present(this.items.findDetailed(id)));
+    // Each created item carries its photo metadata, so the caller sees the covers without another request.
+    return ids.map(id => ({ ...this.present(this.items.findDetailed(id)), photos: this.photos.listMetadata(id) }));
   }
 
   update(id, body) {

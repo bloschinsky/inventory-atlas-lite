@@ -27,6 +27,8 @@ makes the next photo the cover, and any reorder can change it.
   entries, and checklist runs all show the same cover as the thumbnail.
 - Deleting the cover, in the form or on Item Details, makes the next photo the cover. Deleting the
   only photo leaves the item without a thumbnail, as before.
+- [Batch Add from JSON](batch-add-items.md) applies the same rule to the photos of each proposed
+  item: they are stored in the order the preview shows, so its first photo is the new item's cover.
 
 ## Data model and migration
 

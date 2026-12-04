@@ -212,6 +212,19 @@ body.app-menu-open { overflow: hidden; }
 .app-photo-tile-badge-end { left: auto; right: .375rem; }
 .app-photo-tile-action { min-width: 44px; min-height: 44px; }
 
+/* Batch Add from JSON: compact photo rows per proposed item, 44px controls, and the visible focus of a file button. */
+.app-touch-target { min-height: 44px; }
+.app-file-button { cursor: pointer; }
+.app-file-button:focus-within { outline: 2px solid var(--tblr-primary); outline-offset: 2px; }
+.app-batch-heading { flex: 1 1 12rem; min-width: 0; }
+.app-batch-photos:focus-visible { outline: 2px solid var(--tblr-primary); outline-offset: 4px; border-radius: var(--tblr-border-radius); }
+.app-batch-photo-frame { flex: none; width: 4rem; height: 4rem; }
+.app-batch-photo-name { flex: 1 1 8rem; min-width: 0; }
+.app-batch-drop { box-shadow: 0 0 0 2px var(--tblr-primary); }
+.app-batch-chevron { transition: transform .15s; }
+.app-batch-chevron-open { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .app-batch-chevron { transition: none; } }
+
 /* URL import review: smaller image candidates, and long found text that stays readable without stretching the dialog. */
 .app-url-import-image { width: 9rem; }
 .app-url-import-image .app-photo-tile-frame { height: 7rem; }

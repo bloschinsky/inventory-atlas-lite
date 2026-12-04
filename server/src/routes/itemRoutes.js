@@ -1,6 +1,8 @@
 import { Router } from 'express';
+import { httpError } from '../httpError.js';
+import { BATCH_REQUEST_FIELD } from '../../../shared/batchPhotos.js';
 
-export const createItemRoutes = ({ itemService, bulkReplaceService, itemTransferService, itemLifecycleService }) => {
+export const createItemRoutes = ({ itemService, bulkReplaceService, itemTransferService, itemLifecycleService, batchItemUpload }) => {
   const router = Router();
 
   router.get('/api/items', (req, res) => res.json(itemService.list(req.query)));
@@ -26,8 +28,21 @@ export const createItemRoutes = ({ itemService, bulkReplaceService, itemTransfer
   });
   // A POST because a print job can name hundreds of UUIDs, more than a query string should carry.
   router.post('/api/items/labels', (req, res) => res.json(itemService.labels(req.body)));
-  // One atomic create for a whole reviewed import document; the browser never sends N separate creates.
-  router.post('/api/items/batch', (req, res) => res.status(201).json(itemService.createBatch(req.body)));
+  /*
+    One atomic create for a whole reviewed import document; the browser never sends N separate creates.
+    A JSON body is { categoryId, document }. A multipart body carries the same object, plus the photo
+    manifest, as the JSON text of its `request` field, and each photo as a file part named by its key.
+  */
+  router.post('/api/items/batch', batchItemUpload, (req, res) => {
+    if (!Array.isArray(req.files)) return res.status(201).json(itemService.createBatch(req.body));
+    let body;
+    try {
+      body = JSON.parse(req.body?.[BATCH_REQUEST_FIELD]);
+    } catch {
+      throw httpError(400, 'BATCH_REQUEST_INVALID');
+    }
+    res.status(201).json(itemService.createBatch(body, req.files));
+  });
   // Preview never writes; the replacement itself finds its matches again when it runs.
   router.post('/api/items/bulk-replace/preview', (req, res) => res.json(bulkReplaceService.preview(req.body)));
   router.post('/api/items/bulk-replace', (req, res) => res.json(bulkReplaceService.apply(req.body)));

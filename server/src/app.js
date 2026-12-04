@@ -61,7 +61,7 @@ import { UpdateService } from './services/updateService.js';
 import { UrlImportAiService } from './services/urlImportAiService.js';
 import { UrlImportService } from './services/urlImportService.js';
 import { errorHandler, maintenanceGuard } from './http/errorHandler.js';
-import { createImageUpload, createRestoreUpload } from './http/uploads.js';
+import { createBatchItemUpload, createImageUpload, createRestoreUpload } from './http/uploads.js';
 import { createAiRoutes } from './routes/aiRoutes.js';
 import { createBackupRoutes } from './routes/backupRoutes.js';
 import { createCapabilityRoutes } from './routes/capabilityRoutes.js';
@@ -212,7 +212,7 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   app.use(createDashboardRoutes({ dashboardService }));
   app.use(createDatabaseMetadataRoutes({ databaseMetadataService }));
   app.use(createFieldRoutes({ customFieldService, aiFieldService }));
-  app.use(createItemRoutes({ itemService, bulkReplaceService, itemTransferService, itemLifecycleService }));
+  app.use(createItemRoutes({ itemService, bulkReplaceService, itemTransferService, itemLifecycleService, batchItemUpload: createBatchItemUpload() }));
   app.use(createUrlImportRoutes({ urlImportService, urlImportAiService }));
   app.use(createItemTemplateRoutes({ itemTemplateService }));
   app.use(createChecklistRoutes({ checklistService, checklistRunService }));

@@ -11,6 +11,7 @@ import { createFieldRoutes } from '../../../server/src/routes/fieldRoutes.js';
 import { createItemRoutes } from '../../../server/src/routes/itemRoutes.js';
 import { createItemTemplateRoutes } from '../../../server/src/routes/itemTemplateRoutes.js';
 import { createPhotoRoutes } from '../../../server/src/routes/photoRoutes.js';
+import { BATCH_PHOTO_TYPES, MAX_BATCH_PHOTOS, MAX_BATCH_PHOTO_BYTES } from '../../../shared/batchPhotos.js';
 import { createResponse, matchRoute } from './express.js';
 import { photoFiles } from './fixture.js';
 import { seedDemoInventory } from './seed.js';
@@ -27,20 +28,31 @@ import { createDemoServices } from './services.js';
 const photoUrls = import.meta.glob('./photos/*.webp', { query: '?url', import: 'default', eager: true });
 
 // The same image types and limits as the upload middleware in server/src/http/uploads.js.
-const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
-const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
+const IMAGE_TYPES = new Set(BATCH_PHOTO_TYPES);
 const uploadError = code => Object.assign(new Error(code), { name: 'MulterError', code });
+
+const readFile = async (fieldname, file) => {
+  if (!IMAGE_TYPES.has(file.type)) throw httpError(400, 'UNSUPPORTED_IMAGE_TYPE');
+  if (file.size > MAX_BATCH_PHOTO_BYTES) throw uploadError('LIMIT_FILE_SIZE');
+  return { fieldname, originalname: file.name, mimetype: file.type, size: file.size, buffer: new Uint8Array(await file.arrayBuffer()) };
+};
 
 const imageUpload = {
   array: (field, maxCount) => async req => {
     const files = req.formData?.getAll(field) ?? [];
     if (files.length > maxCount) throw uploadError('LIMIT_FILE_COUNT');
-    req.files = await Promise.all(files.map(async file => {
-      if (!IMAGE_TYPES.has(file.type)) throw httpError(400, 'UNSUPPORTED_IMAGE_TYPE');
-      if (file.size > MAX_PHOTO_BYTES) throw uploadError('LIMIT_FILE_SIZE');
-      return { originalname: file.name, mimetype: file.type, size: file.size, buffer: new Uint8Array(await file.arrayBuffer()) };
-    }));
+    req.files = await Promise.all(files.map(file => readFile(field, file)));
   }
+};
+
+// multer's .any() of a Batch Add request: text fields become req.body, every file part a file.
+const batchItemUpload = async req => {
+  if (!req.formData) return;
+  const entries = [...req.formData.entries()];
+  const files = entries.filter(([, value]) => typeof value !== 'string');
+  if (files.length > MAX_BATCH_PHOTOS) throw uploadError('LIMIT_FILE_COUNT');
+  req.body = Object.fromEntries(entries.filter(([, value]) => typeof value === 'string'));
+  req.files = await Promise.all(files.map(([name, file]) => readFile(name, file)));
 };
 
 const unavailable = () => { throw httpError(501, 'DEMO_UNAVAILABLE'); };
@@ -70,7 +82,7 @@ const createRouters = services => [
   createDashboardRoutes(services),
   createDatabaseMetadataRoutes(services),
   createFieldRoutes({ ...services, aiFieldService: { generateForCategory: unavailable } }),
-  createItemRoutes(services),
+  createItemRoutes({ ...services, batchItemUpload }),
   createItemTemplateRoutes(services),
   createChecklistRoutes(services),
   createPhotoRoutes({ ...services, imageUpload })

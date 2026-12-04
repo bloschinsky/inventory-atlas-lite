@@ -7,8 +7,11 @@ JSON** on the Items page, picks the category, pastes or generates an item import
 **Preview**, edits or removes the proposed items, and then commits them with a single atomic request.
 Nothing reaches the database before that explicit confirmation, and a failed batch creates no item.
 
-The feature covers structured item data only. It does not import photos, download images, accept
-base64 data, or call any AI service; photos are added to each item afterwards through its form.
+Photos are optional and are added per proposed item in the preview, from this device only: chosen,
+taken with the camera, dropped, or pasted. They travel with the batch in the same atomic request, so
+an item and its photos are created together or not at all. The import document itself stays version
+1 and never carries photos; the feature downloads no image, accepts no Base64 data, and calls no AI
+service.
 
 ## Item import format
 
@@ -84,13 +87,97 @@ base64 data, or call any AI service; photos are added to each item afterwards th
 - Value problems are shown inline on the affected control and the card is outlined, for example
   `Field "Ports" must be a number.` or `Item name is required.` A summary above the cards counts the
   items and how many need attention. The review is recalculated after every edit or removal.
-- **Remove** drops that item from the draft only. **Edit JSON** returns to the pasted text.
+- A draft without errors starts folded to its header (number, name, photo count) and its Photos
+  section; **Details** (`aria-expanded`) opens its fields, and **Expand all** / **Collapse all** act on
+  every card. A draft with errors starts open and is marked **Needs attention**; a refusal of the
+  server for one item opens that item. Folded fields stay in the page (`v-show`), so edits and errors
+  are never lost by folding.
+- The summary adds the photo coverage, for example `3 items in this batch. 2 of 3 with photos, 4 photos.`
+- **Remove** drops that item, and its photos, from the draft only. **Edit JSON** returns to the pasted text.
 - **Create N Items** counts the remaining drafts. It stays disabled while any draft is invalid or no
-  draft is left.
+  draft is left. Items without photos are valid.
 - After a successful create the dialog closes, the Items list switches to the batch's category, and a
-  dismissible message reports how many items were created. A server-side refusal keeps the dialog and
-  its drafts open and shows the reason.
-- `Escape`, **Cancel**, the close button, and a click on the backdrop discard the whole draft.
+  dismissible message reports how many items were created. A server-side refusal keeps the dialog,
+  its drafts, and their photos open and shows the reason.
+- `Escape`, **Cancel**, the close button, and a click on the backdrop discard the whole draft and
+  release every photo preview (object URL).
+
+## Photos in the preview
+
+- Every card has a compact, optional **Photos** section above its fields: **Add photos** (a file
+  input with `multiple`, which on phones also offers the photo library), **Take photo** (`capture="environment"`,
+  the camera where the browser offers it), and one row per photo with a 4 rem thumbnail, its file
+  name, the **Cover** badge on the first photo, and 44 px controls: move left, **Make cover**, move
+  right, **Replace photo**, and **Remove photo**. The first photo is the cover, exactly as in
+  [Item photo order](item-photo-order.md); there is no cover flag.
+- Image files dragged from the desktop are added to the card they are dropped on; the card is
+  outlined while a file is dragged over it. A `paste` event inside a card adds its images to that
+  card. When the paste target is a text control and the clipboard also carries text, the paste stays
+  a text paste and no photo is added. The Photos area is focusable, so an image can be pasted with
+  the keyboard without focusing a field.
+- The browser checks each addition with the server's limits (`photoAdditionError`): JPEG, PNG, WebP,
+  or GIF only, 15 MB per file, 10 photos per item, 100 photos and 150 MB per batch. A refused file
+  shows its reason on that card and changes nothing.
+- **Identity.** Every draft is an entry with a client id that never changes; Vue keys, control ids,
+  and photos follow it, and the item's position is computed only when the request is sent. Removing
+  or reordering a draft can therefore never attach its files to another item. Photos survive field
+  edits, folding, and failed submissions.
+- **Edit JSON and a new preview.** The entries of the last preview, photos included, are held while
+  the JSON is edited. The next preview carries photos over only where the draft is unambiguously the
+  same (`carryPhotos`): the item names (trimmed, case-insensitive, as they were in the previewed
+  document) are unchanged and in the same order, or the name is unique in both documents. Otherwise
+  the dialog warns how many photos of how many items cannot be matched and offers **Discard these
+  photos and preview** or **Keep editing**; a photo is never moved to a different draft. A change of
+  category goes through the same rule, since a document must name the selected category.
+- **While creating**, every control of the cards, Remove, Edit JSON, Cancel, the close button,
+  `Escape`, and the backdrop are disabled, and **Create** shows *Creating…*, so the batch cannot be
+  sent twice or discarded halfway.
+- **An uncertain outcome.** An answer from the application, success or refusal, is definite: the
+  batch is all-or-nothing. When no answer arrives (a network error, or a proxy's error page without
+  the application's `{ error }` body, `REQUEST_FAILED`), the batch may or may not exist. The dialog
+  then keeps the drafts and photos, says *The batch may have been created*, links to the Items list
+  in a new tab, and keeps **Create** disabled until *I checked the Items list: this batch was not
+  created* is ticked. Recovery is to look for the batch's items in that list: because the batch is
+  atomic, either all of them exist (close the dialog) or none does (tick the box and create again).
+
+## Request contract
+
+- `POST /api/items/batch` with `Content-Type: application/json` takes `{ "categoryId": 3, "document": { … } }`
+  exactly as before. The client still sends this form when no draft has a photo.
+- With photos it is `multipart/form-data`: one text field `request` holding the JSON of
+  `{ "categoryId", "document", "photos" }`, and one file part per photo, whose field name is that
+  photo's opaque key. `photos` is the manifest:
+
+  ```json
+  [{ "item": 1, "files": ["p3", "p0"] }, { "item": 4, "files": ["p7"] }]
+  ```
+
+  `item` is the 1-based position of the item in `document.items`, and `files` the keys of its photos
+  in their order; the first is the cover. Keys match `[A-Za-z0-9_-]{1,64}`. Positions and keys are
+  transport-only and never stored. Items without photos are left out.
+- `readBatchPhotos` (`shared/batchPhotos.js`) refuses the whole request, before anything is written,
+  when the manifest is malformed (`BATCH_PHOTOS_MANIFEST_INVALID`), names an item outside the document
+  (`BATCH_PHOTOS_ITEM_INVALID`) or one item twice (`BATCH_PHOTOS_ITEM_DUPLICATE`), uses one key twice
+  or receives two parts with one key (`BATCH_PHOTO_KEY_DUPLICATE`), lists a key without a file
+  (`BATCH_PHOTO_MISSING`), receives a file no item lists (`BATCH_PHOTO_UNREFERENCED`), gives one item
+  more than 10 photos (`BATCH_PHOTOS_TOO_MANY_FOR_ITEM`), or carries more than 100 photos
+  (`BATCH_PHOTOS_TOO_MANY`) or 150 MB (`BATCH_PHOTOS_TOO_LARGE`). Every file must really be an image:
+  its first bytes are checked for the JPEG, PNG, GIF, or WebP signature (`BATCH_PHOTO_NOT_IMAGE`, with
+  the item and file name), and the stored MIME type is the detected one, not the declared one. A
+  `request` field that is missing or not JSON is `BATCH_REQUEST_INVALID`.
+- **Resource bounds.** `createBatchItemUpload` (`server/src/http/uploads.js`) refuses a multipart
+  request without a `Content-Length` (`411`) or one longer than 150 MB plus 2 MB for the document
+  (`413 BATCH_PHOTOS_TOO_LARGE`) before reading its body. Multer then keeps the files in memory with
+  a 15 MB file limit, at most 100 files, one text field of at most 1 MB (the JSON body limit), and
+  only the four image types (`UNSUPPORTED_IMAGE_TYPE`, `UPLOAD_FILE_TOO_LARGE`,
+  `UPLOAD_TOO_MANY_FILES`). A reverse proxy in front of Atlas must accept request bodies of that size
+  (for example `client_max_body_size 160m;` in nginx); Caddy and Traefik have no default limit.
+- The answer is `201` with the created items in document order, as before; each item now also carries
+  `photos` (`id`, `filename`, `mime_type`, `sort_order`, `created_at`), empty for an item without
+  photos, so the caller has the cover without another request. Existing clients that ignore the new
+  property are unaffected.
+- The route keeps its `items:write` permission in the authorization matrix; a viewer is refused with
+  `403` before the body is read.
 
 ## Implementation overview
 
@@ -112,16 +199,27 @@ base64 data, or call any AI service; photos are added to each item afterwards th
   document against the category's current fields rather than trusting the client, and then creates
   every item through the same `insertItem` path as `POST /api/items` — `readAttributes`, UUID
   generation in `ItemRepository.insert`, and the field-value writes — inside one
-  `ItemRepository.transaction`. Any refusal or failure rolls back the whole batch. Refusals are
+  `ItemRepository.transaction`. The photos of each item are stored right after it, in the same
+  transaction, through `ItemPhotoRepository.insertMany`, the same path as a regular upload, which
+  writes `sort_order` `0..n-1` in the submitted order. Any refusal or failure — of an item or of a
+  photo insert — rolls back the whole batch, photos and metadata included. Refusals are
   `400` with the item position prepended, for example `Item 2: Field "Ports" must be a number.`
-- `client/src/components/BatchAddItemsDialog.vue` is the editor and preview; the drafts are plain
-  reactive objects and the review is a computed value. It uses the same Vue-driven Bootstrap modal
+- `client/src/components/BatchAddItemsDialog.vue` is the editor and preview; the drafts are reactive
+  entries with a stable client id, their photos, and their folded state, and the review is a
+  computed value. `client/src/batchPhotoAssignments.js` holds its DOM-free photo rules: the match
+  key of a draft, `carryPhotos` for a new preview, `photoAdditionError`, and `batchCreateOptions`,
+  which builds the JSON or multipart request.
+- `shared/batchPhotos.js` holds the photo limits, the image signature check, and `readBatchPhotos`.
+- The public demo builds the same route with a stand-in of multer's `.any()` over the request's
+  `FormData` (`client/src/demo/backend.js`), so the batch with photos runs on its in-memory database
+  with the same service and rules. It uses the same Vue-driven Bootstrap modal
   markup as the other dialogs, without Bootstrap JavaScript.
 - `client/src/pages/ItemsList.vue` owns the button, the success message, and the list refresh.
 
 ## Boundaries
 
-- No photos, image URLs, base64 data, or AI processing.
+- Photos come only from files on this device. No image URLs, Base64 data, remote fetches, AI image
+  matching, or bulk assignment of a folder of photos to many items.
 - Items are always created top-level; the containing item is set afterwards in the item form.
 - The document cannot create categories or custom fields, and it cannot update existing items.
 - There is no item export and no CSV import.
@@ -140,4 +238,19 @@ base64 data, or call any AI service; photos are added to each item afterwards th
   server restart.
 - `test/e2e/batch-items.spec.js` — the browser flow: filter by category, open the dialog, insert the
   template and check its category fields, preview a three-item document, see and fix an inline error,
-  edit a value, remove one item, create the batch, and check the created items.
+  open a folded draft, edit a value, remove one item, create the batch, and check the created items.
+- `test/batch-photos.test.js` — the shared manifest rules (mapping in order, every missing, extra,
+  duplicate, and conflicting mapping, item, file, and batch limits, image signatures and the detected
+  type), `carryPhotos` (same order, unique names, renamed, removed, and duplicated names),
+  `photoAdditionError`, the JSON and multipart request of `batchCreateOptions`, a service batch with
+  ordered photos and covers, refusals that write nothing, a photo insert that fails after earlier
+  items and photos were written and leaves no item, photo, or field value, and the HTTP contract over
+  a real server: refusals, a mixed batch, the stored bytes and type, the viewer's `403`, the
+  unchanged JSON request, the photo order in a downloaded backup, and the covers after a restart.
+- `test/e2e/batch-item-photos.spec.js` — chosen, dropped, and pasted photos reaching only their own
+  card, a text paste left alone, Make cover, Replace, removing the middle draft, Edit JSON with the
+  same and with a renamed item (warning, Keep editing), a single create request and the created
+  covers and order; a refused batch and an interrupted one that keep drafts and photos, the
+  confirmation before another try, and the disabled controls during the request; refused files and
+  the per-item limit; and a 390 px phone without sideways scrolling and with 44 px photo controls.
+- `test/e2e/demo.spec.js` — the batch with a photo in the public demo, without any server request.

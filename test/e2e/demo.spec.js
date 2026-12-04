@@ -105,6 +105,30 @@ test('changes stay in the page, and Reset demo returns to the canonical inventor
   await expect(page.getByRole('heading', { name: 'Compact flashlight', exact: true })).toBeVisible();
 });
 
+test('Batch Add from JSON creates items with their photos inside the demo', async ({ page }) => {
+  const requests = watchRequests(page);
+  const storage = createDemoFixture('en').categories.find(category => category.key === 'storage').name;
+  await open(page, '#/items');
+  await page.getByLabel('Category').selectOption({ label: storage });
+  await page.getByRole('button', { name: 'More ways to add an item' }).click();
+  await page.getByRole('button', { name: 'Batch Add from JSON' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Item import JSON').fill(JSON.stringify({ version: 1, category: storage, items: [{ name: 'Visitor crate' }, { name: 'Visitor box' }] }));
+  await dialog.getByRole('button', { name: 'Preview' }).click();
+  await dialog.getByLabel('Add photos to proposed item 1').setInputFiles({
+    name: 'visitor-crate.png', mimeType: 'image/png', buffer: fs.readFileSync('test/e2e/fixtures/sample-photo.png')
+  });
+  await expect(dialog.getByText('1 of 2 with photos, 1 photo.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Create 2 Items' }).click();
+  await expect(page.getByText(`Created 2 items in ${storage}.`)).toBeVisible();
+
+  await page.getByRole('link', { name: 'Visitor crate', exact: true }).first().click();
+  const photo = page.getByRole('img', { name: 'visitor-crate.png' }).first();
+  await expect(photo).toBeVisible();
+  expect(await photo.evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true);
+  expect(requests.some(url => url.includes('/api/'))).toBe(false);
+});
+
 test('a deep link to a demo page survives a reload', async ({ page }) => {
   await open(page, '#/hierarchy');
   await expect(page.getByRole('heading', { name: 'Hierarchy', level: 1 })).toBeVisible();
