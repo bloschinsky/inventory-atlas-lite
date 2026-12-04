@@ -1637,7 +1637,9 @@
     "commandHelp": {
       "proxmoxList": "On the Proxmox host, find the ID (CTID) of the Inventory Atlas Lite container:",
       "proxmoxHost": "Then run this on the host, replacing {ctid} with that ID:",
-      "proxmoxInside": "Or run this in a shell inside the container (pct enter {ctid}):",
+      "proxmoxInside": "Or open a shell inside the container with pct enter {ctid} and run it there with its full path:",
+      "proxmoxLegacy": "If the host says Failed to exec … inventory-atlas-auth, or the container says command not found, this command is not installed. The usual cause is an installation updated from a release before 0.71.0. Run the copy in the application folder instead:",
+      "proxmoxLegacyUpdate": "Once you have used the code, run the updater once so it installs inventory-atlas-auth and the in-app update service. This is a full update: it backs up the database and installs the latest release:",
       "dockerHost": "On the Docker host, replacing {container} with the container name or ID from docker ps:",
       "manualRun": "In the application folder on the server, with the same DATA_DIR as the running server:",
       "usernameNote": "Replace {username} with the name of the account that needs a new password.",

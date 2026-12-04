@@ -171,20 +171,23 @@ Open a shell in the container with `pct enter <CTID>` and run:
 systemctl status inventory-atlas-lite
 systemctl restart inventory-atlas-lite
 journalctl -u inventory-atlas-lite -f
-inventory-atlas-lite-update
-inventory-atlas-auth users              # the accounts and their roles
-inventory-atlas-auth recover <username> # a one-time code that sets a new password (--revoke-tokens: also revoke its API tokens)
+/usr/local/sbin/inventory-atlas-lite-update
+/usr/local/sbin/inventory-atlas-auth users              # the accounts and their roles
+/usr/local/sbin/inventory-atlas-auth recover <username> # a one-time code that sets a new password (--revoke-tokens: also revoke its API tokens)
 ```
+
+Give the two installation commands their full path. `pct enter`, like `pct exec`, starts a shell
+with `PATH=/sbin:/bin:/usr/sbin:/usr/bin`, which does not include the `/usr/local/sbin` they are
+installed into, so the bare names answer "command not found".
 
 `inventory-atlas-auth` runs the application's own command line as `inventory-atlas` with the
 installation's `DATA_DIR`, so the security store keeps its owner. It prints one-time codes, never
 passwords: the code is entered on the sign-in page (**Use a recovery code**) together with the new
 password. A recovery code also enables a disabled account and ends its other sessions.
 
-To run them from the Proxmox host instead, give the updater its full path. `pct exec` uses
-`PATH=/sbin:/bin:/usr/sbin:/usr/bin`, which does not include the `/usr/local/sbin` the updater is
-installed into, so the bare name fails with "Failed to exec". The same applies to a command passed as
-an argument to `ssh`, because that is not a login shell either.
+To run them from the Proxmox host instead, use `pct exec` with the same full paths; a bare name fails
+there with "Failed to exec". The same applies to a command passed as an argument to `ssh`, because
+that is not a login shell either.
 
 ```bash
 pct exec <CTID> -- systemctl status inventory-atlas-lite
@@ -206,9 +209,11 @@ version before reporting success.
 
 ## Updating
 
+In a `pct enter` shell (or with `pct exec <CTID> --` in front, from the host):
+
 ```bash
-inventory-atlas-lite-update                  # latest stable release
-inventory-atlas-lite-update --version v0.8.0 # a specific release
+/usr/local/sbin/inventory-atlas-lite-update                  # latest stable release
+/usr/local/sbin/inventory-atlas-lite-update --version v0.8.0 # a specific release
 ```
 
 The same update can be started from the application: **About → Check for updates → Update to
@@ -219,21 +224,25 @@ reloads when the new version is healthy.
 **Updating to 0.71.0 or later from an earlier release** adds sign-in. The inventory, photos, settings,
 and backups are kept, and the application is locked right after the update until an administrator
 exists. That first update is still driven by the previous release's updater, which does not install
-`inventory-atlas-auth` yet, so create the administrator with the copy in the application directory:
+`inventory-atlas-auth` yet: `/usr/local/sbin/inventory-atlas-auth` answers "Failed to exec" from the
+host and "No such file or directory" inside the container. Create the administrator with the copy in
+the application directory, then run the updater once more so it installs the command and the update
+units described below:
 
 ```bash
 pct exec <CTID> -- sh /opt/inventory-atlas-lite/app/deploy/inventory-atlas-auth init
+pct exec <CTID> -- /usr/local/sbin/inventory-atlas-lite-update
 ```
 
-The next update installs `/usr/local/sbin/inventory-atlas-auth`. If other devices reach the
-application over plain HTTP, add `ATLAS_ALLOW_HTTP=true` (trusted LAN only) or an HTTPS reverse proxy
+The **Setup help** of the **Create the first administrator** page shows the same two commands. If
+other devices reach the application over plain HTTP, add `ATLAS_ALLOW_HTTP=true` (trusted LAN only) or an HTTPS reverse proxy
 as described under [Install](#install) before you rely on signing in from them. Rolling back to a
 release before 0.71.0 removes sign-in again; `auth.sqlite` is left untouched and is used once you
 update again.
 
 An installation created before this feature existed registers the updater units during its next
 command-line update, but that run is still driven by the previous release's script. Run
-`inventory-atlas-lite-update` once more afterwards, or re-run the installer, so the units are
+`/usr/local/sbin/inventory-atlas-lite-update` once more afterwards, or re-run the installer, so the units are
 registered; until then **About** reports that this installation cannot update itself.
 
 The updater resolves and downloads the requested release first, so an unavailable or invalid version

@@ -44,10 +44,15 @@ const steps = computed(() => {
   }
   const action = props.topic === 'recover' ? 'recover <username>' : 'init';
   return {
+    // Full paths only: pct exec and pct enter both give a PATH without /usr/local/sbin. An
+    // installation first updated to 0.71.0+ by an older updater has no wrapper yet, so it runs the
+    // application's copy, and the next update installs the wrapper.
     proxmox: [
       ['proxmoxList', 'pct list'],
       ['proxmoxHost', `pct exec <CTID> -- /usr/local/sbin/inventory-atlas-auth ${action}`],
-      ['proxmoxInside', `inventory-atlas-auth ${action}`]
+      ['proxmoxInside', `/usr/local/sbin/inventory-atlas-auth ${action}`],
+      ['proxmoxLegacy', `pct exec <CTID> -- sh /opt/inventory-atlas-lite/app/deploy/inventory-atlas-auth ${action}`],
+      ['proxmoxLegacyUpdate', 'pct exec <CTID> -- /usr/local/sbin/inventory-atlas-lite-update']
     ],
     docker: [['dockerHost', `docker exec <container> node server/src/cli/auth.js ${action}`]],
     manual: [['manualRun', `npm run auth -- ${action}`]]

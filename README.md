@@ -165,7 +165,7 @@ The script prints the configuration for confirmation, installs the latest stable
 verifying its `SHA256SUMS`, and reports the URL of the running application. Defaults are 1 core,
 2048 MiB RAM, an 8 GiB disk, DHCP on `vmbr0`, and port `3000`.
 
-Then create the first administrator inside the container (`pct exec <CTID> -- inventory-atlas-auth init`)
+Then create the first administrator inside the container (`pct exec <CTID> -- /usr/local/sbin/inventory-atlas-auth init`)
 and enter the printed code in the browser.
 
 See [`docs/proxmox.md`](docs/proxmox.md) for the container settings you can override, the release and
@@ -209,17 +209,21 @@ name and a password (at least 12 characters):
 | --- | --- |
 | Working copy or manual run | `npm run auth -- init` (with the same `DATA_DIR` as the server) |
 | Docker | `docker exec <container> node server/src/cli/auth.js init` |
-| Proxmox LXC | `pct exec <CTID> -- inventory-atlas-auth init` (or `inventory-atlas-auth init` inside the container) |
+| Proxmox LXC | `pct exec <CTID> -- /usr/local/sbin/inventory-atlas-auth init` (or `/usr/local/sbin/inventory-atlas-auth init` in a `pct enter` shell, whose `PATH` lacks `/usr/local/sbin`) |
 
 **Upgrading an existing installation.** Your inventory, photos, settings, and backups are kept.
 Right after the update, run the setup command above and create the administrator; until then the
-interface shows only the setup page. If other devices open the address over plain HTTP, set up HTTPS
+interface shows only the setup page. On Proxmox LXC, the first update to 0.71.0 or later does not
+install `inventory-atlas-auth` yet: run
+`pct exec <CTID> -- sh /opt/inventory-atlas-lite/app/deploy/inventory-atlas-auth init` instead, then
+`pct exec <CTID> -- /usr/local/sbin/inventory-atlas-lite-update` once to install it (see
+[`docs/proxmox.md`](docs/proxmox.md#updating)). If other devices open the address over plain HTTP, set up HTTPS
 or `ATLAS_ALLOW_HTTP=true` first (below).
 
 **Lost password or disabled account.** `npm run auth -- recover <username>` (add `--revoke-tokens`
 when the account may be compromised, to revoke its API tokens as well) (Docker:
 `docker exec <container> node server/src/cli/auth.js recover <username>`; Proxmox:
-`inventory-atlas-auth recover <username>`) prints a one-time recovery code. On the sign-in page choose
+`/usr/local/sbin/inventory-atlas-auth recover <username>`) prints a one-time recovery code. On the sign-in page choose
 **Use a recovery code** and set a new password; the account is enabled again and its other sessions
 end. `… users` lists the accounts. These commands only work on the machine: they read the security
 store directly and have no HTTP endpoint.
