@@ -100,7 +100,13 @@ test.describe('signed out', () => {
     const installation = page.getByRole('radiogroup', { name: 'Installation' });
     await expect(installation.getByRole('radio', { name: 'Proxmox LXC' })).toBeChecked();
     await expect(page.getByText('pct exec <CTID> -- /usr/local/sbin/inventory-atlas-auth init', { exact: true })).toBeVisible();
-    await expect(page.getByText('inventory-atlas-auth init', { exact: true })).toBeVisible();
+    // pct enter has no /usr/local/sbin on its PATH, so the command inside the container has its full path.
+    await expect(page.getByText('/usr/local/sbin/inventory-atlas-auth init', { exact: true })).toBeVisible();
+    await expect(page.getByText('inventory-atlas-auth init', { exact: true })).toHaveCount(0);
+    // An installation updated from before 0.71.0 has no wrapper yet: the application's copy, then the updater.
+    await expect(page.getByText(/updated from a release before 0\.71\.0/)).toBeVisible();
+    await expect(page.getByText('pct exec <CTID> -- sh /opt/inventory-atlas-lite/app/deploy/inventory-atlas-auth init', { exact: true })).toBeVisible();
+    await expect(page.getByText('pct exec <CTID> -- /usr/local/sbin/inventory-atlas-lite-update', { exact: true })).toBeVisible();
     await expect(page.getByText(/expires after 30 minutes/)).toBeVisible();
 
     await installation.getByText('Docker').click();
@@ -128,7 +134,13 @@ test.describe('signed out', () => {
     await page.goto('/recover');
     await page.getByRole('button', { name: 'Recovery help' }).click();
     await expect(page.getByText('pct exec <CTID> -- /usr/local/sbin/inventory-atlas-auth recover <username>', { exact: true })).toBeVisible();
-    await expect(page.getByText('inventory-atlas-auth recover <username>', { exact: true })).toBeVisible();
+    // pct enter has no /usr/local/sbin on its PATH, so the command inside the container has its full path.
+    await expect(page.getByText('/usr/local/sbin/inventory-atlas-auth recover <username>', { exact: true })).toBeVisible();
+    await expect(page.getByText('inventory-atlas-auth recover <username>', { exact: true })).toHaveCount(0);
+    // An installation updated from before 0.71.0 has no wrapper yet: the application's copy, then the updater.
+    await expect(page.getByText(/updated from a release before 0\.71\.0/)).toBeVisible();
+    await expect(page.getByText('pct exec <CTID> -- sh /opt/inventory-atlas-lite/app/deploy/inventory-atlas-auth recover <username>', { exact: true })).toBeVisible();
+    await expect(page.getByText('pct exec <CTID> -- /usr/local/sbin/inventory-atlas-lite-update', { exact: true })).toBeVisible();
     await page.getByRole('radiogroup', { name: 'Installation' }).getByText('Docker').click();
     await expect(page.getByText('docker exec <container> node server/src/cli/auth.js recover <username>', { exact: true })).toBeVisible();
     await expect(page.getByText(/ init$/)).toHaveCount(0);

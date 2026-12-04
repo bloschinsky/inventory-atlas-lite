@@ -1164,9 +1164,12 @@ bottom of the **☰** menu); it shows your role and offers **Sessions & password
 A new installation, and an existing one right after the update that added accounts, shows **Create the
 first administrator** instead. Someone with access to the server runs the setup command —
 `npm run auth -- init`, `docker exec <container> node server/src/cli/auth.js init`, or
-`inventory-atlas-auth init` inside the Proxmox container — which prints a one-time code valid for 30
-minutes. **Setup help** on the page opens the exact command: choose **Proxmox LXC**, **Docker**, or
-**Manual / development**, and press **Copy** beside a command. Enter the code, choose the
+`pct exec <CTID> -- /usr/local/sbin/inventory-atlas-auth init` on the Proxmox host — which prints a
+one-time code valid for 30 minutes. **Setup help** on the page opens the exact command: choose
+**Proxmox LXC**, **Docker**, or **Manual / development**, and press **Copy** beside a command. Inside a
+Proxmox container shell, type the command with its full path, `/usr/local/sbin/…`: the bare name is
+not found there. A Proxmox installation updated from a release before 0.71.0 does not have the command
+yet; **Setup help** also shows the replacement for that case and the update to run once afterwards. Enter the code, choose the
 administrator's name and a password of at least 12 characters, and press **Create administrator**.
 Without that code nobody can do this, so whoever opens the address first cannot take over the
 installation.
@@ -1480,7 +1483,8 @@ browser, newest first — skipped releases included.
    for the build; see [`proxmox.md`](proxmox.md#updating).
 
 Only published stable releases are ever installed, and only from the official repository. Updating
-from the container shell with `inventory-atlas-lite-update` still works exactly as before.
+from the container shell with `/usr/local/sbin/inventory-atlas-lite-update` still works exactly as
+before.
 
 ## 6. Practical example
 

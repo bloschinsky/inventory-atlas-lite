@@ -195,7 +195,7 @@ checksum, back up SQLite, stop the service, swap the code, reinstall the units, 
 
 - An existing Proxmox installation that updates to this release from the command line installs the
   new updater during that run, but the run itself is still driven by the previous release's script,
-  which knows nothing about the units. Run `inventory-atlas-lite-update` once more afterwards, or
+  which knows nothing about the units. Run `/usr/local/sbin/inventory-atlas-lite-update` once more afterwards, or
   re-run the installer, to register them. The About dialog reports `canSelfUpdate: false` until then.
 - Only the stable channel is offered. Prereleases, drafts, downgrades, choosing a release, and
   scheduled or forced background updates are deliberately out of scope.

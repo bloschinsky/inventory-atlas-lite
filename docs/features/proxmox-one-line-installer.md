@@ -25,7 +25,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/bloschinsky/inventory-at
   later step fails.
 - On success it prints the container ID, IP address, application URL, and the update, service-status,
   and log commands.
-- Inside the container, `inventory-atlas-lite-update` installs the latest stable release (or a
+- Inside the container, `/usr/local/sbin/inventory-atlas-lite-update` (always by its full path: the
+  `pct exec` and `pct enter` shells have no `/usr/local/sbin` on their `PATH`) installs the latest stable release (or a
   specific one), backs up the database first, and rolls the code back if the new version fails its
   health check.
 
@@ -68,8 +69,8 @@ backups.
 
 ## Notes and limitations
 
-- The installation is locked until `inventory-atlas-auth init` (installed by the installer as
-  `/usr/local/sbin/inventory-atlas-auth`) prints a setup code for the first administrator; see
+- The installation is locked until `/usr/local/sbin/inventory-atlas-auth init` (installed by the
+  installer and the updater) prints a setup code for the first administrator; see
   [authentication-and-access.md](authentication-and-access.md). Do not expose the container directly to the Internet; use a trusted LAN or VPN/Tailscale.
 - No TLS, reverse proxy, DNS, or firewall/port-forward configuration is set up, and the Proxmox host
   configuration is not modified.

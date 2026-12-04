@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.74.7",
+    "date": "2026-12-04",
+    "changes": [
+      "Setup help and Recovery help for Proxmox LXC now show commands that work as printed: the command to type inside the container (pct enter) carries its full path, /usr/local/sbin/inventory-atlas-auth, because the bare name is not found in that shell.",
+      "An installation updated from a release before 0.71.0, where the command answers Failed to exec or command not found, gets its own lines in the help: create the administrator or the recovery code with the copy in the application folder, then run the updater once to install the command and the in-app update service.",
+      "The Proxmox guide, README, and user guide now give inventory-atlas-auth and inventory-atlas-lite-update with their full paths for the container shell."
+    ]
+  },
+  {
     "version": "0.74.6",
     "date": "2026-11-11",
     "changes": [

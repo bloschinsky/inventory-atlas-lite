@@ -286,8 +286,11 @@ rather than a hint about which routes exist.
 - Docker: `docker exec <container> node server/src/cli/auth.js <command>` (the image runs as `node`,
   which owns `/data`). Proxmox LXC: `/usr/local/sbin/inventory-atlas-auth <command>`
   (`deploy/inventory-atlas-auth`), installed by the installer and the updater, which runs the command
-  as `inventory-atlas` with the installation's `DATA_DIR`. The first update from an older release runs
-  the previous updater, so that update is followed by `sh /opt/inventory-atlas-lite/app/deploy/inventory-atlas-auth init`.
+  as `inventory-atlas` with the installation's `DATA_DIR`. It is always given by its full path:
+  `pct exec` and `pct enter` both start shells whose `PATH` lacks `/usr/local/sbin`. The first update
+  from an older release runs the previous updater, which does not install the wrapper, so that update
+  is followed by `pct exec <CTID> -- sh /opt/inventory-atlas-lite/app/deploy/inventory-atlas-auth init`
+  and one more `pct exec <CTID> -- /usr/local/sbin/inventory-atlas-lite-update`, which installs it.
 - An existing installation keeps its inventory, photos, settings, and backups when it updates; it is
   locked until the administrator is created. There is no anonymous or legacy mode to fall back to.
 - **Privileged local paths without credentials.** The Proxmox updater takes its pre-update backup with
@@ -387,7 +390,10 @@ the state, and the session all match, otherwise it is treated as unverified
   no clipboard, as on a plain-HTTP page, the command is selected for copying by hand). **Setup help**
   shows the `init` commands and **Recovery help** the `recover <username>` commands for each
   installation (Proxmox host `pct list` and `pct exec <CTID> -- /usr/local/sbin/inventory-atlas-auth …`,
-  inside the container `inventory-atlas-auth …`, Docker `docker exec <container> node
+  inside the container (`pct enter`) `/usr/local/sbin/inventory-atlas-auth …`, and for an installation
+  updated from before 0.71.0 the application's copy
+  `pct exec <CTID> -- sh /opt/inventory-atlas-lite/app/deploy/inventory-atlas-auth …` followed by one
+  `pct exec <CTID> -- /usr/local/sbin/inventory-atlas-lite-update`; Docker `docker exec <container> node
   server/src/cli/auth.js …`, manual `npm run auth -- …` with the server's `DATA_DIR`), and explains
   that the code is one-time, made on the server, valid for 30 minutes, and not a password. Only when a
   request fails with `AUTH_HTTPS_REQUIRED` (`ApiError.code`) does **How to fix this?** appear under
