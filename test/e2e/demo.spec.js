@@ -138,6 +138,27 @@ test('Batch Add from JSON creates items with their photos inside the demo', asyn
   expect(requests.some(url => url.includes('/api/'))).toBe(false);
 });
 
+test('Export inventory schema downloads the demo categories without any server', async ({ page }) => {
+  const requests = watchRequests(page);
+  const { categories } = createDemoFixture('en');
+  await open(page, '#/items');
+  await page.getByRole('button', { name: 'More ways to add an item' }).click();
+  await page.getByRole('button', { name: 'Batch Add from JSON' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Export inventory schema' }).click();
+  await expect(dialog.getByText(`${categories.length} categories`, { exact: true })).toBeVisible();
+  const downloading = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Download JSON' }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe('inventory-schema.json');
+  const schema = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
+  expect(schema.format).toBe('inventory-atlas-schema');
+  expect(schema.categories.map(category => category.name).sort()).toEqual(categories.map(category => category.name).sort());
+  // The demo's sample items never reach the schema.
+  expect(JSON.stringify(schema)).not.toContain('Nikon F65');
+  expect(requests.some(url => url.includes('/api/'))).toBe(false);
+});
+
 test('a deep link to a demo page survives a reload', async ({ page }) => {
   await open(page, '#/hierarchy');
   await expect(page.getByRole('heading', { name: 'Hierarchy', level: 1 })).toBeVisible();

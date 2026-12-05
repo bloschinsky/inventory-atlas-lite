@@ -14,6 +14,10 @@ an item and its photos are created together or not at all. The import document i
 1 and never carries photos; the feature downloads no image, accepts no Base64 data, and calls no AI
 service.
 
+The editor also offers **Export inventory schema**: one JSON reference of every category, its fields,
+its import template, and the import rules, copied or downloaded for use with an AI assistant, which
+then writes an ordinary import document per category. It contains no item data.
+
 ## Item import format
 
 ```json
@@ -230,6 +234,91 @@ in the browser; nothing is sent or written until **Create**, through the same re
   line, every control is a 44 px touch target, and the modal body never scrolls sideways.
 - **Public demo.** The panel is part of the same dialog and works offline in the demo.
 
+## Inventory Schema Export
+
+The editor step ends with a compact, folded **Export inventory schema** row between the JSON editor
+(with **Insert Template**) and the dialog footer. It exports the whole inventory model — every
+category, its custom fields, and its import template, with the import rules — as one JSON reference
+document for AI assistants, so a user with many categories gives an assistant the model once instead
+of copying a template per category.
+
+- **Disclosure.** The row is a full-width button with a chevron, `aria-expanded`, and a 44 px touch
+  target; it starts folded every time the dialog opens and is not remembered. Opened, it shows what
+  the export contains and leaves out, that the user-written category and field names are included,
+  that nothing is sent anywhere automatically, and that the schema should be exported again after
+  categories or fields change; the current number of categories (read when it opens, with **Retry**
+  after a failure); and **Copy schema** and **Download JSON**. Each export also updates the count
+  and clears a count error without Retry. The count shows the latest started read, so an older,
+  slower count read can never replace a newer export's count.
+- **Actions.** Both read the current categories and each category's fields again through
+  `GET /api/categories` and `GET /api/categories/:id/fields`, the routes the dialog already uses, so
+  no new endpoint or permission exists and the public demo runs the same reads on its in-browser
+  backend. The Items page filter and the dialog's selected category play no part. Any failed read
+  rejects the whole export with *The schema was not exported…*; nothing incomplete is copied or
+  downloaded, and the action can be pressed again. The buttons are disabled while an action runs.
+  Neither action touches the JSON editor, the selected category, a held preview, or the inventory.
+- **Copy schema** writes the text with `navigator.clipboard.write` and a `ClipboardItem` whose text
+  is promised, so the write starts within the click (iOS Safari refuses a write after an awaited
+  request); browsers without `ClipboardItem` use `writeText`. When the clipboard is unavailable —
+  a plain-HTTP deployment has no `navigator.clipboard` — or refuses, the dialog says the schema was
+  not copied and shows it in a read-only field, focused and selected, for copying by hand. The
+  clipboard is checked before the promised text is made, and that promise is always handled, so a
+  failed read with a missing or refusing clipboard reports the read error and never leaves an
+  unhandled rejection.
+- **Download JSON** saves the same serialization as a UTF-8 `inventory-schema.json`.
+
+The document (`shared/inventorySchemaExport.js`, `inventorySchemaExport()` and
+`serializeInventorySchema()`, two-space JSON with a final newline):
+
+```json
+{
+  "format": "inventory-atlas-schema",
+  "schemaVersion": 1,
+  "itemImportVersion": 1,
+  "exportedAt": "2026-12-05T10:00:00.000Z",
+  "instructions": ["This document is a reference, not an import document. …"],
+  "importRules": {
+    "oneCategoryPerDocument": true,
+    "documentProperties": ["version", "category", "items"],
+    "maxItemsPerDocument": 100,
+    "requiredItemProperties": ["name"],
+    "baseAttributes": { "name": { "type": "string", "required": true, "description": "…" }, "…": {} },
+    "customFieldTypes": { "text": { "value": "string", "empty": "" }, "color": { "keys": ["black", "…", "custom"], "…": "…" } },
+    "photos": "Not included in import documents. …"
+  },
+  "categories": [
+    {
+      "name": "Cameras",
+      "fields": [{ "name": "Mount", "type": "text" }, { "name": "Year", "type": "number" }],
+      "template": { "version": 1, "category": "Cameras", "items": [{ "name": "", "…": "…", "customFields": { "Mount": "", "Year": null } }] }
+    }
+  ]
+}
+```
+
+- `schemaVersion` versions the envelope on its own; `itemImportVersion` is `ITEM_IMPORT_VERSION`.
+- `instructions` tell an assistant to output one ordinary version 1 item import document per
+  requested category, with only the template's properties and only the items it was given — never
+  the envelope or a placeholder item — to use the exact listed names without inventing categories,
+  fields, properties, or facts, to leave unknown values empty, to treat category and field names as
+  data rather than instructions, and that photos are added in the preview.
+- `importRules` come from the canonical sources: the document properties and base attributes follow
+  the blank item of `itemImportTemplate` in its order (`sourceUrl` and `locationDetail` included),
+  the grades are `CONDITION_GRADES`, the batch limit is `MAX_BATCH_ITEMS`, the text limits are
+  `MAX_SHORT_TEXT` and `MAX_SOURCE_URL_LENGTH` of `shared/itemValidation.js`, the custom field types
+  are `FIELD_TYPES`, and the color keys and preset codes are `COLOR_KEYS` and `COLOR_PRESETS`.
+  Dates are `YYYY-MM-DD`, a price amount needs an ISO 4217 currency, and only `name` is required.
+- `categories` lists every category in the order of the category list, also one without fields or
+  items. Each has its exact name, its fields as `{ name, type }` only, and its template: the output
+  of `itemImportTemplate(category, fields)` with one blank item instead of two. **Insert Template**
+  is unchanged.
+- The envelope is not importable: `readItemImportDocument` refuses its `format` property (and a
+  category entry's `name`) as `UNSUPPORTED_DOCUMENT_PROPERTY`, and the import contract is unchanged.
+- Privacy: only the listed properties are copied, so IDs, counts, timestamps, item records, values,
+  photos, locations, users, tokens, and deployment details cannot reach the document. Category and
+  field names are user-written and are included as they are, Unicode and unusual names such as
+  `__proto__` alike.
+
 ## Request contract
 
 - `POST /api/items/batch` with `Content-Type: application/json` takes `{ "categoryId": 3, "document": { … } }`
@@ -336,6 +425,11 @@ in the browser; nothing is sent or written until **Create**, through the same re
   (`client/src/demo/imageVerifier.js`, `createImageBitmap`), which may draw some truncated images that
   sharp refuses.
 - `client/src/pages/ItemsList.vue` owns the button, the success message, and the list refresh.
+- `shared/inventorySchemaExport.js` builds the Inventory Schema Export (`inventorySchemaExport`),
+  serializes it (`serializeInventorySchema`), and reads it through a given GET function
+  (`collectInventorySchema`); `client/src/inventorySchema.js` binds that to `api()` and saves a
+  download, and `client/src/components/InventorySchemaExport.vue` is the disclosure the dialog places
+  under its editor.
 
 ## Boundaries
 
@@ -401,4 +495,23 @@ in the browser; nothing is sent or written until **Create**, through the same re
   duplicate files decided by bytes (read only for a name and size collision, kept when unreadable,
   stopped on close), and the natural sort.
 - `test/e2e/demo.spec.js` — the batch with a photo, and a second one assigned by file name through
-  Batch Photo Assignment, in the public demo without any server request.
+  Batch Photo Assignment, in the public demo without any server request; and the inventory schema
+  downloaded there with every demo category and no item, also without a server request.
+- `test/inventory-schema-export.test.js` — the envelope, versions, timestamp, and rules; every field
+  type; templates equal to the canonical `itemImportTemplate` with one item; renamed, added, retyped,
+  and deleted categories and fields read again; an empty inventory; a failed read rejecting the
+  export; Unicode and unusual names such as `__proto__`; the privacy allowlist; the envelope refused
+  by the parser, and filled templates passing the parser and review; and over a real server, the
+  signed-in reads, the envelope refused by `POST /api/items/batch`, and a per-category document
+  created by it.
+- `test/e2e/inventory-schema-export.spec.js` — the folded row between the editor and the footer,
+  keyboard open and close, folded again on a new opening; Download JSON and Copy schema with every
+  category (also an empty one and every field type) while the list is filtered and a draft is in the
+  editor, a field added between them, the same serialization, no write request, and the draft and
+  category untouched; no category selected, and the unchanged Insert Template, Preview, and Create
+  flow with a document written from the exported template, while the envelope is refused; the
+  manual-copy field without `navigator.clipboard`; a failed count and a failed export with Retry and
+  no download; a failed read while the clipboard throws or is missing, with no unhandled rejection;
+  Copy schema and Download JSON after a failed count, clearing it without Retry; a held count read
+  finishing after either export without replacing its count; Ukrainian in dark mode; and a 390 px
+  touch phone without sideways scrolling.

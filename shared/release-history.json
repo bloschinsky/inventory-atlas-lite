@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.77.0",
+    "date": "2026-12-05",
+    "changes": [
+      "Batch Add from JSON can export your inventory schema for AI assistants: open Export inventory schema under the JSON editor, then press Copy schema or Download JSON. One JSON reference lists every category with its custom fields, field types, import template, and the import rules, so an assistant can prepare an import document for any category.",
+      "The schema holds no items, values, photos, or accounts, only the category and field names you created, and nothing is sent anywhere automatically. It is read fresh on every export, nothing incomplete is ever exported, and when the browser does not allow copying it is shown selected for copying by hand. The schema itself cannot be imported; paste one category's document into the editor as before."
+    ]
+  },
+  {
     "version": "0.76.0",
     "date": "2026-12-05",
     "changes": [
