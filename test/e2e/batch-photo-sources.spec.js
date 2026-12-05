@@ -192,7 +192,14 @@ test.describe('on a phone in portrait', () => {
     const url = 'https://images.example-with-a-rather-long-host-name.org/catalogue/2026/a-photo-with-a-very-long-file-name.jpg';
     await interceptResolver(page, { images: [url] });
     const dialog = await openBatch(page, categoryName, [{ name: unique('Phone item'), photos: [{ url }] }]);
-    await expect(dialog.getByRole('region', { name: 'Images from web addresses' })).toBeVisible();
+    const consent = dialog.getByRole('region', { name: 'Images from web addresses' });
+    await expect(consent).toBeVisible();
+    // The heading, the explanation, and the button stack inside the box; the button fits on screen.
+    const [box, heading, text, button] = await Promise.all([consent, consent.getByRole('heading'), consent.locator('p'),
+      consent.getByRole('button', { name: 'Load 1 image' })].map(locator => locator.boundingBox()));
+    expect(heading.y + heading.height).toBeLessThanOrEqual(text.y);
+    expect(text.y + text.height).toBeLessThanOrEqual(button.y);
+    expect(button.x + button.width).toBeLessThanOrEqual(box.x + box.width);
     const [layoutWidth, scrollWidth] = await page.evaluate(() => [window.innerWidth, document.documentElement.scrollWidth]);
     expect(layoutWidth).toBe(390);
     expect(scrollWidth).toBeLessThanOrEqual(390);

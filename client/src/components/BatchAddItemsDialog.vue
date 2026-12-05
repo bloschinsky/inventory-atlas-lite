@@ -733,29 +733,32 @@ onBeforeUnmount(() => {
               class="alert alert-info"
               :aria-label="$t('batchPhotoSources.title')"
             >
-              <h3 class="alert-heading h4">
-                {{ $t('batchPhotoSources.title') }}
-              </h3>
-              <p>{{ $t('batchPhotoSources.consent', { images: $t('batchPhotoSources.imageCount', webSlots.length), hosts: webHosts.join(', ') }) }}</p>
-              <button
-                type="button"
-                class="btn btn-primary"
-                :disabled="locked || loadingCount > 0"
-                @click="loadAllSources"
-              >
-                <span
-                  v-if="loadingCount"
-                  class="spinner-border spinner-border-sm me-2"
-                  aria-hidden="true"
-                />
-                <IconWorldDownload
-                  v-else
-                  :size="16"
-                  class="me-1"
-                  aria-hidden="true"
-                />
-                {{ loadingCount ? $t('batchPhotoSources.loadingAll', loadingCount) : $t('batchPhotoSources.loadAll', webSlots.length) }}
-              </button>
+              <!-- Tabler's .alert is a flex row: one block child keeps the heading, text, and button stacked. -->
+              <div class="app-batch-source-consent">
+                <h3 class="alert-heading h4">
+                  {{ $t('batchPhotoSources.title') }}
+                </h3>
+                <p>{{ $t('batchPhotoSources.consent', { images: $t('batchPhotoSources.imageCount', webSlots.length), hosts: webHosts.join(', ') }) }}</p>
+                <button
+                  type="button"
+                  class="btn btn-primary"
+                  :disabled="locked || loadingCount > 0"
+                  @click="loadAllSources"
+                >
+                  <span
+                    v-if="loadingCount"
+                    class="spinner-border spinner-border-sm me-2"
+                    aria-hidden="true"
+                  />
+                  <IconWorldDownload
+                    v-else
+                    :size="16"
+                    class="me-1"
+                    aria-hidden="true"
+                  />
+                  {{ loadingCount ? $t('batchPhotoSources.loadingAll', loadingCount) : $t('batchPhotoSources.loadAll', webSlots.length) }}
+                </button>
+              </div>
             </section>
             <BatchPhotoAssignment
               v-if="showAssignment"

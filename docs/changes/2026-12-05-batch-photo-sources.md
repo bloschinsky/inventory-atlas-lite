@@ -38,7 +38,7 @@ and `null` or `[]` mean no photos. URL support and bounded Base64 support are bo
   It sends no cookies or credentials. The bytes are verified with the batch photo verifier, and the
   server makes at most 300 downloads per 10 minutes. Errors come back as stable
   `BATCH_PHOTO_SOURCE_*` codes. Nothing is stored or cached, and the address is never saved.
-- Localized UI and error messages in English and Ukrainian, plus a small style for the source status.
+- Localized UI and error messages in English and Ukrainian, plus small styles for the source status and the consent box. Screenshots for the pull request showed that the consent box was laid out as a row (Tabler's `.alert` is flex), which broke on phones; its content is now one stacked block, and the phone test checks the order and width.
 - Documentation: `docs/features/batch-add-items.md` (new *Image sources in the document* section,
   boundaries, implementation, verification), `docs/features/README.md`,
   `docs/features/authentication-and-access.md`, `docs/HOW-TO.md` and `docs/HOW-TO.uk.md`,

@@ -221,6 +221,7 @@ body.app-menu-open { overflow: hidden; }
 .app-batch-photo-frame { flex: none; width: 4rem; height: 4rem; }
 .app-batch-photo-name { flex: 1 1 8rem; min-width: 0; }
 .app-batch-source-status { overflow-wrap: anywhere; }
+.app-batch-source-consent { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .app-batch-drop { box-shadow: 0 0 0 2px var(--tblr-primary); }
 .app-batch-tray { border-radius: var(--tblr-border-radius); }
 .app-batch-tray-number { flex: none; min-width: 1.75rem; text-align: end; }
