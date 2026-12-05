@@ -18,7 +18,7 @@ const {
 } = await import('../shared/batchPhotos.js');
 const {
   batchCreateOptions, byFileName, carryPhotos, draftMatchKey, draftSignature, itemNameKey, photoAdditionError, photoNameKey, proposeByName,
-  proposeByOrder, trayAdditionError, withoutDuplicateFiles
+  proposeByOrder, sameFileBytes, trayAdditionError, withoutDuplicateFiles
 } = await import('../client/src/batchPhotoAssignments.js');
 const { applySchema } = await import('../server/src/db.js');
 const { CategoryRepository } = await import('../server/src/repositories/categoryRepository.js');
@@ -234,7 +234,7 @@ test('file name assignment takes only exact, unambiguous normalized matches and 
   assert.deepEqual(proposeByName([trayPhoto('.jpg')], [assignEntry('')]).unmatched.map(row => row.reason), ['noMatch']);
 });
 
-test('the tray refuses unsupported files, keeps the batch limits, skips files it already holds, and sorts naturally', () => {
+test('the tray refuses unsupported files, keeps the batch limits, skips files it already holds, and sorts naturally', async () => {
   const file = (name, size = 10, type = 'image/png', lastModified = 1) => ({ name, size, type, lastModified });
   // Eleven photos fit the tray: the per-item limit applies only when one is assigned.
   assert.equal(trayAdditionError(Array.from({ length: 11 }, (_value, index) => file(`${index}.png`)), []), null);
@@ -242,10 +242,29 @@ test('the tray refuses unsupported files, keeps the batch limits, skips files it
   assert.equal(trayAdditionError([file('a.png', 16 * 1024 * 1024)], []).code, 'UPLOAD_FILE_TOO_LARGE');
   assert.equal(trayAdditionError([file('a.png')], Array.from({ length: MAX_BATCH_PHOTOS }, () => file('x.png'))).code, 'BATCH_PHOTOS_TOO_MANY');
 
-  const held = [file('a.png')];
-  const { fresh, duplicates } = withoutDuplicateFiles([file('a.png', 10, 'image/png', 2), file('a.png', 11), file('b.png'), file('b.png')], held);
-  assert.deepEqual(fresh, [file('a.png', 11), file('b.png')]);
-  assert.equal(duplicates.length, 2);
+  // Only equal bytes make a duplicate: the name and the size are not a file's identity.
+  const bytes = (fill, length = 10) => new Uint8Array(length).fill(fill);
+  const real = (name, content, lastModified = 1) => new File([content], name, { type: 'image/png', lastModified });
+  const held = [real('a.png', bytes(1))];
+  const again = real('a.png', bytes(1), 2);
+  const otherBytes = real('a.png', bytes(2));
+  const longer = real('a.png', bytes(1, 11));
+  const [b, bAgain, bOther] = [real('b.png', bytes(3)), real('b.png', bytes(3)), real('b.png', bytes(4))];
+  const { fresh, duplicates } = await withoutDuplicateFiles([again, otherBytes, longer, b, bAgain, bOther, held[0]], held);
+  // A different image with the same name and size, within one selection or against a held file, stays.
+  assert.deepEqual(fresh, [otherBytes, longer, b, bOther]);
+  assert.deepEqual(duplicates, [again, bAgain, held[0]]);
+  // Bytes are read only for a file with the same name and size as another.
+  let reads = 0;
+  const counted = async (left, right) => { reads += 1; return sameFileBytes(left, right); };
+  await withoutDuplicateFiles([real('c.png', bytes(5)), real('a.png', bytes(1, 12))], held, counted);
+  assert.equal(reads, 0);
+  // A file that cannot be read is kept rather than dropped.
+  const unreadable = { name: 'a.png', size: 10, type: 'image/png', arrayBuffer: () => Promise.reject(new Error('gone')) };
+  assert.deepEqual((await withoutDuplicateFiles([unreadable], held)).fresh, [unreadable]);
+  // Both same-named survivors stay ambiguous for the file name proposal and wait for a manual choice.
+  const twins = [otherBytes, again].map((photoFile, index) => ({ key: `t${index}`, file: photoFile }));
+  assert.deepEqual(proposeByName(twins, [assignEntry('A')]).unmatched.map(row => row.reason), ['duplicateFiles', 'duplicateFiles']);
 
   const sorted = ['IMG_10.jpg', 'img_2.jpg', 'IMG_1.jpg'].map(trayPhoto).sort(byFileName).map(photo => photo.file.name);
   assert.deepEqual(sorted, ['IMG_1.jpg', 'img_2.jpg', 'IMG_10.jpg']);

@@ -16,7 +16,9 @@ const props = defineProps({
   tray: { type: Array, required: true },
   disabled: { type: Boolean, default: false },
   error: { type: String, default: '' },
-  notice: { type: String, default: '' }
+  notice: { type: String, default: '' },
+  // Chosen files are still being compared with the photos the batch holds.
+  checking: { type: Boolean, default: false }
 });
 const emit = defineEmits(['add', 'assign', 'remove', 'discard', 'sort', 'apply', 'undo', 'close']);
 const { t } = useI18n();
@@ -48,18 +50,30 @@ const proposal = computed(() => {
   if (!mode.value) return null;
   return (mode.value === 'order' ? proposeByOrder : proposeByName)(props.tray, props.entries);
 });
+/*
+  The last applied proposal, kept only as photo keys and draft ids: it never holds a photo that was
+  removed, replaced, or discarded since. Undo offers only the pairs that still hold, and disappears
+  when none do.
+*/
 const lastApplied = ref(null);
+const undoable = computed(() => (lastApplied.value ?? []).filter(pair => props.entries
+  .find(entry => entry.id === pair.entry)?.photos.some(photo => photo.key === pair.photo)));
+const appliedText = computed(() => {
+  const applied = t('batchPhotoAssign.applied', lastApplied.value.length);
+  return undoable.value.length < lastApplied.value.length ? `${applied} ${t('batchPhotoAssign.undoable', undoable.value.length)}` : applied;
+});
 function propose(next) {
   mode.value = next;
   lastApplied.value = null;
 }
 function apply() {
-  lastApplied.value = proposal.value.pairs;
+  const { pairs } = proposal.value;
+  lastApplied.value = pairs.map(({ photo, entry }) => ({ photo: photo.key, entry: entry.id }));
   mode.value = null;
-  emit('apply', lastApplied.value);
+  emit('apply', pairs);
 }
 function undo() {
-  emit('undo', lastApplied.value);
+  emit('undo', undoable.value);
   lastApplied.value = null;
 }
 // A proposal with nothing left to propose closes on its own.
@@ -102,7 +116,7 @@ const cover = entry => entry.photos[0];
         {{ $t('batchPhotoAssign.title') }}
       </h3>
       <div
-        v-if="!tray.length"
+        v-if="!tray.length && !checking"
         class="card-actions"
       >
         <button
@@ -190,7 +204,14 @@ const cover = entry => entry.photos[0];
           {{ error }}
         </div>
         <div
-          v-if="notice"
+          v-if="checking"
+          class="text-secondary small mt-1"
+          role="status"
+        >
+          {{ $t('batchPhotoAssign.checking') }}
+        </div>
+        <div
+          v-else-if="notice"
           class="text-secondary small mt-1"
           role="status"
         >
@@ -357,11 +378,11 @@ const cover = entry => entry.photos[0];
         </div>
       </div>
       <div
-        v-if="lastApplied"
+        v-if="undoable.length"
         class="d-flex flex-wrap align-items-center gap-2 mb-3"
         role="status"
       >
-        <span>{{ $t('batchPhotoAssign.applied', lastApplied.length) }}</span>
+        <span>{{ appliedText }}</span>
         <button
           type="button"
           class="btn btn-sm app-touch-target"

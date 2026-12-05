@@ -180,9 +180,15 @@ in the browser; nothing is sent or written until **Create**, through the same re
 - **Limits and resources.** Tray photos count toward the batch limits (100 photos and 150 MB), so
   everything held in memory stays bounded; type and size are checked when a file is added
   (`trayAdditionError`), and the 10-photo limit of an item when a photo is assigned to it. A file
-  already held anywhere in the dialog — the same name and size, since a phone gallery may report the
-  time of the pick as the modification time — is skipped with a notice instead of being added twice
-  (`withoutDuplicateFiles`). Removing or discarding a photo, and closing the dialog, revoke its
+  already held anywhere in the dialog, or repeated within one selection, is skipped with a notice
+  instead of being added twice (`withoutDuplicateFiles`). The name and the size only make a file a
+  suspect, since two different images from different folders or devices can share both; a suspect
+  is skipped only when its bytes equal the other file's (`sameFileBytes`). Bytes are read only for
+  suspects, one pair at a time and at most 15 MB each, and a file that cannot be read is kept. Two
+  different images with the same name both stay in the tray, where file name matching leaves them
+  ambiguous for a manual choice. While the check runs the panel says *Checking the chosen photos*,
+  and Create waits; selections are added one after another, and the limits are checked against
+  what is held when the check ends. Removing or discarding a photo, and closing the dialog, revoke its
   object URL.
 - **Automatic assignment.** Two explicit modes build a proposal from the current tray and drafts;
   nothing moves until it is applied.
@@ -203,6 +209,10 @@ in the browser; nothing is sent or written until **Create**, through the same re
   photo. **Assign N photos** applies it and **Cancel** drops it. The proposal is recalculated whenever
   the tray or the drafts change, so it never applies a stale mapping. After it is applied, **Undo**
   returns the photos it assigned, as long as they are still on those drafts, to the front of the tray.
+  The panel keeps the applied proposal only as photo keys and draft ids, never the photos
+  themselves, so a photo removed, replaced, or discarded afterwards is released and cannot be held
+  outside the batch limits. Undo offers only the pairs that still hold (*Assigned 2 photos. 1 of
+  them can still be undone.*) and disappears when none do.
 - **Overview.** The panel counts the unassigned photos and the items with and without photos, and
   lists every draft compactly: its cover thumbnail (or a placeholder), *Item N: name (n photos)*, and
   a *No photo* badge, so the covers of a long batch can be checked without opening cards.
@@ -309,7 +319,7 @@ in the browser; nothing is sent or written until **Create**, through the same re
   Bootstrap JavaScript. `client/src/batchPhotoAssignments.js` holds its DOM-free photo rules: the
   match key and signature of a draft, `carryPhotos` for a new preview, `photoAdditionError`, and
   `batchCreateOptions`, which builds the JSON or multipart request; and for Batch Photo Assignment
-  `trayAdditionError`, `withoutDuplicateFiles`, `byFileName`, `photoNameKey`/`itemNameKey`,
+  `trayAdditionError`, `withoutDuplicateFiles` with `sameFileBytes`, `byFileName`, `photoNameKey`/`itemNameKey`,
   `proposeByOrder`, and `proposeByName`. `client/src/components/BatchPhotoAssignment.vue` is the
   panel; the dialog owns the tray and every photo, and the panel only asks it to add, assign,
   remove, discard, sort, apply, or undo.

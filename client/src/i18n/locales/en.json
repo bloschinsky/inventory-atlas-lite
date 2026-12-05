@@ -1037,11 +1037,13 @@
     "apply": "Assign {n} photo | Assign {n} photos",
     "applied": "Assigned {n} photo. | Assigned {n} photos.",
     "undo": "Undo",
+    "undoable": "{n} of them can still be undone.",
     "items": "Items in this batch",
     "coverOf": "Cover of item {n}: {name}",
     "noPhoto": "No photo",
     "unassign": "Move to unassigned photos",
     "unassignNamed": "Move {name} to unassigned photos",
+    "checking": "Checking the chosen photos...",
     "duplicatesSkipped": "{n} file is already in this batch and was skipped. | {n} files are already in this batch and were skipped.",
     "resolveBeforeCreate": "Assign or discard {n} unassigned photo first. | Assign or discard {n} unassigned photos first."
   },

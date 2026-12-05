@@ -59,8 +59,10 @@ const editor = ref(null);
 const tray = ref([]);
 const trayError = ref('');
 const trayNotice = ref('');
+// Selections whose files are still being compared with the held ones before they join the tray.
+const trayChecks = ref(0);
 const assignOpen = ref(false);
-const showAssignment = computed(() => assignOpen.value || tray.value.length > 0);
+const showAssignment = computed(() => assignOpen.value || tray.value.length > 0 || trayChecks.value > 0);
 let nextId = 0;
 
 const category = computed(() => props.categories.find(c => c.id === categoryId.value) || null);
@@ -229,11 +231,24 @@ function unassignPhoto(entry, index) {
   entry.photoError = '';
 }
 
-// The tray's operations. Files already held anywhere in the dialog are skipped, not added twice.
+/*
+  The tray's operations. Files already held anywhere in the dialog are skipped, not added twice; a
+  file with the same name and size is compared by its bytes first, so the additions wait in line one
+  after another, and Create waits for them. The limits are checked against what is held when the
+  check ends, and a dialog closed meanwhile adds nothing.
+*/
+let trayQueue = Promise.resolve();
+let unmounted = false;
 function addToTray(files) {
+  trayChecks.value += 1;
+  trayQueue = trayQueue.then(() => addCheckedToTray(files)).finally(() => { trayChecks.value -= 1; });
+  return trayQueue;
+}
+async function addCheckedToTray(files) {
   trayError.value = '';
   trayNotice.value = '';
-  const { fresh, duplicates } = withoutDuplicateFiles(files, heldFiles.value);
+  const { fresh, duplicates } = await withoutDuplicateFiles(files, heldFiles.value);
+  if (unmounted) return;
   if (duplicates.length) trayNotice.value = t('batchPhotoAssign.duplicatesSkipped', duplicates.length);
   if (!fresh.length) return;
   const refusal = trayAdditionError(fresh, heldFiles.value);
@@ -258,11 +273,20 @@ function applyAssignment(pairs) {
     if (tray.value.includes(pair.photo) && entries.value.includes(pair.entry) && roomFor(pair.entry)) assignPhoto(pair);
   }
 }
-// Undo of the last applied proposal: photos still on the draft they were given to return to the front of the tray.
+/*
+  Undo of the last applied proposal, given as photo keys and draft ids, so the panel never holds a
+  removed photo: the photos still on the draft they were given to return to the front of the tray.
+*/
 function undoAssignment(pairs) {
-  const back = pairs.filter(({ photo, entry }) => entries.value.includes(entry) && entry.photos.includes(photo));
-  for (const { photo, entry } of back) entry.photos = entry.photos.filter(candidate => candidate !== photo);
-  tray.value = [...back.map(pair => pair.photo), ...tray.value];
+  const back = [];
+  for (const pair of pairs) {
+    const entry = entries.value.find(candidate => candidate.id === pair.entry);
+    const photo = entry?.photos.find(candidate => candidate.key === pair.photo);
+    if (!photo) continue;
+    entry.photos = entry.photos.filter(candidate => candidate !== photo);
+    back.push(photo);
+  }
+  tray.value = [...back, ...tray.value];
 }
 function removeFromTray(photo) {
   URL.revokeObjectURL(photo.url);
@@ -307,7 +331,7 @@ function onPaste(entry, event) {
 }
 
 async function create() {
-  if (saving.value || tray.value.length) return;
+  if (saving.value || tray.value.length || trayChecks.value) return;
   saving.value = true;
   error.value = '';
   try {
@@ -353,6 +377,7 @@ onMounted(() => {
 });
 // Cancel discards every local photo: the previews' object URLs are released with the dialog.
 onBeforeUnmount(() => {
+  unmounted = true;
   document.body.classList.remove('modal-open');
   document.removeEventListener('keydown', onKeydown);
   releasePhotos([...(entries.value ?? []), ...held.value, { photos: tray.value }]);
@@ -541,7 +566,7 @@ onBeforeUnmount(() => {
                   type="button"
                   class="btn btn-sm"
                   :aria-expanded="showAssignment ? 'true' : 'false'"
-                  :disabled="saving || tray.length > 0"
+                  :disabled="saving || tray.length > 0 || trayChecks > 0"
                   @click="assignOpen = !assignOpen"
                 >
                   <IconPhotoPlus
@@ -576,6 +601,7 @@ onBeforeUnmount(() => {
               :disabled="saving"
               :error="trayError"
               :notice="trayNotice"
+              :checking="trayChecks > 0"
               @add="addToTray"
               @assign="assignPhoto"
               @remove="removeFromTray"
@@ -1135,7 +1161,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="btn btn-primary"
-              :disabled="saving || !entries.length || invalidCount > 0 || (uncertain && !checkedList) || tray.length > 0"
+              :disabled="saving || !entries.length || invalidCount > 0 || (uncertain && !checkedList) || tray.length > 0 || trayChecks > 0"
               :aria-describedby="tray.length ? 'batch-items-tray-pending' : undefined"
               @click="create"
             >

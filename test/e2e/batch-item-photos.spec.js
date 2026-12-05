@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
 import { expect, test } from './fixtures.js';
 import { createCategory, unique } from './helpers.js';
 
@@ -406,6 +407,61 @@ test('file names are matched only when unambiguous, and manual assignment resolv
   await expect(dialog).toBeHidden();
   const created = (await (await request.get(`/api/items?search=${encodeURIComponent(`${kiev}`)}`)).json()).items;
   expect((await (await request.get(`/api/items/${created[0].uuid}`)).json()).photos.map(photo => photo.filename)).toEqual([kievDashed, `${kiev}.png`]);
+});
+
+test('different photos with the same file name and size are kept, and Undo returns only what is still assigned', async ({ page, request }) => {
+  const categoryName = unique('Same Names');
+  await createCategory(request, categoryName);
+  // Three different images of exactly the same byte length, as fixed-size exports from different devices.
+  const [red, green, blue] = await Promise.all(['#c33', '#3c3', '#33c'].map(background =>
+    sharp({ create: { width: 8, height: 6, channels: 3, background } }).png().toBuffer()));
+  expect(new Set([red.length, green.length, blue.length]).size).toBe(1);
+  const named = buffer => ({ name: 'IMG_0001.png', mimeType: 'image/png', buffer });
+  const names = [unique('First'), unique('Second'), unique('Third')];
+  const dialog = await openBatch(page, categoryName, names);
+  await draft(dialog, 1).getByLabel('Add photos to proposed item 1').setInputFiles(named(red));
+  await dialog.getByRole('button', { name: 'Assign photos' }).click();
+
+  // Within one selection and against the card's photo: only the same bytes are skipped.
+  await dialog.getByLabel('Select photos for the batch').setInputFiles([named(green), named(red), named(blue)]);
+  await expect(trayImages(dialog)).toHaveCount(2);
+  await expect(assignPanel(dialog).getByRole('status').first()).toHaveText('1 file is already in this batch and was skipped.');
+  // The same name stays ambiguous for file name matching; nothing is guessed.
+  await dialog.getByRole('button', { name: 'By file name', exact: true }).click();
+  await expect(proposal(dialog)).toContainText('0 photos will be assigned. 2 unassigned photos will stay.');
+  await proposal(dialog).getByRole('button', { name: 'Cancel' }).click();
+
+  // Apply by order, then remove one assigned photo: Undo offers only the photo still assigned.
+  await dialog.getByRole('button', { name: 'By photo order' }).click();
+  await dialog.getByRole('button', { name: 'Assign 2 photos' }).click();
+  await expectPhotos(dialog, 2, ['IMG_0001.png']);
+  await expectPhotos(dialog, 3, ['IMG_0001.png']);
+  await draft(dialog, 2).getByRole('button', { name: 'Remove photo IMG_0001.png' }).click();
+  await expect(assignPanel(dialog)).toContainText('Assigned 2 photos. 1 of them can still be undone.');
+  await dialog.getByRole('button', { name: 'Undo' }).click();
+  await expectPhotos(dialog, 3, []);
+  await expect(trayImages(dialog)).toHaveCount(1);
+  await expect(dialog.getByRole('button', { name: 'Undo' })).toHaveCount(0);
+
+  // Apply again, then remove that draft and discard its photo: nothing is left to undo.
+  await dialog.getByRole('button', { name: 'By photo order' }).click();
+  await dialog.getByRole('button', { name: 'Assign 1 photo' }).click();
+  await expectPhotos(dialog, 2, ['IMG_0001.png']);
+  await expect(dialog.getByRole('button', { name: 'Undo' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Remove proposed item 2 from the batch' }).click();
+  await dialog.getByRole('button', { name: 'Discard 1 unassigned photo' }).click();
+  await expect(dialog.getByRole('button', { name: 'Undo' })).toHaveCount(0);
+  // Later additions are counted against what the batch still holds.
+  await dialog.getByLabel('Select photos for the batch').setInputFiles(named(green));
+  await expect(trayImages(dialog)).toHaveCount(1);
+  await assignFromTray(dialog, 'IMG_0001.png', `Item 2: ${names[2]} (0 photos)`);
+
+  await dialog.getByRole('button', { name: 'Create 2 Items' }).click();
+  await expect(dialog).toBeHidden();
+  for (const name of [names[0], names[2]]) {
+    const [item] = (await (await request.get(`/api/items?search=${encodeURIComponent(name)}`)).json()).items;
+    expect((await (await request.get(`/api/items/${item.uuid}`)).json()).photos.map(photo => photo.filename)).toEqual(['IMG_0001.png']);
+  }
 });
 
 test.describe('on a phone in portrait', () => {

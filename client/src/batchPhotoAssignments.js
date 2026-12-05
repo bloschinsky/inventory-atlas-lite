@@ -71,15 +71,37 @@ export function trayAdditionError(files, batch) {
 }
 
 /*
-  The same local file chosen again: the browser tells only its name, size, and modification time, and
-  a phone gallery may report the time of the pick, so the name and the size decide.
+  The same local file chosen again. The name and the size only make a file a suspect: two different
+  images from different folders or devices can share both. Only equal bytes make it a duplicate. The
+  bytes are read only for suspects, one pair at a time, and every file is at most 15 MB, so the check
+  stays bounded. A file that cannot be read is kept, so it is never dropped on a guess.
 */
-const sameFile = (a, b) => a.name === b.name && a.size === b.size;
+const sameMetadata = (a, b) => a.name === b.name && a.size === b.size;
+const bytesOf = async file => new Uint8Array(await file.arrayBuffer());
+export async function sameFileBytes(a, b) {
+  try {
+    const [left, right] = await Promise.all([bytesOf(a), bytesOf(b)]);
+    if (left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index += 1) if (left[index] !== right[index]) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
 // Splits `files` into those not held yet (and not repeated within `files`) and the duplicates.
-export function withoutDuplicateFiles(files, held) {
+export async function withoutDuplicateFiles(files, held, sameBytes = sameFileBytes) {
   const fresh = [];
   const duplicates = [];
-  for (const file of files) (held.some(other => sameFile(other, file)) || fresh.some(other => sameFile(other, file)) ? duplicates : fresh).push(file);
+  for (const file of files) {
+    let duplicate = false;
+    for (const other of [...held, ...fresh]) {
+      if (other === file || (sameMetadata(other, file) && await sameBytes(other, file))) {
+        duplicate = true;
+        break;
+      }
+    }
+    (duplicate ? duplicates : fresh).push(file);
+  }
   return { fresh, duplicates };
 }
 

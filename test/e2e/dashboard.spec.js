@@ -47,7 +47,9 @@ test('renders dashboard metrics and synchronizes the category filter with the UR
     await expect(page.getByRole('heading', { name: title })).toBeVisible();
   }
   await expectDrawn(page, Object.keys(CHARTS));
-  await expect(page.getByRole('button', { name: new RegExp(`Filter dashboard by ${category.name}`) })).toBeVisible();
+  // The breakdown leads with the six largest categories of the shared e2e database, so the new one may be
+  // under Other until it is selected; once selected, it is always shown (below).
+  await expect(page.getByRole('button', { name: /^Filter dashboard by / }).first()).toBeVisible();
 
   await page.getByLabel('Category', { exact: true }).selectOption(String(category.id));
   await expect(page).toHaveURL(`/dashboard?categoryId=${category.id}`);

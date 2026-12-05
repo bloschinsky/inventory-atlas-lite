@@ -558,7 +558,7 @@ audits, and deleting the container keeps its audits readable.
 **Many photos at once.** In the preview, press **Assign photos** to open **Batch photo
 assignment**. **Select photos** chooses many images in one go (on a phone, from the photo library),
 or drop them onto **Unassigned photos** on a desktop; a file that is already in the batch is
-skipped. **Sort by file name** puts them in order, for example `IMG_2` before `IMG_10`. Assign
+skipped, but a different image that only shares its file name is kept. **Sort by file name** puts them in order, for example `IMG_2` before `IMG_10`. Assign
 each photo by choosing an item in its list and pressing **Assign** — it is added after the item's
 photos, so an existing cover stays — or let the dialog propose an assignment:
 
