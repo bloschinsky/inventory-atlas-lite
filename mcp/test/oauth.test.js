@@ -415,13 +415,23 @@ test('simultaneous authorization requests stay within the pending capacity, shar
 
   // 120 GET /authorize at once from 12 addresses (10 each) while Atlas is slow.
   const requests = [];
+  let answered = 0;
   for (let i = 0; i < 120; i += 1) {
     if (i % 10 === 0) address = nextSource();
-    requests.push(consentPage(base, waiting[i % waiting.length], { challenge, state: `s${i}` }).then(page => page.response.status));
+    requests.push(consentPage(base, waiting[i % waiting.length], { challenge, state: `s${i}` }).then(page => {
+      answered += 1;
+      return page.response.status;
+    }));
   }
-  // Every request that got a place is now waiting for Atlas; the places are already counted.
-  const deadline = Date.now() + 5000;
-  while (consent.reserving() + consent.pending.size < MAX_PENDING && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+  /*
+    Atlas is held until every request has reached the server: each one either holds a place and waits
+    for Atlas, or was already refused (nothing can get a page while Atlas is held). Releasing as soon
+    as the places are full would let requests still on their way arrive after the pages are kept, when
+    a client's newest request replaces its oldest and no capacity is left to refuse them.
+  */
+  const deadline = Date.now() + 20000;
+  while (consent.reserving() + answered < requests.length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(consent.reserving() + answered, requests.length, 'every request reached the server while Atlas was held');
   assert.ok(consent.pending.size + consent.reserving() <= MAX_PENDING, 'reservations never exceed the capacity');
   release();
   metadataGate = null;
