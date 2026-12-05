@@ -579,6 +579,18 @@ photos** before **Create**.
 The document cannot contain IDs, UUIDs, photos, or a containing item: photos are added in the
 preview, and **Stored inside** afterwards through each item's **Edit** form.
 
+**Schema for an AI assistant.** To let an AI assistant write import documents for any category,
+open the **Export inventory schema** row under the JSON editor and press **Copy schema** or
+**Download JSON** (`inventory-schema.json`). The schema is one JSON reference with every category,
+its custom fields and their types, each category's import template, and the import rules. It holds
+no items, values, photos, locations, or accounts, but it does hold the category and field names you
+created, so check that they contain nothing private; nothing is sent anywhere automatically. The
+selected category, the list filter, and the text in the editor neither affect the schema nor change.
+Give the schema to the assistant and ask for a separate document per category; the schema itself
+cannot be imported, so paste only one category's document into the editor. If the browser does not
+allow copying (for example over plain HTTP), the schema appears selected in a field below for
+copying by hand. Export the schema again after changing categories or fields.
+
 ### Create an item from a photo or a description with AI
 
 1. Configure and enable an AI provider under **Settings → AI**. The default OpenAI model is
@@ -1629,7 +1641,8 @@ backup, and keep the copies on a different machine than the server.
   categories cannot be merged. Fields are renamed one at a time on **Categories & Fields**; the batch
   editor only creates new fields and never renames or retypes existing ones.
 - Restore replaces the whole inventory from a full SQLite backup. There is no merge, no selective
-  restore of single items or categories, and no CSV import or any export.
+  restore of single items or categories, and no CSV import or any export of items; the inventory
+  schema for AI assistants holds only categories, fields, and import rules.
 - **Batch Add from JSON** only creates new items, at most 100 per batch, in one existing category.
   It never creates categories or fields or updates existing items. Its photos come from this device
   only, never from addresses or Base64 text in the JSON.

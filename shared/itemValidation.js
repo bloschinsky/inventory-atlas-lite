@@ -49,7 +49,7 @@ export const validatePurchasePrice = value => {
   return { amount, currency };
 };
 
-const MAX_SHORT_TEXT = 255;
+export const MAX_SHORT_TEXT = 255;
 
 // Optional single-line text with the 255-character limit of the short base fields.
 const shortText = (value, codes) => {

@@ -1000,6 +1000,21 @@
     "keepPhotosByName": "Keep photos with the same-name items and preview",
     "unassignPhotosAndPreview": "Keep them as unassigned photos and preview"
   },
+  "inventorySchema": {
+    "toggle": "Export inventory schema",
+    "explanation": "One JSON reference with every category, its custom fields, import templates, and the import rules for AI assistants. Give it to an assistant once and it can prepare import documents for any category. It contains no items or personal records.",
+    "privacy": "The category and field names you created are included, so check that they hold nothing private. Nothing is sent anywhere automatically. Export again after changing categories or fields.",
+    "counting": "Counting categories…",
+    "count": "{n} category | {n} categories",
+    "countFailed": "Could not read the categories: {reason}",
+    "copy": "Copy schema",
+    "download": "Download JSON",
+    "copied": "Schema copied: {n} category. | Schema copied: {n} categories.",
+    "downloaded": "Downloaded {file}: {count}.",
+    "loadFailed": "The schema was not exported because the categories and fields could not be read: {reason} Try again.",
+    "copyFailed": "The browser did not allow copying, so the schema was not copied. It is selected below: copy it yourself or download the JSON.",
+    "manualLabel": "Inventory schema (JSON)"
+  },
   "batchPhotoAssign": {
     "title": "Batch photo assignment",
     "open": "Assign photos",

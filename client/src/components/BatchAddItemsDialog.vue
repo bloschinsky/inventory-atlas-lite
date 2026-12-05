@@ -10,6 +10,7 @@ import { translateError } from '../i18n/index.js';
 import { CONDITION_GRADES_BEST_FIRST } from '../conditionGrades.js';
 import ColorPicker from './ColorPicker.vue';
 import BatchPhotoAssignment from './BatchPhotoAssignment.vue';
+import InventorySchemaExport from './InventorySchemaExport.vue';
 import {
   MAX_BATCH_ITEMS, hasDraftErrors, itemImportDocument, itemImportTemplate, parseItemImportDocument,
   reviewItemDraft
@@ -535,6 +536,7 @@ onBeforeUnmount(() => {
                 {{ $t('common.insertTemplate') }}
               </button>
             </div>
+            <InventorySchemaExport />
           </template>
           <template v-else>
             <div
