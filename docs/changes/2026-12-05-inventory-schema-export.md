@@ -33,6 +33,13 @@ Template are unchanged.
   awaited request), falling back to `writeText`; without clipboard access, as over plain HTTP, the
   dialog says the schema was not copied and shows it focused and selected in a read-only field. The
   actions never touch the editor, the category, the preview, or the inventory.
+- **Review fixes.**
+  - The clipboard is checked before the promised text is made, and that promise is always handled.
+    A failed read with a missing or refusing clipboard therefore reports the read error and leaves no
+    unhandled rejection.
+  - The count shows the latest started read, whether a count read or an export. Each export
+    updates the count and clears a count error without Retry. An older, slower count read can no
+    longer replace a newer count.
 - **Not importable.** The import reader refuses the envelope's `format` property, so it cannot be
   previewed or created; documents written from an exported template are ordinary version 1 imports.
 - `MAX_SHORT_TEXT` in `shared/itemValidation.js` is now exported for the rules.
@@ -48,8 +55,18 @@ Template are unchanged.
 - `npm test` — 467 passed, 1 skipped, 2 failed: the two guide tests of `test/landing.test.js`
   (`a translation that drifts…`, `the guide renders Markdown safely…`), which fail identically on
   an unchanged `master` on this Windows working copy (CRLF checkout) and pass with LF line endings.
-  The new `test/inventory-schema-export.test.js` (7 tests) passed.
+  The new `test/inventory-schema-export.test.js` (7 tests) passed. On an LF checkout of the
+  same commit (`core.autocrlf=false`), the suite had 458 passed, 12 skipped, and 0 failed. The extra
+  skips are the deployment shell tests, which need bash and were skipped because that run used
+  PowerShell.
 - `npm run test:e2e` with `APP_VERSION=0.77.0` — 356 passed (29.5 min, one worker). The new
   `test/e2e/inventory-schema-export.spec.js` (7 tests), the demo schema test in
   `test/e2e/demo.spec.js`, and the unchanged `batch-items.spec.js` and `batch-item-photos.spec.js`
   passed on their own.
+- After the review fixes, `test/e2e/inventory-schema-export.spec.js` had 13 passed, including six
+  new regression tests:
+  - a failed read with a refusing or a missing clipboard;
+  - Copy schema and Download JSON after a failed count;
+  - a held count read finishing after each export.
+
+  All six fail against the previous component. `npm run lint` and `npm run build` passed again.

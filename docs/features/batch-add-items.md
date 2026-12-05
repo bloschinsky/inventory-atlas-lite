@@ -247,7 +247,9 @@ of copying a template per category.
   the export contains and leaves out, that the user-written category and field names are included,
   that nothing is sent anywhere automatically, and that the schema should be exported again after
   categories or fields change; the current number of categories (read when it opens, with **Retry**
-  after a failure); and **Copy schema** and **Download JSON**.
+  after a failure); and **Copy schema** and **Download JSON**. Each export also updates the count
+  and clears a count error without Retry. The count shows the latest started read, so an older,
+  slower count read can never replace a newer export's count.
 - **Actions.** Both read the current categories and each category's fields again through
   `GET /api/categories` and `GET /api/categories/:id/fields`, the routes the dialog already uses, so
   no new endpoint or permission exists and the public demo runs the same reads on its in-browser
@@ -259,7 +261,10 @@ of copying a template per category.
   is promised, so the write starts within the click (iOS Safari refuses a write after an awaited
   request); browsers without `ClipboardItem` use `writeText`. When the clipboard is unavailable —
   a plain-HTTP deployment has no `navigator.clipboard` — or refuses, the dialog says the schema was
-  not copied and shows it in a read-only field, focused and selected, for copying by hand.
+  not copied and shows it in a read-only field, focused and selected, for copying by hand. The
+  clipboard is checked before the promised text is made, and that promise is always handled, so a
+  failed read with a missing or refusing clipboard reports the read error and never leaves an
+  unhandled rejection.
 - **Download JSON** saves the same serialization as a UTF-8 `inventory-schema.json`.
 
 The document (`shared/inventorySchemaExport.js`, `inventorySchemaExport()` and
@@ -506,4 +511,7 @@ The document (`shared/inventorySchemaExport.js`, `inventorySchemaExport()` and
   category untouched; no category selected, and the unchanged Insert Template, Preview, and Create
   flow with a document written from the exported template, while the envelope is refused; the
   manual-copy field without `navigator.clipboard`; a failed count and a failed export with Retry and
-  no download; Ukrainian in dark mode; and a 390 px touch phone without sideways scrolling.
+  no download; a failed read while the clipboard throws or is missing, with no unhandled rejection;
+  Copy schema and Download JSON after a failed count, clearing it without Retry; a held count read
+  finishing after either export without replacing its count; Ukrainian in dark mode; and a 390 px
+  touch phone without sideways scrolling.

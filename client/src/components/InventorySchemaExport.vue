@@ -23,13 +23,27 @@ const notice = ref('');
 const manual = ref('');
 const manualField = ref(null);
 
+/*
+  The count line shows the result of the latest request that reads the categories, whether the count
+  read or an export: each takes a number when it starts, and a slower, older request that finishes
+  later can no longer replace a newer count or error.
+*/
+let countRequest = 0;
+
+function showCount(request, value, reason = '') {
+  if (request !== countRequest) return;
+  count.value = value;
+  countError.value = reason;
+}
+
 async function loadCount() {
+  const request = ++countRequest;
   count.value = null;
   countError.value = '';
   try {
-    count.value = (await api('/api/categories')).length;
+    showCount(request, (await api('/api/categories')).length);
   } catch (loadError) {
-    countError.value = loadError.message;
+    showCount(request, null, loadError.message);
   }
 }
 
@@ -45,21 +59,31 @@ function start(action) {
   manual.value = '';
 }
 
-function fail(loadError) {
+/*
+  A failed export keeps a count that is already shown; only a count still pending, which the export
+  has replaced, turns into the count error with its Retry.
+*/
+function fail(request, loadError) {
   error.value = t('inventorySchema.loadFailed', { reason: loadError.message });
+  if (count.value === null) showCount(request, null, loadError.message);
 }
 
 /*
   The clipboard write starts inside the click, before the schema is read, because Safari refuses a
-  write that comes after an awaited request; the browser waits for the promised text instead.
+  write that comes after an awaited request; the browser waits for the promised text instead. The
+  clipboard is checked before the promised text is made, and that promise is always handled, so a
+  failed read never becomes an unhandled rejection when the browser refuses or never reads it.
 */
 function writeClipboard(loading) {
+  const clipboard = navigator.clipboard;
   try {
-    if (typeof ClipboardItem === 'function') {
+    if (typeof ClipboardItem === 'function' && typeof clipboard?.write === 'function') {
       const blob = loading.then(result => new Blob([result.json], { type: 'text/plain' }));
-      return navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+      blob.catch(() => {});
+      return clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
     }
-    return loading.then(result => navigator.clipboard.writeText(result.json));
+    if (typeof clipboard?.writeText === 'function') return loading.then(result => clipboard.writeText(result.json));
+    return Promise.reject(new Error('Clipboard unavailable'));
   } catch (clipboardError) {
     return Promise.reject(clipboardError);
   }
@@ -67,6 +91,7 @@ function writeClipboard(loading) {
 
 async function copy() {
   start('copy');
+  const request = ++countRequest;
   const loading = loadInventorySchema();
   const writing = writeClipboard(loading);
   writing.catch(() => {});
@@ -75,10 +100,10 @@ async function copy() {
     try {
       result = await loading;
     } catch (loadError) {
-      fail(loadError);
+      fail(request, loadError);
       return;
     }
-    count.value = result.count;
+    showCount(request, result.count);
     try {
       await writing;
       notice.value = t('inventorySchema.copied', result.count);
@@ -96,13 +121,14 @@ async function copy() {
 
 async function download() {
   start('download');
+  const request = ++countRequest;
   try {
     const result = await loadInventorySchema();
-    count.value = result.count;
+    showCount(request, result.count);
     downloadJson(result.json, INVENTORY_SCHEMA_FILE_NAME);
     notice.value = t('inventorySchema.downloaded', { file: INVENTORY_SCHEMA_FILE_NAME, count: t('inventorySchema.count', result.count) });
   } catch (loadError) {
-    fail(loadError);
+    fail(request, loadError);
   } finally {
     busy.value = '';
   }

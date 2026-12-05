@@ -194,6 +194,102 @@ test('a failed read exports nothing, says so, and can be retried', async ({ page
   await expect(dialog.getByRole('alert')).toHaveCount(0);
 });
 
+// Records unhandled promise rejections of the page, which Playwright does not report on its own.
+async function watchUnhandledRejections(page) {
+  await page.addInitScript(() => {
+    window.unhandledRejections = [];
+    window.addEventListener('unhandledrejection', event => { window.unhandledRejections.push(String(event.reason)); });
+  });
+  return () => page.evaluate(() => window.unhandledRejections);
+}
+
+// Lets the page finish what a just completed response started before checking that nothing changed.
+const settle = page => page.evaluate(() => new Promise(resolve => setTimeout(resolve, 100)));
+
+const clipboardFailures = {
+  'a clipboard that throws': () => {
+    window.ClipboardItem ??= class {};
+    Object.defineProperty(Navigator.prototype, 'clipboard', {
+      get: () => ({ write: () => { throw new Error('denied'); }, writeText: () => { throw new Error('denied'); } })
+    });
+  },
+  'no clipboard': () => {
+    window.ClipboardItem ??= class {};
+    Object.defineProperty(Navigator.prototype, 'clipboard', { get: () => undefined });
+  }
+};
+
+for (const [label, script] of Object.entries(clipboardFailures)) {
+  test(`with ${label} and a failed read, Copy schema reports the read without an unhandled rejection`, async ({ page, request }) => {
+    const category = await createCategory(request, unique('Schema Clipboard Read'));
+    const unhandled = await watchUnhandledRejections(page);
+    await page.addInitScript(script);
+    const dialog = await openBatch(page);
+    await toggleOf(dialog).click();
+    await expect(dialog.getByText(/^\d+ categor(y|ies)$/)).toBeVisible();
+
+    await page.route(`**/api/categories/${category.id}/fields`, route => route.fulfill({ status: 503, body: '' }), { times: 1 });
+    const failed = page.waitForEvent('requestfinished', sent => sent.url().endsWith(`/api/categories/${category.id}/fields`));
+    await dialog.getByRole('button', { name: 'Copy schema' }).click();
+    await failed;
+    await expect(dialog.getByRole('alert')).toContainText('The schema was not exported');
+    await expect(dialog.getByLabel('Inventory schema (JSON)')).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Copy schema' })).toBeEnabled();
+    await settle(page);
+    expect(await unhandled()).toEqual([]);
+  });
+}
+
+for (const action of ['Copy schema', 'Download JSON']) {
+  test(`${action} after a failed count shows the new count without Retry`, async ({ page, context, request }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await createCategory(request, unique('Schema Count Recovered'));
+    const dialog = await openBatch(page);
+    await page.route('**/api/categories', route => route.fulfill({ status: 503, body: '' }), { times: 1 });
+    await toggleOf(dialog).click();
+    await expect(dialog.getByRole('alert')).toContainText('Could not read the categories');
+
+    await dialog.getByRole('button', { name: action }).click();
+    await expect(dialog.getByText(action === 'Copy schema' ? /^Schema copied/ : /^Downloaded inventory-schema\.json/)).toBeVisible();
+    const count = await categoryCount(request);
+    await expect(dialog.getByText(`${count} ${count === 1 ? 'category' : 'categories'}`, { exact: true })).toBeVisible();
+    await expect(dialog.getByText(/Could not read the categories/)).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+  });
+
+  test(`a slower count read that finishes after ${action} never replaces its count`, async ({ page, context, request }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await createCategory(request, unique('Schema Count Order'));
+    const dialog = await openBatch(page);
+
+    // The count read of the opening is held; the export's own read of the categories passes.
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    let first = null;
+    await page.route('**/api/categories', async route => {
+      if (first) return route.continue();
+      first = route.request();
+      await held;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    });
+    const stale = page.waitForEvent('requestfinished', sent => sent === first);
+    await toggleOf(dialog).click();
+    await expect(dialog.getByText('Counting categories…')).toBeVisible();
+
+    await dialog.getByRole('button', { name: action }).click();
+    await expect(dialog.getByText(action === 'Copy schema' ? /^Schema copied/ : /^Downloaded inventory-schema\.json/)).toBeVisible();
+    const count = await categoryCount(request);
+    const shown = dialog.getByText(`${count} ${count === 1 ? 'category' : 'categories'}`, { exact: true });
+    await expect(shown).toBeVisible();
+
+    release();
+    await stale;
+    await settle(page);
+    await expect(shown).toBeVisible();
+    await expect(dialog.getByText('0 categories', { exact: true })).toHaveCount(0);
+  });
+}
+
 test('in Ukrainian and dark mode the disclosure is translated', async ({ page, request }) => {
   await createCategory(request, unique('Schema UK'));
   await page.addInitScript(() => {
