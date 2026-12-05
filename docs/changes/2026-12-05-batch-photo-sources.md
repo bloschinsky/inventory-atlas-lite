@@ -1,0 +1,57 @@
+# Batch Add Items — Phase 3: JSON Import Image Sources (#103)
+
+- Completed: 2026-12-05
+- Version: 0.78.0
+
+## Summary
+
+An item of a version 1 import document may now list its photos in an optional, ordered `photos`
+array of image sources: `{ "url": "https://…" }` or `{ "base64": "…", "mimeType": "image/png",
+"filename": "…" }`. The first photo is the cover. Documents without `photos` read exactly as before,
+and `null` or `[]` mean no photos. URL support and bounded Base64 support are both delivered.
+
+- **Format.** `shared/importPhotoSources.js` reads the sources strictly: exactly one source per
+  entry, only the listed properties, the four photo MIME types, an optional file name of at most 255
+  characters, 10 photos per item, 100 per document, and at most the Base64 encoding of 150 MB per
+  document. Every refusal names the item and photo. `readItemImportDocumentWithPhotos()` returns
+  `{ drafts, photoSources }` for the preview. `readItemImportDocument()`, which the batch API uses,
+  refuses a document that still names sources (`IMPORT_PHOTO_SOURCES_UNRESOLVED`) rather than
+  ignoring them. Templates never contain `photos` or binary data. The inventory schema export now
+  describes the `photos` sources in its rules and instructions.
+- **Preview.** Each source becomes a slot at its document position in the draft's photo list
+  (`client/src/batchPhotoSources.js`). A slot can be moved, made the cover, replaced with a local
+  file, or removed. Base64 is decoded in the browser when the preview opens, with these checks:
+  encoded size before decoding, strict Base64, the image signature, the declared MIME type, and the
+  browser's decoder. Web addresses wait until the user agrees: an **Images from web addresses** box
+  names the hosts, and **Load N images** or a slot's own Load/Try again button downloads them two at
+  a time. A source keeps its status and is never dropped on its own. **Create** stays disabled until
+  every source is loaded, replaced, or removed. Edit JSON and removing a slot cancel downloads, and a
+  new preview never adds an already handled source twice (`mergeSourceSlots`). Resolved images are
+  ordinary local `File`s, sent in the existing multipart batch and written in its single transaction.
+  The public demo decodes Base64 and explains that web addresses are unavailable there, without
+  sending any request.
+- **Resolver.** `POST /api/items/batch/photo-source` (`items:write`, in the route policy and the
+  authorization matrix) downloads one address through its own `PublicWebClient`. That client allows
+  only public addresses, checks every DNS answer when it connects, checks every redirect hop
+  manually, uses only the default ports (new `defaultPortOnly` option of `readPublicUrl`,
+  `URL_IMPORT_BLOCKED_PORT`), and applies a deadline, a streamed 15 MB limit, and a concurrency cap.
+  It sends no cookies or credentials. The bytes are verified with the batch photo verifier, and the
+  server makes at most 300 downloads per 10 minutes. Errors come back as stable
+  `BATCH_PHOTO_SOURCE_*` codes. Nothing is stored or cached, and the address is never saved.
+- Localized UI and error messages in English and Ukrainian, plus a small style for the source status.
+- Documentation: `docs/features/batch-add-items.md` (new *Image sources in the document* section,
+  boundaries, implementation, verification), `docs/features/README.md`,
+  `docs/features/authentication-and-access.md`, `docs/HOW-TO.md` and `docs/HOW-TO.uk.md`,
+  `AGENTS.md`, and the release history.
+
+## Verification
+
+- `npm run lint` — passed.
+- `npm run build` — passed.
+- `npm test` — 483 passed, 1 skipped, 2 failed: the two guide tests of `test/landing.test.js`,
+  which fail the same way on an unchanged `master` in this Windows CRLF working copy. The new
+  `test/batch-photo-sources.test.js` (16 tests) passed. It covers the SSRF cases with a mocked
+  resolver and a local server and proves that no refused destination is connected to.
+- `APP_VERSION=0.78.0 npm run test:e2e` (with `E2E_API_PORT=3800 E2E_CLOUD_STUB_PORT=3801
+  E2E_LANDING_PORT=4200`, because of Windows reserved ports) — 367 passed, 0 failed. This includes
+  the new `test/e2e/batch-photo-sources.spec.js` (4 tests) and the new demo test.

@@ -40,8 +40,10 @@ const MAX_URL_LENGTH = 2048;
   spellings (hexadecimal, octal, single-number) into their dotted form, so an IP literal is checked
   exactly as it will be connected to. A host name must look like a public DNS name: at least two
   labels and no local-only suffix. Its resolved addresses are checked again at connection time.
+  With `defaultPortOnly`, an address must also use its scheme's default port (80 or 443), so it cannot
+  aim at another service of a public host.
 */
-export function readPublicUrl(raw, isAllowedAddress = isPublicAddress) {
+export function readPublicUrl(raw, isAllowedAddress = isPublicAddress, { defaultPortOnly = false } = {}) {
   if (typeof raw !== 'string' || !raw.trim()) throw refuse('URL_IMPORT_URL_REQUIRED');
   const text = raw.trim();
   if (text.length > MAX_URL_LENGTH) throw refuse('URL_IMPORT_INVALID_URL');
@@ -53,6 +55,8 @@ export function readPublicUrl(raw, isAllowedAddress = isPublicAddress) {
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw refuse('URL_IMPORT_UNSUPPORTED_PROTOCOL');
   if (url.username || url.password) throw refuse('URL_IMPORT_URL_CREDENTIALS');
+  // The URL parser drops a port equal to the scheme's default, so any port left is another one.
+  if (defaultPortOnly && url.port) throw refuse('URL_IMPORT_BLOCKED_PORT');
   const host = hostOf(url);
   if (net.isIP(host)) {
     if (!isAllowedAddress(host)) throw refuse('URL_IMPORT_BLOCKED_HOST');

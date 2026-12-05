@@ -74,6 +74,8 @@ export const ROUTE_POLICY = [
   // Items: writes, including the previews of bulk writes, which exist only to prepare them.
   ['POST', '/api/items', W],
   ['POST', '/api/items/batch', W],
+  // Downloads one image address chosen in the Batch Add preview; it creates nothing, but only a writer may add photos.
+  ['POST', '/api/items/batch/photo-source', W],
   ['PUT', '/api/items/:id', W],
   ['DELETE', '/api/items/:id', W],
   ['PATCH', '/api/items/:id/lifecycle', W],

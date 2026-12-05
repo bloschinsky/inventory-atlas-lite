@@ -138,6 +138,29 @@ test('Batch Add from JSON creates items with their photos inside the demo', asyn
   expect(requests.some(url => url.includes('/api/'))).toBe(false);
 });
 
+test('Batch Add from JSON decodes Base64 photos in the demo and explains that web addresses are unavailable', async ({ page }) => {
+  const requests = watchRequests(page);
+  const storage = createDemoFixture('en').categories.find(category => category.key === 'storage').name;
+  await open(page, '#/items');
+  await page.getByLabel('Category').selectOption({ label: storage });
+  await page.getByRole('button', { name: 'More ways to add an item' }).click();
+  await page.getByRole('button', { name: 'Batch Add from JSON' }).click();
+  const dialog = page.getByRole('dialog');
+  const base64 = fs.readFileSync('test/e2e/fixtures/sample-photo.png').toString('base64');
+  await dialog.getByLabel('Item import JSON').fill(JSON.stringify({ version: 1, category: storage, items: [{ name: 'Visitor tin', photos: [
+    { url: 'https://cdn.example.com/tin.jpg' }, { base64, mimeType: 'image/png', filename: 'visitor-tin.png' }
+  ] }] }));
+  await dialog.getByRole('button', { name: 'Preview' }).click();
+  await expect(dialog.getByRole('img', { name: 'visitor-tin.png' })).toBeVisible();
+  await expect(dialog.getByText('Images from web addresses cannot be loaded in the public demo.')).toBeVisible();
+  await expect(dialog.getByRole('region', { name: 'Images from web addresses' })).toBeHidden();
+  await expect(dialog.getByRole('button', { name: 'Create 1 Item' })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Remove photo tin.jpg' }).click();
+  await dialog.getByRole('button', { name: 'Create 1 Item' }).click();
+  await expect(page.getByText(`Created 1 item in ${storage}.`)).toBeVisible();
+  expect(requests.some(url => url.includes('/api/') || url.includes('cdn.example.com'))).toBe(false);
+});
+
 test('Export inventory schema downloads the demo categories without any server', async ({ page }) => {
   const requests = watchRequests(page);
   const { categories } = createDemoFixture('en');

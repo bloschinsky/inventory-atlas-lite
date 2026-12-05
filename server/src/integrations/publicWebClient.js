@@ -35,9 +35,9 @@ const DECODERS = {
 export class PublicWebClient {
   constructor({
     lookup = dns.lookup, isAllowedAddress = isPublicAddress, timeoutMs = 15000, maxRedirects = 4, maxConcurrent = 4,
-    userAgent = 'Mozilla/5.0 (compatible; InventoryAtlasLite; product page import)'
+    userAgent = 'Mozilla/5.0 (compatible; InventoryAtlasLite; product page import)', defaultPortOnly = false
   } = {}) {
-    Object.assign(this, { lookup, isAllowedAddress, timeoutMs, maxRedirects, maxConcurrent, userAgent });
+    Object.assign(this, { lookup, isAllowedAddress, timeoutMs, maxRedirects, maxConcurrent, userAgent, defaultPortOnly });
     this.active = 0;
   }
 
@@ -54,7 +54,7 @@ export class PublicWebClient {
       deadline.abort?.();
     }, this.timeoutMs);
     try {
-      let url = readPublicUrl(String(rawUrl), this.isAllowedAddress);
+      let url = readPublicUrl(String(rawUrl), this.isAllowedAddress, this);
       for (let hop = 0; ; hop += 1) {
         const response = await this.request(url, accept, deadline);
         if (REDIRECT_STATUSES.has(response.statusCode)) {
@@ -68,7 +68,7 @@ export class PublicWebClient {
           } catch {
             throw failure('URL_IMPORT_PAGE_UNAVAILABLE', 502, { status: response.statusCode });
           }
-          url = readPublicUrl(next, this.isAllowedAddress);
+          url = readPublicUrl(next, this.isAllowedAddress, this);
           continue;
         }
         return await this.readResponse(url, response, { types, maxBytes });

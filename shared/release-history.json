@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.78.0",
+    "date": "2026-12-05",
+    "changes": [
+      "Batch Add from JSON can now take photos from the document itself: give an item an optional \"photos\" list with image addresses on the web or Base64 image data, in order, the first being the cover. Documents without photos work exactly as before.",
+      "Base64 photos are read in your browser when you press Preview. Web addresses are never contacted on their own: the preview names the sites and waits until you press Load images, then this server downloads each image, checks it, and keeps it with the batch as a local photo. The address is not saved, so the item keeps its photo even if the address later disappears.",
+      "Every photo from the document shows its status on its item. One that cannot be loaded or read says why and never disappears silently: try again, replace it with a file of your own, or remove it. Create waits until every photo is settled, and the batch is still created all at once or not at all.",
+      "Only public http:// and https:// addresses on the standard ports are downloaded, never addresses of this device or the local network, with limits on size, time, redirects, and the number of downloads. The batch API refuses a document that still lists photo sources instead of ignoring them. In the public demo, Base64 photos work, but web addresses cannot be loaded."
+    ]
+  },
+  {
     "version": "0.77.0",
     "date": "2026-12-05",
     "changes": [

@@ -60,6 +60,7 @@ import { RestoreService } from './services/restoreService.js';
 import { UpdateService } from './services/updateService.js';
 import { UrlImportAiService } from './services/urlImportAiService.js';
 import { UrlImportService } from './services/urlImportService.js';
+import { BatchPhotoSourceService } from './services/batchPhotoSourceService.js';
 import { errorHandler, maintenanceGuard } from './http/errorHandler.js';
 import { createBatchItemUpload, createImageUpload, createRestoreUpload } from './http/uploads.js';
 import { verifyImage } from './integrations/imageVerifier.js';
@@ -80,6 +81,7 @@ import { createResetRoutes } from './routes/resetRoutes.js';
 import { createSystemRoutes } from './routes/systemRoutes.js';
 import { createUpdateRoutes } from './routes/updateRoutes.js';
 import { createUrlImportRoutes } from './routes/urlImportRoutes.js';
+import { createBatchPhotoSourceRoutes } from './routes/batchPhotoSourceRoutes.js';
 import { createAuthRoutes } from './routes/authRoutes.js';
 import { createSecurityRoutes } from './routes/securityRoutes.js';
 import { createAuthGate, securityHeaders } from './http/authGate.js';
@@ -164,6 +166,11 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   const aiTranslationService = new AiTranslationService({ aiProviderService, categoryRepository, customFieldRepository });
   const backupService = new BackupService({ db, maintenance });
   const urlImportService = new UrlImportService({ webClient: new PublicWebClient(), categoryRepository, customFieldRepository });
+  // Image sources of Batch Add: its own fetcher, limited to the default web ports, with the batch photo verifier.
+  const batchPhotoSourceService = new BatchPhotoSourceService({
+    webClient: new PublicWebClient({ defaultPortOnly: true, userAgent: 'Mozilla/5.0 (compatible; InventoryAtlasLite; image import)' }),
+    imageVerifier: verifyImage
+  });
   const urlImportAiService = new UrlImportAiService({ urlImportService, aiProviderService, categoryRepository, customFieldRepository });
 
   // Cloud backup: provider adapters behind one connection service, credentials and state in their own files.
@@ -217,6 +224,7 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   app.use(createFieldRoutes({ customFieldService, aiFieldService }));
   app.use(createItemRoutes({ itemService, bulkReplaceService, itemTransferService, itemLifecycleService, batchItemUpload: createBatchItemUpload() }));
   app.use(createUrlImportRoutes({ urlImportService, urlImportAiService }));
+  app.use(createBatchPhotoSourceRoutes({ batchPhotoSourceService }));
   app.use(createItemTemplateRoutes({ itemTemplateService }));
   app.use(createChecklistRoutes({ checklistService, checklistRunService }));
   app.use(createPhotoRoutes({ photoService, imageUpload }));

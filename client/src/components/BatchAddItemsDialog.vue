@@ -3,23 +3,30 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import {
-  IconArrowBackUp, IconCamera, IconChevronDown, IconChevronLeft, IconChevronRight, IconPhotoPlus, IconReplace, IconStar, IconStarFilled, IconTrash
+  IconArrowBackUp, IconCamera, IconChevronDown, IconChevronLeft, IconChevronRight, IconPhoto, IconPhotoPlus, IconRefresh, IconReplace, IconStar,
+  IconStarFilled, IconTrash, IconWorld, IconWorldDownload
 } from '@tabler/icons-vue';
-import { ApiError, api } from '../api.js';
+import { ApiError, api, apiBlob } from '../api.js';
 import { translateError } from '../i18n/index.js';
 import { CONDITION_GRADES_BEST_FIRST } from '../conditionGrades.js';
 import ColorPicker from './ColorPicker.vue';
 import BatchPhotoAssignment from './BatchPhotoAssignment.vue';
 import InventorySchemaExport from './InventorySchemaExport.vue';
 import {
-  MAX_BATCH_ITEMS, hasDraftErrors, itemImportDocument, itemImportTemplate, parseItemImportDocument,
+  MAX_BATCH_ITEMS, hasDraftErrors, itemImportDocument, itemImportTemplate, parseItemImportDocumentWithPhotos,
   reviewItemDraft
 } from '../../../shared/itemImport.js';
-import { BATCH_PHOTO_TYPES, MAX_BATCH_PHOTO_TOTAL_BYTES, MAX_PHOTOS_PER_BATCH_ITEM } from '../../../shared/batchPhotos.js';
+import {
+  BATCH_PHOTO_TYPES, MAX_BATCH_PHOTO_TOTAL_BYTES, MAX_PHOTOS_PER_BATCH_ITEM, batchPhotoLimitError
+} from '../../../shared/batchPhotos.js';
 import { AppError } from '../../../shared/appError.js';
 import {
   batchCreateOptions, byFileName, carryPhotos, draftMatchKey, draftSignature, photoAdditionError, trayAdditionError, withoutDuplicateFiles
 } from '../batchPhotoAssignments.js';
+import {
+  canLoad, decodeSlot, downloadSlot, isSlot, mergeSourceSlots, sourceHost, sourceSlots
+} from '../batchPhotoSources.js';
+import { verifyImageInBrowser } from '../demo/imageVerifier.js';
 
 const props = defineProps({
   categories: { type: Array, required: true },
@@ -94,7 +101,18 @@ const invalidCount = computed(() => (entries.value ?? []).filter(invalid).length
 const allPhotos = computed(() => (entries.value ?? []).flatMap(entry => entry.photos));
 // Every file the dialog holds, assigned or not, including the drafts held while the JSON is edited:
 // the batch limits bound all of them.
-const heldFiles = computed(() => [...allPhotos.value, ...held.value.flatMap(entry => entry.photos), ...tray.value].map(photo => photo.file));
+const heldFiles = computed(() => [...allPhotos.value, ...held.value.flatMap(entry => entry.photos), ...tray.value]
+  .filter(photo => photo.file).map(photo => photo.file));
+/*
+  Image sources of the document that are not local photos yet (batchPhotoSources.js). Create waits
+  until every one is loaded, replaced with a local file, or removed. Web addresses are downloaded only
+  after Load images or a slot's own Load button; `loads` holds the cancel of each running download.
+*/
+const slots = computed(() => allPhotos.value.filter(isSlot));
+const webSlots = computed(() => slots.value.filter(canLoad));
+const webHosts = computed(() => [...new Set(webSlots.value.map(sourceHost).filter(Boolean))]);
+const loadingCount = computed(() => slots.value.filter(photo => photo.status === 'loading').length);
+const loads = new Map();
 const summary = computed(() => {
   const count = t('batchItems.count', entries.value.length);
   if (!invalidCount.value) return t('batchItems.summary', { count });
@@ -106,9 +124,22 @@ const photoSummary = computed(() => t('batchItems.photoCoverage', {
   photos: t('batchItems.photoCount', allPhotos.value.length)
 }));
 
-const releasePhotos = list => list.forEach(entry => entry.photos.forEach(photo => URL.revokeObjectURL(photo.url)));
-// Photos that are not discarded on purpose go back to the tray, where they wait for a decision.
-const toTray = list => { tray.value = [...tray.value, ...list.flatMap(entry => entry.photos)]; };
+// A photo leaves the dialog: its preview is released, and the download of a source is cancelled.
+function releasePhoto(photo) {
+  if (photo.url) URL.revokeObjectURL(photo.url);
+  loads.get(photo.key)?.abort();
+  loads.delete(photo.key);
+}
+const releasePhotos = list => list.forEach(entry => entry.photos.forEach(releasePhoto));
+/*
+  Photos that are not discarded on purpose go back to the tray, where they wait for a decision. A source
+  that is no local photo yet cannot wait there; it is still named by the document it came from.
+*/
+const toTray = list => {
+  const photos = list.flatMap(entry => entry.photos);
+  photos.filter(isSlot).forEach(releasePhoto);
+  tray.value = [...tray.value, ...photos.filter(photo => !isSlot(photo))];
+};
 
 // A valid draft starts folded so a long batch can be checked quickly; a draft that needs attention starts open.
 // Its identity for a later preview is what the document said, taken before any edit in the preview.
@@ -121,11 +152,16 @@ const newEntry = draft => {
   return entry;
 };
 
+// Carried photos come first, then the document's sources none of them came from (mergeSourceSlots).
 function showPreview(next, assigned) {
-  next.forEach((entry, index) => { entry.photos = assigned[index]; });
+  next.forEach((entry, index) => {
+    entry.photos = mergeSourceSlots(assigned[index], entry.sources);
+    delete entry.sources;
+  });
   held.value = [];
   pendingPreview.value = null;
   entries.value = next;
+  decodeSources();
 }
 
 /*
@@ -136,14 +172,17 @@ function showPreview(next, assigned) {
 function preview() {
   error.value = '';
   pendingPreview.value = null;
-  let drafts;
+  let parsed;
   try {
-    drafts = parseItemImportDocument(source.value, { categoryName: category.value.name, fields: fields.value });
+    parsed = parseItemImportDocumentWithPhotos(source.value, { categoryName: category.value.name, fields: fields.value });
   } catch (parseError) {
     error.value = translateError(parseError);
     return;
   }
-  const next = drafts.map(newEntry);
+  const next = parsed.drafts.map(newEntry);
+  next.forEach((entry, index) => {
+    entry.sources = sourceSlots(parsed.photoSources[index], { position: index + 1, nextKey: () => `p${photoKey++}`, demo: __DEMO__ });
+  });
   const { assigned, byName, lost } = carryPhotos(held.value, next);
   if (lost.length || byName.length) pendingPreview.value = { next, assigned, byName, lost };
   else showPreview(next, assigned);
@@ -177,6 +216,14 @@ function insertTemplate() {
 // their photos are held until that preview decides which of them still match. An uncertain create
 // stays uncertain: a new preview does not prove that the earlier batch was not created.
 function backToInput() {
+  // Running downloads stop; their sources wait again, and the next preview keeps them in place.
+  for (const entry of entries.value) {
+    entry.photos = entry.photos.map(photo => {
+      if (photo.status !== 'loading') return photo;
+      releasePhoto(photo);
+      return { ...photo, status: 'pending', error: null };
+    });
+  }
   held.value = entries.value;
   entries.value = null;
   error.value = '';
@@ -214,8 +261,10 @@ function replacePhoto(entry, index, event) {
   const refusal = photoAdditionError([file], { current: [], batch: others, position: position(entry) });
   entry.photoError = refusal ? translateError(refusal) : '';
   if (refusal) return;
-  URL.revokeObjectURL(entry.photos[index].url);
-  entry.photos = entry.photos.map((photo, at) => (at === index ? newPhoto(file) : photo));
+  const replaced = entry.photos[index];
+  releasePhoto(replaced);
+  // A local file that replaces a source stands for it, so a new preview of the same document does not add the source again.
+  entry.photos = entry.photos.map((photo, at) => (at === index ? { ...newPhoto(file), sourceKey: replaced.sourceKey } : photo));
 }
 // Focus follows the moved photo, so the arrows can be pressed again from the keyboard.
 async function movePhoto(entry, index, target) {
@@ -228,9 +277,77 @@ async function movePhoto(entry, index, target) {
   (control && !control.disabled ? control : document.getElementById(`${photoControlId(entry, photo)}-remove`))?.focus();
 }
 function removePhoto(entry, index) {
-  URL.revokeObjectURL(entry.photos[index].url);
+  releasePhoto(entry.photos[index]);
   entry.photos = entry.photos.filter((_photo, at) => at !== index);
   entry.photoError = '';
+}
+
+/*
+  Image sources. A slot is found again by its key whenever a decode or download ends, because by then
+  it may have been moved, replaced, or removed, or the preview may have been left: a result for a slot
+  that is gone is dropped. Updates replace the photo object, so Vue sees them.
+*/
+function updateSlot(key, change) {
+  const entry = entries.value?.find(candidate => candidate.photos.some(photo => photo.key === key && isSlot(photo)));
+  if (!entry) return false;
+  entry.photos = entry.photos.map(photo => (photo.key === key ? { ...photo, ...change } : photo));
+  return true;
+}
+const findSlot = key => entries.value?.flatMap(entry => entry.photos).find(photo => photo.key === key && isSlot(photo));
+// A resolved source joins the batch as an ordinary photo, within the same batch limits as a chosen file.
+function resolveSlot(key, file) {
+  const refusal = batchPhotoLimitError([...heldFiles.value, file]);
+  if (refusal) return updateSlot(key, { status: 'error', error: refusal });
+  const entry = entries.value?.find(candidate => candidate.photos.some(photo => photo.key === key));
+  if (!entry) return;
+  entry.photos = entry.photos.map(photo => (photo.key === key ? { key, file, url: URL.createObjectURL(file), sourceKey: photo.sourceKey } : photo));
+}
+const sourceError = failure => (failure?.code ? { code: failure.code, params: failure.params ?? {} } : { code: 'BATCH_PHOTO_SOURCE_CONNECTION_FAILED', params: {} });
+
+// Base64 sources are decoded in this browser when the preview opens, one at a time so the page stays responsive.
+async function decodeSources() {
+  for (let slot = nextBase64(); slot && !unmounted; slot = nextBase64()) {
+    updateSlot(slot.key, { status: 'loading' });
+    await new Promise(resolve => setTimeout(resolve));
+    if (findSlot(slot.key)?.status !== 'loading') continue;
+    try {
+      resolveSlot(slot.key, await decodeSlot(slot, verifyImageInBrowser));
+    } catch (failure) {
+      updateSlot(slot.key, { status: 'error', error: sourceError(failure) });
+    }
+  }
+}
+const nextBase64 = () => slots.value.find(photo => photo.source.kind === 'base64' && photo.status === 'pending');
+
+// Downloads one web address through the server's resolver; only ever started by the user.
+async function loadSource(key) {
+  const slot = findSlot(key);
+  if (!slot || !canLoad(slot) || slot.status === 'loading') return;
+  const controller = new AbortController();
+  loads.set(key, controller);
+  updateSlot(key, { status: 'loading', error: null });
+  try {
+    const file = await downloadSlot(slot, apiBlob, controller.signal);
+    if (!controller.signal.aborted) resolveSlot(key, file);
+  } catch (failure) {
+    if (!controller.signal.aborted) updateSlot(key, { status: 'error', error: sourceError(failure) });
+  } finally {
+    if (loads.get(key) === controller) loads.delete(key);
+  }
+}
+// Load images: every waiting or failed web address, two at a time.
+async function loadAllSources() {
+  const queue = webSlots.value.filter(photo => photo.status !== 'loading').map(photo => photo.key);
+  const work = async () => {
+    for (let key = queue.shift(); key && !unmounted; key = queue.shift()) await loadSource(key);
+  };
+  await Promise.all([work(), work()]);
+}
+const photoName = photo => photo.file?.name ?? photo.name;
+function slotStatus(photo) {
+  if (photo.status === 'error') return translateError(photo.error);
+  if (photo.status === 'loading') return t(photo.source.kind === 'url' ? 'batchPhotoSources.downloading' : 'batchPhotoSources.decoding');
+  return photo.source.kind === 'url' ? t('batchPhotoSources.waiting', { host: sourceHost(photo) }) : t('batchPhotoSources.decoding');
 }
 // Unassign: the photo leaves the draft for the tray, from where it can go to another draft.
 function unassignPhoto(entry, index) {
@@ -305,7 +422,7 @@ function undoAssignment(pairs) {
   tray.value = [...back, ...tray.value];
 }
 function removeFromTray(photo) {
-  URL.revokeObjectURL(photo.url);
+  releasePhoto(photo);
   tray.value = tray.value.filter(candidate => candidate !== photo);
 }
 function discardTray() {
@@ -347,7 +464,7 @@ function onPaste(entry, event) {
 }
 
 async function create() {
-  if (locked.value || tray.value.length) return;
+  if (locked.value || tray.value.length || slots.value.length) return;
   saving.value = true;
   error.value = '';
   try {
@@ -611,6 +728,35 @@ onBeforeUnmount(() => {
                 </button>
               </div>
             </div>
+            <section
+              v-if="webSlots.length"
+              class="alert alert-info"
+              :aria-label="$t('batchPhotoSources.title')"
+            >
+              <h3 class="alert-heading h4">
+                {{ $t('batchPhotoSources.title') }}
+              </h3>
+              <p>{{ $t('batchPhotoSources.consent', { images: $t('batchPhotoSources.imageCount', webSlots.length), hosts: webHosts.join(', ') }) }}</p>
+              <button
+                type="button"
+                class="btn btn-primary"
+                :disabled="locked || loadingCount > 0"
+                @click="loadAllSources"
+              >
+                <span
+                  v-if="loadingCount"
+                  class="spinner-border spinner-border-sm me-2"
+                  aria-hidden="true"
+                />
+                <IconWorldDownload
+                  v-else
+                  :size="16"
+                  class="me-1"
+                  aria-hidden="true"
+                />
+                {{ loadingCount ? $t('batchPhotoSources.loadingAll', loadingCount) : $t('batchPhotoSources.loadAll', webSlots.length) }}
+              </button>
+            </section>
             <BatchPhotoAssignment
               v-if="showAssignment"
               :entries="entries"
@@ -751,15 +897,41 @@ onBeforeUnmount(() => {
                       :key="photo.key"
                       class="d-flex flex-wrap align-items-center gap-2"
                     >
+                      <!-- A source is never shown from its address: only bytes that are local and checked get a preview. -->
                       <div class="app-photo-tile-frame app-batch-photo-frame">
                         <img
+                          v-if="photo.file"
                           :src="photo.url"
                           :alt="photo.file.name"
                         >
+                        <span
+                          v-else-if="photo.status === 'loading'"
+                          class="spinner-border spinner-border-sm text-secondary"
+                          aria-hidden="true"
+                        />
+                        <IconWorld
+                          v-else-if="photo.source.kind === 'url'"
+                          :size="20"
+                          class="text-secondary"
+                          aria-hidden="true"
+                        />
+                        <IconPhoto
+                          v-else
+                          :size="20"
+                          class="text-secondary"
+                          aria-hidden="true"
+                        />
                       </div>
                       <div class="app-batch-photo-name">
                         <div class="text-truncate small">
-                          {{ photo.file.name }}
+                          {{ photoName(photo) }}
+                        </div>
+                        <div
+                          v-if="!photo.file"
+                          class="small app-batch-source-status"
+                          :class="photo.status === 'error' ? 'text-danger' : 'text-secondary'"
+                        >
+                          {{ slotStatus(photo) }}
                         </div>
                         <span
                           v-if="index === 0"
@@ -779,7 +951,7 @@ onBeforeUnmount(() => {
                           class="btn btn-icon app-photo-tile-action"
                           :disabled="index === 0"
                           :title="$t('photos.moveLeft')"
-                          :aria-label="$t('itemForm.movePhotoLeft', { name: photo.file.name })"
+                          :aria-label="$t('itemForm.movePhotoLeft', { name: photoName(photo) })"
                           @click="movePhoto(entry, index, index - 1)"
                         >
                           <IconChevronLeft
@@ -792,7 +964,7 @@ onBeforeUnmount(() => {
                           class="btn btn-icon app-photo-tile-action"
                           :disabled="index === 0"
                           :title="$t('photos.makeCover')"
-                          :aria-label="$t('itemForm.makeCover', { name: photo.file.name })"
+                          :aria-label="$t('itemForm.makeCover', { name: photoName(photo) })"
                           @click="movePhoto(entry, index, 0)"
                         >
                           <IconStar
@@ -806,7 +978,7 @@ onBeforeUnmount(() => {
                           class="btn btn-icon app-photo-tile-action"
                           :disabled="index === entry.photos.length - 1"
                           :title="$t('photos.moveRight')"
-                          :aria-label="$t('itemForm.movePhotoRight', { name: photo.file.name })"
+                          :aria-label="$t('itemForm.movePhotoRight', { name: photoName(photo) })"
                           @click="movePhoto(entry, index, index + 1)"
                         >
                           <IconChevronRight
@@ -815,10 +987,31 @@ onBeforeUnmount(() => {
                           />
                         </button>
                         <button
+                          v-if="canLoad(photo)"
+                          type="button"
+                          class="btn btn-icon app-photo-tile-action"
+                          :disabled="photo.status === 'loading'"
+                          :title="$t(photo.status === 'error' ? 'batchPhotoSources.retry' : 'batchPhotoSources.load')"
+                          :aria-label="$t(photo.status === 'error' ? 'batchPhotoSources.retryNamed' : 'batchPhotoSources.loadNamed', { name: photoName(photo) })"
+                          @click="loadSource(photo.key)"
+                        >
+                          <IconRefresh
+                            v-if="photo.status === 'error'"
+                            :size="18"
+                            aria-hidden="true"
+                          />
+                          <IconWorldDownload
+                            v-else
+                            :size="18"
+                            aria-hidden="true"
+                          />
+                        </button>
+                        <button
+                          v-if="photo.file"
                           type="button"
                           class="btn btn-icon app-photo-tile-action"
                           :title="$t('batchPhotoAssign.unassign')"
-                          :aria-label="$t('batchPhotoAssign.unassignNamed', { name: photo.file.name })"
+                          :aria-label="$t('batchPhotoAssign.unassignNamed', { name: photoName(photo) })"
                           @click="unassignPhoto(entry, index)"
                         >
                           <IconArrowBackUp
@@ -838,7 +1031,7 @@ onBeforeUnmount(() => {
                             class="visually-hidden"
                             type="file"
                             :accept="photoAccept"
-                            :aria-label="$t('batchItems.replacePhotoNamed', { name: photo.file.name })"
+                            :aria-label="$t('batchItems.replacePhotoNamed', { name: photoName(photo) })"
                             @change="replacePhoto(entry, index, $event)"
                           >
                         </label>
@@ -847,7 +1040,7 @@ onBeforeUnmount(() => {
                           type="button"
                           class="btn btn-icon btn-outline-danger app-photo-tile-action"
                           :title="$t('batchItems.removePhoto')"
-                          :aria-label="$t('batchItems.removePhotoNamed', { name: photo.file.name })"
+                          :aria-label="$t('batchItems.removePhotoNamed', { name: photoName(photo) })"
                           @click="removePhoto(entry, index)"
                         >
                           <IconTrash
@@ -1171,15 +1364,15 @@ onBeforeUnmount(() => {
               {{ $t('common.editJson') }}
             </button>
             <span
-              v-if="tray.length"
+              v-if="tray.length || slots.length"
               id="batch-items-tray-pending"
               class="text-warning small me-auto"
-            >{{ $t('batchPhotoAssign.resolveBeforeCreate', tray.length) }}</span>
+            >{{ [tray.length ? $t('batchPhotoAssign.resolveBeforeCreate', tray.length) : '', slots.length ? $t('batchPhotoSources.resolveBeforeCreate', slots.length) : ''].filter(Boolean).join(' ') }}</span>
             <button
               type="button"
               class="btn btn-primary"
-              :disabled="saving || !entries.length || invalidCount > 0 || (uncertain && !checkedList) || tray.length > 0 || checking"
-              :aria-describedby="tray.length ? 'batch-items-tray-pending' : undefined"
+              :disabled="saving || !entries.length || invalidCount > 0 || (uncertain && !checkedList) || tray.length > 0 || slots.length > 0 || checking"
+              :aria-describedby="tray.length || slots.length ? 'batch-items-tray-pending' : undefined"
               @click="create"
             >
               <span
