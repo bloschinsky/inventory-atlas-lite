@@ -35,8 +35,11 @@ and the single SQLite transaction. There is no server, API, or schema change.
 - **Bounded resources.** Tray photos count toward the batch limits (100 photos, 150 MB) when they are
   added; type and size are checked then, the 10-photo item limit on assignment. A file already held in
   the dialog is skipped with a notice. The same name and size only make it a suspect: it is skipped
-  only when its bytes are equal, read for suspects alone, so two different images with the same name
-  both stay for a manual choice. Create waits while the check runs. Object URLs are revoked on remove,
+  only when its bytes are equal, so two different images with the same name both stay for a manual
+  choice. The selection is checked for type, per-file size, and the batch limits before any byte is
+  read, and bytes are read for suspects alone. One selection is compared at a time; meanwhile every
+  control that changes the batch is locked as during a create, and Cancel stops the comparison and
+  adds nothing. Object URLs are revoked on remove,
   discard, and close.
 - **Demo.** The panel works offline in the public demo.
 - **Documentation.** `docs/features/batch-add-items.md` (new *Batch Photo Assignment* section,
@@ -53,17 +56,16 @@ and the single SQLite transaction. There is no server, API, or schema change.
   the new order, file name, and tray rule tests, and duplicates decided by bytes.
 - `npm run build` — passed.
 - `npm run test:e2e` (with `APP_VERSION=0.76.0` and the `E2E_*_PORT` overrides of this Windows
-  machine), run serially per project to bound memory: `--project=app --workers=1` passed 330 of 331,
-  and `--project=tour` passed 16 of 16. The one failure was
-  `test/e2e/dashboard.spec.js`: it expected its new category among the six largest of the shared e2e
-  database before selecting it, and the categories of the new batch tests, which run earlier, left it
-  under *Other*. The assertion now checks the breakdown's buttons and the category once selected,
-  where it is always shown; `batch-item-photos.spec.js`, `batch-items.spec.js`, and
-  `dashboard.spec.js` together then passed 17 of 17. Covered: the new scenarios in
+  machine), run serially per project on the final head to bound memory: `--project=app --workers=1`
+  passed 332 of 332, and `--project=tour` passed 16 of 16. `test/e2e/dashboard.spec.js` no longer
+  expects its new category among the six largest of the shared e2e database before selecting it, which
+  the categories of the new batch tests, run earlier, had made untrue; it checks the category once
+  selected, where it is always shown. Covered: the new scenarios in
   `test/e2e/batch-item-photos.spec.js` (ten photos by order with review, Cancel, Undo, and ten
   matching covers; file name matching, manual and keyboard assignment, moves, the tray over a new
   preview; different images with the same name and size kept, and Undo after a removed photo and a
-  removed draft; the tray by touch on a 390 px phone), the updated Phase 1 scenario (a removed draft's
+  removed draft; refused files never read, the batch locked while a held comparison runs, and Cancel
+  stopping it; the tray by touch on a 390 px phone), the updated Phase 1 scenario (a removed draft's
   photo waits in the tray and blocks Create until it is discarded), and the demo batch with a photo
   assigned by file name.
 - Screenshots of the panel on a desktop and a 390 px phone were taken from the e2e application for

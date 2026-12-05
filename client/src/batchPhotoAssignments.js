@@ -88,14 +88,21 @@ export async function sameFileBytes(a, b) {
     return false;
   }
 }
-// Splits `files` into those not held yet (and not repeated within `files`) and the duplicates.
-export async function withoutDuplicateFiles(files, held, sameBytes = sameFileBytes) {
+/*
+  Splits `files` into those not held yet (and not repeated within `files`) and the duplicates. The
+  caller checks the selection with trayAdditionError(files, []) first, so no oversized or unsupported
+  file is ever read. `stopped` is asked before every read: once it is true, nothing more is read and
+  the result is null.
+*/
+export async function withoutDuplicateFiles(files, held, { sameBytes = sameFileBytes, stopped = () => false } = {}) {
   const fresh = [];
   const duplicates = [];
   for (const file of files) {
     let duplicate = false;
     for (const other of [...held, ...fresh]) {
-      if (other === file || (sameMetadata(other, file) && await sameBytes(other, file))) {
+      if (other !== file && !sameMetadata(other, file)) continue;
+      if (stopped()) return null;
+      if (other === file || await sameBytes(other, file)) {
         duplicate = true;
         break;
       }

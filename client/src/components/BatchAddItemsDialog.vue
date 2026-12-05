@@ -59,10 +59,16 @@ const editor = ref(null);
 const tray = ref([]);
 const trayError = ref('');
 const trayNotice = ref('');
-// Selections whose files are still being compared with the held ones before they join the tray.
-const trayChecks = ref(0);
+/*
+  A selection whose files are being compared with the held ones before they join the tray. Only one
+  is checked at a time, and while it is, every control that changes the batch is locked like during a
+  create, so the comparison never decides against a photo that changed meanwhile. Cancel stays
+  available and stops the check.
+*/
+const checking = ref(false);
+const locked = computed(() => saving.value || checking.value);
 const assignOpen = ref(false);
-const showAssignment = computed(() => assignOpen.value || tray.value.length > 0 || trayChecks.value > 0);
+const showAssignment = computed(() => assignOpen.value || tray.value.length > 0 || checking.value);
 let nextId = 0;
 
 const category = computed(() => props.categories.find(c => c.id === categoryId.value) || null);
@@ -85,8 +91,9 @@ const review = entry => reviews.value.get(entry.id);
 const invalid = entry => hasDraftErrors(review(entry));
 const invalidCount = computed(() => (entries.value ?? []).filter(invalid).length);
 const allPhotos = computed(() => (entries.value ?? []).flatMap(entry => entry.photos));
-// Every file the dialog holds, assigned or not: the batch limits bound all of them.
-const heldFiles = computed(() => [...allPhotos.value, ...tray.value].map(photo => photo.file));
+// Every file the dialog holds, assigned or not, including the drafts held while the JSON is edited:
+// the batch limits bound all of them.
+const heldFiles = computed(() => [...allPhotos.value, ...held.value.flatMap(entry => entry.photos), ...tray.value].map(photo => photo.file));
 const summary = computed(() => {
   const count = t('batchItems.count', entries.value.length);
   if (!invalidCount.value) return t('batchItems.summary', { count });
@@ -233,27 +240,35 @@ function unassignPhoto(entry, index) {
 
 /*
   The tray's operations. Files already held anywhere in the dialog are skipped, not added twice; a
-  file with the same name and size is compared by its bytes first, so the additions wait in line one
-  after another, and Create waits for them. The limits are checked against what is held when the
-  check ends, and a dialog closed meanwhile adds nothing.
+  file with the same name and size is compared by its bytes. Before any byte is read, the selection
+  alone must pass the type, per-file size, and batch limits, so reads stay bounded. While the
+  comparison runs the batch is locked (`checking`), and a closed dialog stops it and adds nothing.
+  The limits are then checked for the files that are really new, so a duplicate near a full batch is
+  only skipped.
 */
-let trayQueue = Promise.resolve();
 let unmounted = false;
-function addToTray(files) {
-  trayChecks.value += 1;
-  trayQueue = trayQueue.then(() => addCheckedToTray(files)).finally(() => { trayChecks.value -= 1; });
-  return trayQueue;
-}
-async function addCheckedToTray(files) {
+async function addToTray(files) {
+  if (locked.value) return;
   trayError.value = '';
   trayNotice.value = '';
-  const { fresh, duplicates } = await withoutDuplicateFiles(files, heldFiles.value);
-  if (unmounted) return;
-  if (duplicates.length) trayNotice.value = t('batchPhotoAssign.duplicatesSkipped', duplicates.length);
-  if (!fresh.length) return;
-  const refusal = trayAdditionError(fresh, heldFiles.value);
-  if (refusal) trayError.value = translateError(refusal);
-  else tray.value = [...tray.value, ...fresh.map(newPhoto)];
+  const early = trayAdditionError(files, []);
+  if (early) {
+    trayError.value = translateError(early);
+    return;
+  }
+  checking.value = true;
+  try {
+    const result = await withoutDuplicateFiles(files, heldFiles.value, { stopped: () => unmounted });
+    if (!result || unmounted) return;
+    const { fresh, duplicates } = result;
+    if (duplicates.length) trayNotice.value = t('batchPhotoAssign.duplicatesSkipped', duplicates.length);
+    if (!fresh.length) return;
+    const refusal = trayAdditionError(fresh, heldFiles.value);
+    if (refusal) trayError.value = translateError(refusal);
+    else tray.value = [...tray.value, ...fresh.map(newPhoto)];
+  } finally {
+    checking.value = false;
+  }
 }
 const roomFor = entry => entry.photos.length < MAX_PHOTOS_PER_BATCH_ITEM;
 // Moves one tray photo to the end of a draft's photos, so a draft that has a cover keeps it.
@@ -302,7 +317,7 @@ const sortTray = () => { tray.value = [...tray.value].sort(byFileName); };
 
 const hasFiles = event => Array.from(event.dataTransfer?.types ?? []).includes('Files');
 function onDragOver(entry, event) {
-  if (!hasFiles(event) || saving.value) return;
+  if (!hasFiles(event) || locked.value) return;
   event.preventDefault();
   event.dataTransfer.dropEffect = 'copy';
   dragTarget.value = entry.id;
@@ -311,7 +326,7 @@ function onDragLeave(entry, event) {
   if (dragTarget.value === entry.id && !event.currentTarget.contains(event.relatedTarget)) dragTarget.value = null;
 }
 function onDrop(entry, event) {
-  if (!hasFiles(event) || saving.value) return;
+  if (!hasFiles(event) || locked.value) return;
   event.preventDefault();
   dragTarget.value = null;
   addPhotos(entry, event.dataTransfer.files);
@@ -321,7 +336,7 @@ function onDrop(entry, event) {
   a text control stays a text paste, so copying from a web page into a field is never taken over.
 */
 function onPaste(entry, event) {
-  if (saving.value) return;
+  if (locked.value) return;
   const images = Array.from(event.clipboardData?.files ?? []).filter(file => file.type.startsWith('image/'));
   if (!images.length) return;
   const textControl = event.target.closest?.('textarea, select, [contenteditable="true"], input:not([type="file"]):not([type="checkbox"]):not([type="radio"])');
@@ -331,7 +346,7 @@ function onPaste(entry, event) {
 }
 
 async function create() {
-  if (saving.value || tray.value.length || trayChecks.value) return;
+  if (locked.value || tray.value.length) return;
   saving.value = true;
   error.value = '';
   try {
@@ -566,7 +581,7 @@ onBeforeUnmount(() => {
                   type="button"
                   class="btn btn-sm"
                   :aria-expanded="showAssignment ? 'true' : 'false'"
-                  :disabled="saving || tray.length > 0 || trayChecks > 0"
+                  :disabled="locked || tray.length > 0"
                   @click="assignOpen = !assignOpen"
                 >
                   <IconPhotoPlus
@@ -579,7 +594,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="btn btn-sm"
-                  :disabled="saving"
+                  :disabled="locked"
                   @click="setAllOpen(true)"
                 >
                   {{ $t('batchItems.expandAll') }}
@@ -587,7 +602,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="btn btn-sm"
-                  :disabled="saving"
+                  :disabled="locked"
                   @click="setAllOpen(false)"
                 >
                   {{ $t('batchItems.collapseAll') }}
@@ -598,10 +613,10 @@ onBeforeUnmount(() => {
               v-if="showAssignment"
               :entries="entries"
               :tray="tray"
-              :disabled="saving"
+              :disabled="locked"
               :error="trayError"
               :notice="trayNotice"
-              :checking="trayChecks > 0"
+              :checking="checking"
               @add="addToTray"
               @assign="assignPhoto"
               @remove="removeFromTray"
@@ -642,7 +657,7 @@ onBeforeUnmount(() => {
                     :aria-expanded="entry.open ? 'true' : 'false'"
                     :aria-controls="inputId(entry, 'details')"
                     :aria-label="$t('batchItems.detailsOf', { n: position(entry) })"
-                    :disabled="saving"
+                    :disabled="locked"
                     @click="entry.open = !entry.open"
                   >
                     <IconChevronDown
@@ -657,7 +672,7 @@ onBeforeUnmount(() => {
                     type="button"
                     class="btn btn-outline-danger btn-sm app-touch-target"
                     :aria-label="$t('batchItems.removeOf', { n: position(entry) })"
-                    :disabled="saving"
+                    :disabled="locked"
                     @click="removeEntry(entry)"
                   >
                     {{ $t('common.remove') }}
@@ -666,7 +681,7 @@ onBeforeUnmount(() => {
               </div>
               <fieldset
                 class="card-body"
-                :disabled="saving"
+                :disabled="locked"
               >
                 <div
                   class="app-batch-photos"
@@ -1148,7 +1163,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="btn"
-              :disabled="saving"
+              :disabled="locked"
               @click="backToInput"
             >
               {{ $t('common.editJson') }}
@@ -1161,7 +1176,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="btn btn-primary"
-              :disabled="saving || !entries.length || invalidCount > 0 || (uncertain && !checkedList) || tray.length > 0 || trayChecks > 0"
+              :disabled="saving || !entries.length || invalidCount > 0 || (uncertain && !checkedList) || tray.length > 0 || checking"
               :aria-describedby="tray.length ? 'batch-items-tray-pending' : undefined"
               @click="create"
             >

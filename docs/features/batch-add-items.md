@@ -183,12 +183,17 @@ in the browser; nothing is sent or written until **Create**, through the same re
   already held anywhere in the dialog, or repeated within one selection, is skipped with a notice
   instead of being added twice (`withoutDuplicateFiles`). The name and the size only make a file a
   suspect, since two different images from different folders or devices can share both; a suspect
-  is skipped only when its bytes equal the other file's (`sameFileBytes`). Bytes are read only for
-  suspects, one pair at a time and at most 15 MB each, and a file that cannot be read is kept. Two
-  different images with the same name both stay in the tray, where file name matching leaves them
-  ambiguous for a manual choice. While the check runs the panel says *Checking the chosen photos*,
-  and Create waits; selections are added one after another, and the limits are checked against
-  what is held when the check ends. Removing or discarding a photo, and closing the dialog, revoke its
+  is skipped only when its bytes equal the other file's (`sameFileBytes`). Before any byte is read, the
+  selection alone must pass the type, the 15 MB per file, and the batch limits, so an oversized or
+  unsupported file is refused unread; then bytes are read only for suspects, one pair at a time, and
+  a file that cannot be read is kept. The limits are checked once more for the files that are really
+  new, so a duplicate near a full batch is only skipped. Two different images with the same name
+  both stay in the tray, where file name matching leaves them ambiguous for a manual choice. One
+  selection is checked at a time: while it is, the panel says *Checking the chosen photos*, and every
+  control that changes the batch — the cards, their photos, Remove, Edit JSON, the panel, and Create —
+  is locked as during a create, so the comparison never decides against a photo that changed
+  meanwhile. Cancel stays available; closing the dialog stops the comparison before its next read
+  and adds nothing. The files of drafts held while the JSON is edited count as held too. Removing or discarding a photo, and closing the dialog, revoke its
   object URL.
 - **Automatic assignment.** Two explicit modes build a proposal from the current tray and drafts;
   nothing moves until it is applied.
@@ -386,10 +391,14 @@ in the browser; nothing is sent or written until **Create**, through the same re
   with its own cover; file name matching with an existing cover kept, duplicate files, duplicate
   items, and unmatched files left unassigned, manual assignment by keyboard, moving a photo through
   the tray, removing one, unmatched photos kept as unassigned on a new preview and assigned again;
-  and the tray by touch on a 390 px phone.
+  different images with the same name and size kept and an identical one skipped, Undo offering only
+  the photos still assigned after a removed photo and a removed draft; two oversized same-named files
+  refused without a single read, the batch locked while a held comparison runs, and Cancel stopping
+  it (reads are held and counted in the page, with no timing); and the tray by touch on a 390 px phone.
 - `test/batch-photos.test.js` also covers the assignment rules: the order proposal for ten drafts,
   drafts with photos skipped, more and fewer photos than drafts; file name normalization and exact,
   duplicate-file, duplicate-item, unmatched, full-item, and unnamed cases; and the tray limits,
-  duplicate files, and the natural sort.
+  duplicate files decided by bytes (read only for a name and size collision, kept when unreadable,
+  stopped on close), and the natural sort.
 - `test/e2e/demo.spec.js` — the batch with a photo, and a second one assigned by file name through
   Batch Photo Assignment, in the public demo without any server request.

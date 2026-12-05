@@ -464,6 +464,82 @@ test('different photos with the same file name and size are kept, and Undo retur
   }
 });
 
+/*
+  The byte comparison of the tray, held on request: every File read waits until the test releases it,
+  and every read is counted. Nothing depends on timing.
+*/
+const holdReads = page => page.addInitScript(() => {
+  const read = Blob.prototype.arrayBuffer;
+  Object.assign(window, { batchReads: 0, holdBatchReads: false, heldBatchReads: [] });
+  Blob.prototype.arrayBuffer = function arrayBuffer() {
+    window.batchReads += 1;
+    if (!window.holdBatchReads) return read.call(this);
+    return new Promise(resolve => window.heldBatchReads.push(() => resolve(read.call(this))));
+  };
+  window.releaseBatchReads = () => {
+    window.holdBatchReads = false;
+    window.heldBatchReads.splice(0).forEach(release => release());
+  };
+});
+
+test('the tray reads no refused file, locks the batch while it compares a selection, and Cancel stops the comparison', async ({ page, request }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error));
+  await holdReads(page);
+  const categoryName = unique('Tray Checks');
+  await createCategory(request, categoryName);
+  const dialog = await openBatch(page, categoryName, [unique('First'), unique('Second')]);
+  await draft(dialog, 1).getByLabel('Add photos to proposed item 1').setInputFiles(image('a.png'));
+  await dialog.getByRole('button', { name: 'Assign photos' }).click();
+  const select = dialog.getByLabel('Select photos for the batch');
+
+  // Two oversized files with the same name and size are refused before a single byte is read.
+  const big = { name: 'big.png', mimeType: 'image/png', buffer: Buffer.alloc(16 * 1024 * 1024) };
+  await page.evaluate(() => { window.batchReads = 0; });
+  await select.setInputFiles([big, big]);
+  await expect(assignPanel(dialog).getByRole('alert')).toHaveText('A file is larger than the 15 MB upload limit.');
+  expect(await page.evaluate(() => window.batchReads)).toBe(0);
+  await expect(trayImages(dialog)).toHaveCount(0);
+
+  // While the same a.png is compared with the card's photo, nothing that changes the batch can be used.
+  await page.evaluate(() => { window.holdBatchReads = true; });
+  await select.setInputFiles(image('a.png'));
+  await expect(assignPanel(dialog).getByRole('status').first()).toHaveText('Checking the chosen photos...');
+  for (const control of [
+    draft(dialog, 1).getByRole('button', { name: 'Remove photo a.png' }),
+    draft(dialog, 1).getByLabel('Replace photo a.png'),
+    draft(dialog, 1).getByRole('button', { name: 'Move a.png to unassigned photos' }),
+    dialog.getByRole('button', { name: 'Remove proposed item 1 from the batch' }),
+    dialog.getByRole('button', { name: 'Edit JSON' }),
+    dialog.getByRole('button', { name: 'By photo order' }),
+    dialog.getByRole('button', { name: 'Create 2 Items' }),
+    select
+  ]) await expect(control).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeEnabled();
+  await page.evaluate(() => window.releaseBatchReads());
+  await expect(assignPanel(dialog).getByRole('status').first()).toHaveText('1 file is already in this batch and was skipped.');
+  await expect(trayImages(dialog)).toHaveCount(0);
+  await expect(draft(dialog, 1).getByRole('button', { name: 'Remove photo a.png' })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: 'Edit JSON' })).toBeEnabled();
+
+  // A different image with the same name and size is compared too; Cancel closes the dialog and stops it.
+  // It never joins the tray, so one changed byte is enough to make it a different file of the same size.
+  const other = Buffer.from(png);
+  other[other.length - 20] ^= 0xff;
+  await page.evaluate(() => { window.holdBatchReads = true; window.batchReads = 0; });
+  await select.setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: other });
+  await expect(assignPanel(dialog).getByRole('status').first()).toHaveText('Checking the chosen photos...');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const readsAtClose = await page.evaluate(() => window.batchReads);
+  await page.evaluate(() => window.releaseBatchReads());
+  await page.getByRole('button', { name: 'More ways to add an item' }).click();
+  await page.getByRole('button', { name: 'Batch Add from JSON' }).click();
+  await expect(page.getByRole('dialog').getByLabel('Item import JSON')).toBeVisible();
+  expect(await page.evaluate(() => window.batchReads)).toBe(readsAtClose);
+  expect(errors).toEqual([]);
+});
+
 test.describe('on a phone in portrait', () => {
   test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
 

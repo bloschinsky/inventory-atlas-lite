@@ -257,8 +257,17 @@ test('the tray refuses unsupported files, keeps the batch limits, skips files it
   // Bytes are read only for a file with the same name and size as another.
   let reads = 0;
   const counted = async (left, right) => { reads += 1; return sameFileBytes(left, right); };
-  await withoutDuplicateFiles([real('c.png', bytes(5)), real('a.png', bytes(1, 12))], held, counted);
+  await withoutDuplicateFiles([real('c.png', bytes(5)), real('a.png', bytes(1, 12))], held, { sameBytes: counted });
   assert.equal(reads, 0);
+  // Stopped (the dialog was closed): nothing more is read, and nothing is decided.
+  let open = true;
+  const closing = async (left, right) => { reads += 1; open = false; return sameFileBytes(left, right); };
+  assert.equal(await withoutDuplicateFiles([real('a.png', bytes(9)), real('b.png', bytes(3))], [...held, b], { sameBytes: closing, stopped: () => !open }), null);
+  assert.equal(reads, 1);
+  // The selection alone is checked before any read: oversized or too many files never reach a comparison.
+  const oversized = { name: 'big.png', size: 16 * 1024 * 1024, type: 'image/png' };
+  assert.equal(trayAdditionError([oversized, { ...oversized }], []).code, 'UPLOAD_FILE_TOO_LARGE');
+  assert.equal(trayAdditionError(Array.from({ length: MAX_BATCH_PHOTOS + 1 }, () => file('x.png')), []).code, 'BATCH_PHOTOS_TOO_MANY');
   // A file that cannot be read is kept rather than dropped.
   const unreadable = { name: 'a.png', size: 10, type: 'image/png', arrayBuffer: () => Promise.reject(new Error('gone')) };
   assert.deepEqual((await withoutDuplicateFiles([unreadable], held)).fresh, [unreadable]);
