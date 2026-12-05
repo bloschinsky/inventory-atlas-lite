@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.76.0",
+    "date": "2026-12-05",
+    "changes": [
+      "Batch Add from JSON has Batch Photo Assignment: press Assign photos in the preview, select or drop many images at once, and assign them to the proposed items without opening each card. Choose an item and press Assign, or move a photo from one item to another through the unassigned photos.",
+      "Two automatic assignments, always shown for review before they are applied and with Undo afterwards: by photo order, one photo each to the items that have none, and by file name, only where a file name matches exactly one item name. Duplicate names, unmatched files, and anything ambiguous stay unassigned with the reason shown; nothing is guessed and no existing cover is replaced.",
+      "Unassigned photos are counted and never created: Create waits until each one is assigned or discarded. Removing a proposed item, or editing the JSON so that photos no longer match, can now keep its photos as unassigned instead of discarding them. A compact list shows every item with its cover and photo count."
+    ]
+  },
+  {
     "version": "0.75.0",
     "date": "2026-12-04",
     "changes": [

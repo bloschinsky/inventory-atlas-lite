@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
 import { expect, test } from './fixtures.js';
 import { createCategory, unique } from './helpers.js';
 
@@ -24,8 +25,9 @@ async function openBatch(page, categoryName, names) {
 }
 const previewButton = dialog => dialog.getByRole('button', { name: 'Preview', exact: true });
 
-const draft = (dialog, n) => dialog.getByRole('region', { name: `Proposed item ${n}` });
-const photoNames = (dialog, n) => draft(dialog, n).getByRole('list', { name: `Photos of proposed item ${n}` }).getByRole('img');
+const draft = (dialog, n) => dialog.getByRole('region', { name: `Proposed item ${n}`, exact: true });
+const trayImages = dialog => dialog.getByRole('list', { name: 'Unassigned photos' }).getByRole('img');
+const photoNames = (dialog, n) => draft(dialog, n).getByRole('list', { name: `Photos of proposed item ${n}`, exact: true }).getByRole('img');
 async function expectPhotos(dialog, n, names) {
   const images = photoNames(dialog, n);
   await expect(images).toHaveCount(names.length);
@@ -78,17 +80,20 @@ test('batch add attaches chosen, dropped, and pasted photos to the intended item
   await draft(dialog, 1).getByLabel('Replace photo zenit-front.png').setInputFiles(image('zenit-lens.png'));
   await expectPhotos(dialog, 1, ['zenit-back.png', 'zenit-lens.png']);
 
-  // Removing the middle draft never shifts its photos to the next one.
+  // Removing the middle draft never shifts its photos to the next one: they wait as unassigned photos.
   await dialog.getByRole('button', { name: 'Remove proposed item 2 from the batch' }).click();
   await expectPhotos(dialog, 2, ['smena.png']);
   await expect(draft(dialog, 2).getByText(smena)).toBeVisible();
+  await expect(trayImages(dialog)).toHaveCount(1);
+  await expect(trayImages(dialog).first()).toHaveAttribute('alt', 'kiev.png');
 
-  // Editing the JSON and previewing the same names again keeps every photo.
+  // Editing the JSON and previewing the same names again keeps every photo, the unassigned one too.
   await dialog.getByRole('button', { name: 'Edit JSON' }).click();
   await dialog.getByRole('button', { name: 'Preview' }).click();
   await expectPhotos(dialog, 1, ['zenit-back.png', 'zenit-lens.png']);
   await expectPhotos(dialog, 2, []);
   await expectPhotos(dialog, 3, ['smena.png']);
+  await expect(trayImages(dialog)).toHaveCount(1);
   await dialog.getByRole('button', { name: 'Remove proposed item 2 from the batch' }).click();
 
   // A renamed item cannot be matched: the preview asks before its photos are discarded.
@@ -104,9 +109,16 @@ test('batch add attaches chosen, dropped, and pasted photos to the intended item
   await expectPhotos(dialog, 1, ['zenit-back.png', 'zenit-lens.png']);
   await dialog.getByRole('button', { name: 'Remove proposed item 2 from the batch' }).click();
 
+  // The unassigned photo is never sent: Create waits until it is assigned or explicitly discarded.
+  const createTwo = dialog.getByRole('button', { name: 'Create 2 Items' });
+  await expect(createTwo).toBeDisabled();
+  await expect(dialog.getByText('Assign or discard 1 unassigned photo first.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Discard 1 unassigned photo' }).click();
+  await expect(trayImages(dialog)).toHaveCount(0);
+
   const requests = [];
   page.on('request', sent => { if (sent.url().endsWith('/api/items/batch')) requests.push(sent); });
-  await dialog.getByRole('button', { name: 'Create 2 Items' }).click();
+  await createTwo.click();
   await expect(dialog).toBeHidden();
   expect(requests).toHaveLength(1);
   await expect(page.getByRole('status')).toHaveText(`Created 2 items in ${categoryName}.`);
@@ -261,6 +273,296 @@ test('a photo the batch cannot take is refused on its card without changing the 
   await expectPhotos(dialog, 1, []);
   // Items without photos stay valid.
   await expect(dialog.getByRole('button', { name: 'Create 1 Item' })).toBeEnabled();
+});
+
+// Batch Photo Assignment: the tray of unassigned photos and its proposals.
+const assignPanel = dialog => dialog.getByRole('region', { name: 'Batch photo assignment' });
+const proposal = dialog => dialog.getByRole('region', { name: 'Proposed assignment' });
+async function assignFromTray(dialog, photo, itemLabel) {
+  await dialog.getByLabel(`Assign ${photo} to`).selectOption({ label: itemLabel });
+  await dialog.getByRole('button', { name: `Assign ${photo}`, exact: true }).click();
+}
+
+test('ten photos selected at once are assigned by their shown order after a review, and every item gets its cover', async ({ page, request }) => {
+  const categoryName = unique('Lens Caps');
+  const category = await createCategory(request, categoryName);
+  const names = Array.from({ length: 10 }, (_value, index) => unique(`Cap ${index + 1}`));
+  const dialog = await openBatch(page, categoryName, names);
+  await dialog.getByRole('button', { name: 'Assign photos' }).click();
+  await expect(assignPanel(dialog)).toContainText('0 unassigned photos. Items with photos: 0; without photos: 10.');
+
+  // One selection of ten files, in a shuffled picker order, sorted naturally on request.
+  const files = [10, 3, 1, 7, 2, 9, 5, 4, 8, 6].map(n => image(`IMG_${n}.png`));
+  await dialog.getByLabel('Select photos for the batch').setInputFiles(files);
+  await expect(trayImages(dialog)).toHaveCount(10);
+  await dialog.getByRole('button', { name: 'Sort by file name' }).click();
+  await expect(trayImages(dialog).first()).toHaveAttribute('alt', 'IMG_1.png');
+  await expect(trayImages(dialog).last()).toHaveAttribute('alt', 'IMG_10.png');
+  // Choosing the same files again adds nothing twice.
+  await dialog.getByLabel('Select photos for the batch').setInputFiles(files.slice(0, 2));
+  await expect(assignPanel(dialog).getByRole('status').first()).toHaveText('2 files are already in this batch and were skipped.');
+  await expect(trayImages(dialog)).toHaveCount(10);
+
+  // The proposal is reviewable and changes nothing until it is applied; Cancel leaves everything as it was.
+  await dialog.getByRole('button', { name: 'By photo order' }).click();
+  await expect(proposal(dialog)).toContainText('10 photos will be assigned. 0 unassigned photos will stay. 0 items will have no photo.');
+  await expect(proposal(dialog).getByRole('listitem').nth(9)).toHaveText(`IMG_10.png → Item 10: ${names[9]} (0 photos)`);
+  await proposal(dialog).getByRole('button', { name: 'Cancel' }).click();
+  await expect(proposal(dialog)).toHaveCount(0);
+  await expect(trayImages(dialog)).toHaveCount(10);
+  await expectPhotos(dialog, 1, []);
+
+  // Apply, then Undo returns every photo to the tray, and apply again.
+  await dialog.getByRole('button', { name: 'By photo order' }).click();
+  await dialog.getByRole('button', { name: 'Assign 10 photos' }).click();
+  await expect(trayImages(dialog)).toHaveCount(0);
+  await expect(dialog.getByText('10 of 10 with photos, 10 photos.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Undo' }).click();
+  await expect(trayImages(dialog)).toHaveCount(10);
+  await expect(trayImages(dialog).first()).toHaveAttribute('alt', 'IMG_1.png');
+  await expectPhotos(dialog, 3, []);
+  await dialog.getByRole('button', { name: 'By photo order' }).click();
+  await dialog.getByRole('button', { name: 'Assign 10 photos' }).click();
+
+  // The compact item list shows every cover without opening a card.
+  const items = assignPanel(dialog).getByRole('list', { name: 'Items in this batch' });
+  await expect(items.getByRole('img', { name: 'Cover of item 7: IMG_7.png' })).toBeVisible();
+  // Folding, editing fields, and hiding the panel keep the assignment.
+  await dialog.getByRole('button', { name: 'Expand all' }).click();
+  await draft(dialog, 4).getByLabel('Location', { exact: true }).fill('Box 4');
+  await dialog.getByRole('button', { name: 'Collapse all' }).click();
+  await assignPanel(dialog).getByRole('button', { name: 'Hide' }).click();
+  await expect(assignPanel(dialog)).toHaveCount(0);
+  for (const n of [1, 4, 10]) await expectPhotos(dialog, n, [`IMG_${n}.png`]);
+
+  await dialog.getByRole('button', { name: 'Create 10 Items' }).click();
+  await expect(dialog).toBeHidden();
+  const listed = (await (await request.get(`/api/items?categoryId=${category.id}&pageSize=20`)).json()).items;
+  expect(listed).toHaveLength(10);
+  for (const [index, name] of names.entries()) {
+    const item = listed.find(candidate => candidate.name === name);
+    const details = await (await request.get(`/api/items/${item.uuid}`)).json();
+    expect(details.photos.map(photo => photo.filename)).toEqual([`IMG_${index + 1}.png`]);
+    expect(item.thumbnail_id).toBe(details.photos[0].id);
+  }
+});
+
+test('file names are matched only when unambiguous, and manual assignment resolves the rest without losing a photo', async ({ page, request }) => {
+  const categoryName = unique('Cameras by Name');
+  await createCategory(request, categoryName);
+  const tag = unique('x').split(' ')[1];
+  const [zenit, lamp, kiev, smena] = ['Zenit ET', 'Lamp', 'Kiev 88', 'Smena'].map(name => `${name} ${tag}`);
+  const file = name => image(`${name.replace(/ /g, '_')}.png`);
+  const dialog = await openBatch(page, categoryName, [zenit, lamp, lamp, kiev, smena]);
+  await draft(dialog, 1).getByLabel('Add photos to proposed item 1').setInputFiles(image('zenit-old.png'));
+  await dialog.getByRole('button', { name: 'Assign photos' }).click();
+  await dialog.getByLabel('Select photos for the batch').setInputFiles([
+    file(zenit), file(lamp), image(`${kiev.toLowerCase().replace(/ /g, '-')}.png`), image(`${kiev}.png`), image('unknown.png')
+  ]);
+  const kievDashed = `${kiev.toLowerCase().replace(/ /g, '-')}.png`;
+
+  await dialog.getByRole('button', { name: 'By file name', exact: true }).click();
+  await expect(proposal(dialog)).toContainText('1 photo will be assigned. 4 unassigned photos will stay. 4 items will have no photo.');
+  await expect(proposal(dialog)).toContainText(`${zenit.replace(/ /g, '_')}.png → Item 1: ${zenit} (1 photo)`);
+  await expect(proposal(dialog)).toContainText(`${lamp.replace(/ /g, '_')}.png — stays unassigned: several items have this name`);
+  await expect(proposal(dialog)).toContainText(`${kievDashed} — stays unassigned: several photos have this file name`);
+  await expect(proposal(dialog)).toContainText('unknown.png — stays unassigned: no item has this name');
+  await dialog.getByRole('button', { name: 'Assign 1 photo' }).click();
+  // A match is added after the existing photo: the cover stays.
+  await expectPhotos(dialog, 1, ['zenit-old.png', `${zenit.replace(/ /g, '_')}.png`]);
+
+  // Manual assignment with the keyboard: choose the item, then press Assign.
+  await dialog.getByLabel(`Assign ${kievDashed} to`).selectOption({ label: `Item 4: ${kiev} (0 photos)` });
+  await dialog.getByRole('button', { name: `Assign ${kievDashed}`, exact: true }).press('Enter');
+  await expectPhotos(dialog, 4, [kievDashed]);
+  await assignFromTray(dialog, `${lamp.replace(/ /g, '_')}.png`, `Item 2: ${lamp} (0 photos)`);
+  await assignFromTray(dialog, `${kiev}.png`, `Item 4: ${kiev} (1 photo)`);
+  await expectPhotos(dialog, 4, [kievDashed, `${kiev}.png`]);
+  // Move: back to the tray, then to another item, where it becomes the cover.
+  await draft(dialog, 1).getByRole('button', { name: `Move ${zenit.replace(/ /g, '_')}.png to unassigned photos` }).click();
+  await expectPhotos(dialog, 1, ['zenit-old.png']);
+  await assignFromTray(dialog, `${zenit.replace(/ /g, '_')}.png`, `Item 5: ${smena} (0 photos)`);
+  await expectPhotos(dialog, 5, [`${zenit.replace(/ /g, '_')}.png`]);
+  await assignPanel(dialog).getByRole('button', { name: 'Remove photo unknown.png' }).click();
+  await expect(trayImages(dialog)).toHaveCount(0);
+  await expect(assignPanel(dialog)).toContainText('0 unassigned photos. Items with photos: 4; without photos: 1.');
+
+  // Photos that a new JSON cannot match can be kept as unassigned photos instead of being discarded.
+  await dialog.getByRole('button', { name: 'Edit JSON' }).click();
+  const editor = dialog.getByLabel('Item import JSON');
+  await editor.fill((await editor.inputValue()).replace(smena, `${smena} 8M`));
+  await previewButton(dialog).click();
+  // The renamed item, and one of the two identical Lamp drafts, cannot be told apart in the new JSON.
+  await expect(dialog.getByRole('alert')).toContainText('2 photos of 2 previewed items cannot be matched to the new JSON');
+  await dialog.getByRole('button', { name: 'Keep them as unassigned photos and preview' }).click();
+  await expectPhotos(dialog, 1, ['zenit-old.png']);
+  await expectPhotos(dialog, 4, [kievDashed, `${kiev}.png`]);
+  await expectPhotos(dialog, 5, []);
+  await expect(trayImages(dialog)).toHaveCount(2);
+  await expect(dialog.getByRole('button', { name: 'Create 5 Items' })).toBeDisabled();
+  await assignFromTray(dialog, `${zenit.replace(/ /g, '_')}.png`, `Item 5: ${smena} 8M (0 photos)`);
+  await assignFromTray(dialog, `${lamp.replace(/ /g, '_')}.png`, `Item 2: ${lamp} (0 photos)`);
+
+  await dialog.getByRole('button', { name: 'Create 5 Items' }).click();
+  await expect(dialog).toBeHidden();
+  const created = (await (await request.get(`/api/items?search=${encodeURIComponent(`${kiev}`)}`)).json()).items;
+  expect((await (await request.get(`/api/items/${created[0].uuid}`)).json()).photos.map(photo => photo.filename)).toEqual([kievDashed, `${kiev}.png`]);
+});
+
+test('different photos with the same file name and size are kept, and Undo returns only what is still assigned', async ({ page, request }) => {
+  const categoryName = unique('Same Names');
+  await createCategory(request, categoryName);
+  // Three different images of exactly the same byte length, as fixed-size exports from different devices.
+  const [red, green, blue] = await Promise.all(['#c33', '#3c3', '#33c'].map(background =>
+    sharp({ create: { width: 8, height: 6, channels: 3, background } }).png().toBuffer()));
+  expect(new Set([red.length, green.length, blue.length]).size).toBe(1);
+  const named = buffer => ({ name: 'IMG_0001.png', mimeType: 'image/png', buffer });
+  const names = [unique('First'), unique('Second'), unique('Third')];
+  const dialog = await openBatch(page, categoryName, names);
+  await draft(dialog, 1).getByLabel('Add photos to proposed item 1').setInputFiles(named(red));
+  await dialog.getByRole('button', { name: 'Assign photos' }).click();
+
+  // Within one selection and against the card's photo: only the same bytes are skipped.
+  await dialog.getByLabel('Select photos for the batch').setInputFiles([named(green), named(red), named(blue)]);
+  await expect(trayImages(dialog)).toHaveCount(2);
+  await expect(assignPanel(dialog).getByRole('status').first()).toHaveText('1 file is already in this batch and was skipped.');
+  // The same name stays ambiguous for file name matching; nothing is guessed.
+  await dialog.getByRole('button', { name: 'By file name', exact: true }).click();
+  await expect(proposal(dialog)).toContainText('0 photos will be assigned. 2 unassigned photos will stay.');
+  await proposal(dialog).getByRole('button', { name: 'Cancel' }).click();
+
+  // Apply by order, then remove one assigned photo: Undo offers only the photo still assigned.
+  await dialog.getByRole('button', { name: 'By photo order' }).click();
+  await dialog.getByRole('button', { name: 'Assign 2 photos' }).click();
+  await expectPhotos(dialog, 2, ['IMG_0001.png']);
+  await expectPhotos(dialog, 3, ['IMG_0001.png']);
+  await draft(dialog, 2).getByRole('button', { name: 'Remove photo IMG_0001.png' }).click();
+  await expect(assignPanel(dialog)).toContainText('Assigned 2 photos. 1 of them can still be undone.');
+  await dialog.getByRole('button', { name: 'Undo' }).click();
+  await expectPhotos(dialog, 3, []);
+  await expect(trayImages(dialog)).toHaveCount(1);
+  await expect(dialog.getByRole('button', { name: 'Undo' })).toHaveCount(0);
+
+  // Apply again, then remove that draft and discard its photo: nothing is left to undo.
+  await dialog.getByRole('button', { name: 'By photo order' }).click();
+  await dialog.getByRole('button', { name: 'Assign 1 photo' }).click();
+  await expectPhotos(dialog, 2, ['IMG_0001.png']);
+  await expect(dialog.getByRole('button', { name: 'Undo' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Remove proposed item 2 from the batch' }).click();
+  await dialog.getByRole('button', { name: 'Discard 1 unassigned photo' }).click();
+  await expect(dialog.getByRole('button', { name: 'Undo' })).toHaveCount(0);
+  // Later additions are counted against what the batch still holds.
+  await dialog.getByLabel('Select photos for the batch').setInputFiles(named(green));
+  await expect(trayImages(dialog)).toHaveCount(1);
+  await assignFromTray(dialog, 'IMG_0001.png', `Item 2: ${names[2]} (0 photos)`);
+
+  await dialog.getByRole('button', { name: 'Create 2 Items' }).click();
+  await expect(dialog).toBeHidden();
+  for (const name of [names[0], names[2]]) {
+    const [item] = (await (await request.get(`/api/items?search=${encodeURIComponent(name)}`)).json()).items;
+    expect((await (await request.get(`/api/items/${item.uuid}`)).json()).photos.map(photo => photo.filename)).toEqual(['IMG_0001.png']);
+  }
+});
+
+/*
+  The byte comparison of the tray, held on request: every File read waits until the test releases it,
+  and every read is counted. Nothing depends on timing.
+*/
+const holdReads = page => page.addInitScript(() => {
+  const read = Blob.prototype.arrayBuffer;
+  Object.assign(window, { batchReads: 0, holdBatchReads: false, heldBatchReads: [] });
+  Blob.prototype.arrayBuffer = function arrayBuffer() {
+    window.batchReads += 1;
+    if (!window.holdBatchReads) return read.call(this);
+    return new Promise(resolve => window.heldBatchReads.push(() => resolve(read.call(this))));
+  };
+  window.releaseBatchReads = () => {
+    window.holdBatchReads = false;
+    window.heldBatchReads.splice(0).forEach(release => release());
+  };
+});
+
+test('the tray reads no refused file, locks the batch while it compares a selection, and Cancel stops the comparison', async ({ page, request }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error));
+  await holdReads(page);
+  const categoryName = unique('Tray Checks');
+  await createCategory(request, categoryName);
+  const dialog = await openBatch(page, categoryName, [unique('First'), unique('Second')]);
+  await draft(dialog, 1).getByLabel('Add photos to proposed item 1').setInputFiles(image('a.png'));
+  await dialog.getByRole('button', { name: 'Assign photos' }).click();
+  const select = dialog.getByLabel('Select photos for the batch');
+
+  // Two oversized files with the same name and size are refused before a single byte is read.
+  const big = { name: 'big.png', mimeType: 'image/png', buffer: Buffer.alloc(16 * 1024 * 1024) };
+  await page.evaluate(() => { window.batchReads = 0; });
+  await select.setInputFiles([big, big]);
+  await expect(assignPanel(dialog).getByRole('alert')).toHaveText('A file is larger than the 15 MB upload limit.');
+  expect(await page.evaluate(() => window.batchReads)).toBe(0);
+  await expect(trayImages(dialog)).toHaveCount(0);
+
+  // While the same a.png is compared with the card's photo, nothing that changes the batch can be used.
+  await page.evaluate(() => { window.holdBatchReads = true; });
+  await select.setInputFiles(image('a.png'));
+  await expect(assignPanel(dialog).getByRole('status').first()).toHaveText('Checking the chosen photos...');
+  for (const control of [
+    draft(dialog, 1).getByRole('button', { name: 'Remove photo a.png' }),
+    draft(dialog, 1).getByLabel('Replace photo a.png'),
+    draft(dialog, 1).getByRole('button', { name: 'Move a.png to unassigned photos' }),
+    dialog.getByRole('button', { name: 'Remove proposed item 1 from the batch' }),
+    dialog.getByRole('button', { name: 'Edit JSON' }),
+    dialog.getByRole('button', { name: 'By photo order' }),
+    dialog.getByRole('button', { name: 'Create 2 Items' }),
+    select
+  ]) await expect(control).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeEnabled();
+  await page.evaluate(() => window.releaseBatchReads());
+  await expect(assignPanel(dialog).getByRole('status').first()).toHaveText('1 file is already in this batch and was skipped.');
+  await expect(trayImages(dialog)).toHaveCount(0);
+  await expect(draft(dialog, 1).getByRole('button', { name: 'Remove photo a.png' })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: 'Edit JSON' })).toBeEnabled();
+
+  // A different image with the same name and size is compared too; Cancel closes the dialog and stops it.
+  // It never joins the tray, so one changed byte is enough to make it a different file of the same size.
+  const other = Buffer.from(png);
+  other[other.length - 20] ^= 0xff;
+  await page.evaluate(() => { window.holdBatchReads = true; window.batchReads = 0; });
+  await select.setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: other });
+  await expect(assignPanel(dialog).getByRole('status').first()).toHaveText('Checking the chosen photos...');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const readsAtClose = await page.evaluate(() => window.batchReads);
+  await page.evaluate(() => window.releaseBatchReads());
+  await page.getByRole('button', { name: 'More ways to add an item' }).click();
+  await page.getByRole('button', { name: 'Batch Add from JSON' }).click();
+  await expect(page.getByRole('dialog').getByLabel('Item import JSON')).toBeVisible();
+  expect(await page.evaluate(() => window.batchReads)).toBe(readsAtClose);
+  expect(errors).toEqual([]);
+});
+
+test.describe('on a phone in portrait', () => {
+  test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('the photo tray assigns by touch and fits the screen', async ({ page, request }) => {
+    const categoryName = unique('Phone Tray');
+    await createCategory(request, categoryName);
+    const dialog = await openBatch(page, categoryName, [unique('First'), unique('Second'), unique('Third')]);
+    await dialog.getByRole('button', { name: 'Assign photos' }).tap();
+    await dialog.getByLabel('Select photos for the batch').setInputFiles([image('a-long-gallery-file-name-from-the-phone.png'), image('b.png')]);
+    await dialog.getByRole('button', { name: 'By photo order' }).tap();
+    await expect(proposal(dialog)).toContainText('2 photos will be assigned. 0 unassigned photos will stay. 1 item will have no photo.');
+    await dialog.getByRole('button', { name: 'Assign 2 photos' }).tap();
+    await expectPhotos(dialog, 2, ['b.png']);
+    await draft(dialog, 2).getByRole('button', { name: 'Move b.png to unassigned photos' }).tap();
+    await dialog.getByLabel('Assign b.png to').selectOption({ index: 3 });
+    const assign = dialog.getByRole('button', { name: 'Assign b.png', exact: true });
+    const box = await assign.boundingBox();
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(await dialog.locator('.modal-body').evaluate(body => body.scrollWidth <= body.clientWidth)).toBe(true);
+    await assign.tap();
+    await expectPhotos(dialog, 3, ['b.png']);
+    await expect(dialog.getByText('2 of 3 with photos, 2 photos.')).toBeVisible();
+  });
 });
 
 test.describe('on a phone in portrait', () => {

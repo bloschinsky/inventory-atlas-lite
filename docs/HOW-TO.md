@@ -537,13 +537,15 @@ audits, and deleting the container keeps its audits readable.
    per batch; complete JPEG, PNG, WebP, and GIF images only. Use the arrows to reorder, the star to make a photo the **Cover**, the
    replace button to swap a photo for another file, and the trash button to remove it. The summary
    counts the items with photos, for example *7 of 10 with photos*; items without photos are fine.
-   Press **Remove** to drop an item and its photos from the batch. **Edit JSON** goes back to the
+   Press **Remove** to drop an item from the batch; its photos wait under **Unassigned photos** (see
+   below). **Edit JSON** goes back to the
    pasted text. When you preview it again, photos stay with an item whose entry in the JSON is
    unchanged, wherever it moved. If an item changed but kept its unique name, the preview asks whether
    it is the same item before its photos follow it. Photos of a renamed or removed item, of items
-   that cannot be told apart, or of another category are discarded only after you confirm — a photo
-   is never moved to a different item without your choice.
-6. Press **Create N Items**. The button stays disabled while any item still has a problem. The whole
+   that cannot be told apart, or of another category are discarded, or kept as unassigned photos,
+   only after you confirm — a photo is never moved to a different item without your choice.
+6. Press **Create N Items**. The button stays disabled while any item still has a problem or any
+   unassigned photo is waiting. The whole
    batch, photos included, is created at once: if anything fails, no item and no photo is created,
    and the drafts and photos stay in the dialog so you can fix the problem and try again. While it is
    being created, the dialog cannot be closed or changed. If the connection breaks before the server
@@ -552,6 +554,27 @@ audits, and deleting the container keeps its audits readable.
    and check before you confirm another try, so the batch is not created twice. The list then shows
    the category, each item with its cover, and a message with the number of created items.
    **Cancel** or `Escape` discards the draft and its photos.
+
+**Many photos at once.** In the preview, press **Assign photos** to open **Batch photo
+assignment**. **Select photos** chooses many images in one go (on a phone, from the photo library),
+or drop them onto **Unassigned photos** on a desktop; a file that is already in the batch is
+skipped, but a different image that only shares its file name is kept. **Sort by file name** puts them in order, for example `IMG_2` before `IMG_10`. Assign
+each photo by choosing an item in its list and pressing **Assign** — it is added after the item's
+photos, so an existing cover stays — or let the dialog propose an assignment:
+
+- **By photo order** gives the unassigned photos, in the order shown, one each to the items that
+  have no photo yet. Extra photos stay unassigned; items left over stay without a photo.
+- **By file name** gives a photo to the one item whose name equals the file name, ignoring case,
+  the extension, spaces, hyphens, and underscores: `zenit_et.jpg` goes to *Zenit ET*. When two
+  photos have the same name, two items share a name, or nothing matches, the photo stays unassigned
+  with the reason shown. Nothing is guessed.
+
+Check the proposal, then press **Assign N photos**, or **Cancel**; **Undo** takes back the last
+assignment. The panel counts the unassigned photos and the items with and without photos, and lists
+every item with its cover, so you can check the covers without opening the cards. On a card, **Move
+to unassigned photos** takes a photo off an item, so you can assign it to another one. Unassigned
+photos are never created: assign them, remove them one by one, or press **Discard N unassigned
+photos** before **Create**.
 
 The document cannot contain IDs, UUIDs, photos, or a containing item: photos are added in the
 preview, and **Stored inside** afterwards through each item's **Edit** form.

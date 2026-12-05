@@ -221,6 +221,12 @@ body.app-menu-open { overflow: hidden; }
 .app-batch-photo-frame { flex: none; width: 4rem; height: 4rem; }
 .app-batch-photo-name { flex: 1 1 8rem; min-width: 0; }
 .app-batch-drop { box-shadow: 0 0 0 2px var(--tblr-primary); }
+.app-batch-tray { border-radius: var(--tblr-border-radius); }
+.app-batch-tray-number { flex: none; min-width: 1.75rem; text-align: end; }
+.app-batch-tray-assign { flex: 1 1 16rem; min-width: 0; }
+.app-batch-tray-assign .form-select { flex: 1 1 auto; min-width: 0; }
+.app-batch-cover-frame { flex: none; width: 2.5rem; height: 2.5rem; }
+.app-batch-proposal-row { overflow-wrap: anywhere; }
 .app-batch-chevron { transition: transform .15s; }
 .app-batch-chevron-open { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .app-batch-chevron { transition: none; } }
