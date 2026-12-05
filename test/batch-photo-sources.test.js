@@ -19,11 +19,14 @@ process.env.DATA_DIR = await mkdtemp(path.join(os.tmpdir(), 'inventory-batch-pho
 
 const {
   MAX_PHOTO_BASE64_LENGTH, MAX_PHOTO_BASE64_TOTAL_LENGTH, decodeBase64Photo, photoSourceUrlError, safePhotoFileName,
-  urlPhotoFileName
+  urlPhotoFileName, withSourceKeys
 } = await import('../shared/importPhotoSources.js');
+const { imageDimensions } = await import('../shared/batchPhotos.js');
+const { verifyImageInBrowser } = await import('../client/src/demo/imageVerifier.js');
+const { carryPhotos, draftMatchKey, draftSignature } = await import('../client/src/batchPhotoAssignments.js');
 const { parseItemImportDocument, parseItemImportDocumentWithPhotos, readItemImportDocument, readItemImportDocumentWithPhotos } =
   await import('../shared/itemImport.js');
-const { canLoad, decodeSlot, downloadSlot, mergeSourceSlots, sourceHost, sourceSlots } = await import('../client/src/batchPhotoSources.js');
+const { canLoad, decodeSlot, detachedPhoto, downloadSlot, reconcileSources, sourceHost, sourceSlots } = await import('../client/src/batchPhotoSources.js');
 const { PublicWebClient } = await import('../server/src/integrations/publicWebClient.js');
 const { readPublicUrl } = await import('../server/src/integrations/publicAddress.js');
 const { verifyImage } = await import('../server/src/integrations/imageVerifier.js');
@@ -80,10 +83,9 @@ test('mixed sources are read in their order for each item, and items without pho
   assert.equal(photoSources[0][0].url, 'https://cdn.example.com/zenit/front.jpg');
   assert.equal(photoSources[0][1].filename, 'back.png');
   assert.equal(photoSources[2][0].filename, null);
-  // The key identifies a source across previews: equal sources have equal keys, others differ.
-  assert.equal(photoSources[0][1].key, photoSources[2][0].key);
-  assert.notEqual(photoSources[0][0].key, photoSources[0][1].key);
-  assert.match(photoSources[0][0].key, /^url:/);
+  // A Base64 key is completed with the SHA-256 of its text (withSourceKeys); an address is its own key.
+  assert.equal(photoSources[0][1].key, null);
+  assert.equal(photoSources[0][0].key, 'url:https://cdn.example.com/zenit/front.jpg');
   // The batch API never resolves sources: such a document is refused, naming the first item that has any.
   refusal(() => parseItemImportDocument(text, context), 'IMPORT_PHOTO_SOURCES_UNRESOLVED', { index: 1 });
   refusal(() => readItemImportDocument(doc([{ name: 'A' }, { name: 'B', photos: [{ url: 'https://example.com/b.jpg' }] }]), context),
@@ -178,12 +180,34 @@ test('image addresses get a first check in the browser and a file name from thei
 // Source slots in the browser
 // ---------------------------------------------------------------------------------------------
 
-test('source slots keep their order, refuse bad or demo-only addresses, and are never added twice on a new preview', async () => {
+test('source keys are the exact content, and every listing of a source in an item is its own occurrence', async () => {
+  const png = { base64: base64(PNG), mimeType: 'image/png' };
+  const { photoSources } = readItemImportDocumentWithPhotos(doc([
+    { name: 'A', photos: [{ ...png, filename: 'a.png' }, { ...png, filename: 'b.png' }, { ...png, filename: 'a.png' }, { url: 'https://cdn.example.com/x.jpg' }] },
+    { name: 'B', photos: [{ ...png, filename: 'a.png' }] }
+  ]), context);
+  const [a, b] = await withSourceKeys(photoSources);
+  // Same bytes under another name is another source; the key holds the full SHA-256, not a short hash.
+  assert.match(a[0].key, /^base64:image\/png:"a\.png":[0-9a-f]{64}$/);
+  assert.notEqual(a[0].key, a[1].key);
+  assert.equal(a[0].key, a[2].key);
+  assert.deepEqual(a.map(source => source.occurrence.slice(-2)), ['#0', '#0', '#1', '#0']);
+  assert.equal(a[3].occurrence, 'url:https://cdn.example.com/x.jpg#0');
+  // Occurrences are counted per item; the input is not changed.
+  assert.equal(b[0].occurrence, a[0].occurrence);
+  assert.equal(photoSources[0][0].key, null);
+  // One differing character of the text changes the key.
+  const [[other]] = await withSourceKeys([[{ kind: 'base64', ...png, base64: `${png.base64.slice(0, -4)}AAA=`, filename: 'a.png' }]]);
+  assert.notEqual(other.key, a[0].key);
+});
+
+test('source slots keep their order and refuse bad or demo-only addresses', async () => {
   let key = 0;
   const nextKey = () => `p${key++}`;
-  const { photoSources } = readItemImportDocumentWithPhotos(doc([{ name: 'A', photos: [
+  const [sources] = await withSourceKeys(readItemImportDocumentWithPhotos(doc([{ name: 'A', photos: [
     { url: 'https://cdn.example.com/a/front.jpg' }, { base64: base64(PNG), mimeType: 'image/png', filename: 'back.png' }, { url: 'ftp://example.com/x.jpg' }
-  ] }]), context);
+  ] }]), context).photoSources);
+  const photoSources = [sources];
   const slots = sourceSlots(photoSources[0], { position: 1, nextKey });
   assert.deepEqual(slots.map(slot => [slot.key, slot.name, slot.status, slot.error?.code ?? null]), [
     ['p0', 'front.jpg', 'pending', null], ['p1', 'back.png', 'pending', null], ['p2', 'x.jpg', 'error', 'BATCH_PHOTO_SOURCE_UNSUPPORTED_PROTOCOL']
@@ -194,17 +218,91 @@ test('source slots keep their order, refuse bad or demo-only addresses, and are 
   const demo = sourceSlots(photoSources[0], { position: 1, nextKey, demo: true });
   assert.deepEqual(demo.map(slot => slot.error?.code ?? null), ['BATCH_PHOTO_SOURCE_DEMO_UNAVAILABLE', null, 'BATCH_PHOTO_SOURCE_UNSUPPORTED_PROTOCOL']);
   assert.equal(canLoad(demo[0]), false);
+  assert.equal(slots[1].occurrence, sources[1].occurrence);
+});
 
-  // A carried photo that came from a source (resolved, replaced, or still waiting) stands for it.
-  const resolved = { key: 'p9', file: { name: 'front.jpg' }, url: 'blob:1', sourceKey: slots[0].sourceKey };
-  const local = { key: 'p8', file: { name: 'mine.jpg' }, url: 'blob:2' };
-  const merged = mergeSourceSlots([resolved, local], sourceSlots(photoSources[0], { position: 1, nextKey }));
-  assert.deepEqual(merged.map(photo => photo.file?.name ?? photo.name), ['front.jpg', 'mine.jpg', 'back.png', 'x.jpg']);
-  assert.deepEqual(mergeSourceSlots([], slots), slots);
+/*
+  A new preview of an item whose photos were reviewed: the sources as the dialog builds them (keys,
+  occurrences, slots), and the photos the user had, as reconcileSources reconciles them.
+*/
+const urlSource = name => ({ url: `https://cdn.example.com/${name}.jpg` });
+async function previewSources(photos) {
+  let key = 0;
+  const [sources] = await withSourceKeys(readItemImportDocumentWithPhotos(doc([{ name: 'A', photos }]), context).photoSources);
+  return sourceSlots(sources, { position: 1, nextKey: () => `new${key++}` });
+}
+const loaded = (slot, name = slot.name) => ({ key: slot.key, file: { name }, url: `blob:${name}`, occurrence: slot.occurrence });
+const names = photos => photos.map(photo => photo.file?.name ?? `(${photo.name})`);
+
+test('an unchanged source list keeps every decision: order, cover, replacements, and removals', async () => {
+  const first = await previewSources([urlSource('a'), urlSource('b'), urlSource('c')]);
+  const initial = reconcileSources({ slots: first });
+  assert.deepEqual(initial.dismissed, []);
+  // The user loaded A, replaced C with a local file, made it the cover, removed B, and added a photo by hand.
+  const carried = [loaded(first[2], 'mine-c.jpg'), loaded(first[0]), { key: 'm', file: { name: 'hand.jpg' }, url: 'blob:hand' }];
+  const previous = { sourceList: initial.sourceList, dismissed: [first[1].occurrence] };
+  const again = reconcileSources({ carried, previous, slots: await previewSources([urlSource('a'), urlSource('b'), urlSource('c')]) });
+  assert.equal(again.photos, carried);
+  assert.deepEqual(names(again.photos), ['mine-c.jpg', 'a.jpg', 'hand.jpg']);
+  assert.deepEqual(again.dismissed, previous.dismissed);
+  assert.deepEqual([again.stale, again.dropped], [[], []]);
+});
+
+test('a changed source list follows the document: removed, replaced, reordered, and added sources', async () => {
+  const first = await previewSources([urlSource('a'), urlSource('b')]);
+  const previous = { sourceList: first.map(slot => slot.occurrence), dismissed: [] };
+  const hand = { key: 'm', file: { name: 'hand.jpg' }, url: 'blob:hand' };
+  // A and B loaded, then the array becomes [C]: neither stays, A is no longer the cover, C is new.
+  const replaced = reconcileSources({ carried: [loaded(first[0]), loaded(first[1]), hand], previous, slots: await previewSources([urlSource('c')]) });
+  assert.deepEqual(names(replaced.photos), ['(c.jpg)', 'hand.jpg']);
+  assert.deepEqual(names(replaced.stale), ['a.jpg', 'b.jpg']);
+  assert.deepEqual(replaced.dropped, []);
+  // An empty array: nothing of the sources stays, and a waiting source is dropped rather than offered.
+  const emptied = reconcileSources({ carried: [loaded(first[0]), first[1]], previous, slots: [] });
+  assert.deepEqual([names(emptied.photos), names(emptied.stale), names(emptied.dropped)], [[], ['a.jpg'], ['(b.jpg)']]);
+  // A reordered list takes the document's order, and so its cover; each loaded photo is reused.
+  const reordered = reconcileSources({ carried: [loaded(first[0]), loaded(first[1])], previous,
+    slots: await previewSources([urlSource('b'), urlSource('new'), urlSource('a')]) });
+  assert.deepEqual(names(reordered.photos), ['b.jpg', '(new.jpg)', 'a.jpg']);
+  assert.deepEqual(reordered.stale, []);
+  // A source the user removed stays removed while the document lists it, and is forgotten once it does not.
+  const removed = { ...previous, dismissed: [first[1].occurrence] };
+  const kept = reconcileSources({ carried: [loaded(first[0])], previous: removed, slots: await previewSources([urlSource('b'), urlSource('a'), urlSource('d')]) });
+  assert.deepEqual(names(kept.photos), ['a.jpg', '(d.jpg)']);
+  assert.deepEqual(kept.dismissed, [first[1].occurrence]);
+  assert.deepEqual(reconcileSources({ carried: [loaded(first[0])], previous: removed, slots: await previewSources([urlSource('a')]) }).dismissed, []);
+});
+
+test('a source listed twice is two photos, and a source moved to another item is never attached twice', async () => {
+  const png = { base64: base64(PNG), mimeType: 'image/png', filename: 'p.png' };
+  const once = await previewSources([png]);
+  const previous = { sourceList: once.map(slot => slot.occurrence), dismissed: [] };
+  const twice = reconcileSources({ carried: [loaded(once[0])], previous, slots: await previewSources([png, png]) });
+  assert.deepEqual(names(twice.photos), ['p.png', '(p.png)']);
+  // The same bytes under another file name are another source.
+  const renamed = reconcileSources({ carried: [loaded(once[0])], previous, slots: await previewSources([{ ...png, filename: 'q.png' }]) });
+  assert.deepEqual([names(renamed.photos), names(renamed.stale)], [['(q.png)'], ['p.png']]);
+  // Moved from item A to item B: A reports its loaded photo as stale, B gets a new slot of its own.
+  const fromA = reconcileSources({ carried: [loaded(once[0])], previous, slots: [] });
+  const toB = reconcileSources({ slots: await previewSources([png]) });
+  assert.deepEqual([names(fromA.photos), names(fromA.stale), names(toB.photos)], [[], ['p.png'], ['(p.png)']]);
+  // A photo that leaves its item no longer stands for that item's source.
+  assert.equal('occurrence' in detachedPhoto(loaded(once[0])), false);
+});
+
+test('a preview follows a draft that has only removed sources, and reports where carried photos came from', () => {
+  const entry = (name, photos = [], sourceList = []) => ({ categoryId: 1, signature: draftSignature({ name }), matchKey: draftMatchKey(name), photos, sourceList });
+  const onlyRemoved = entry('Lamp', [], ['url:https://cdn.example.com/a.jpg#0']);
+  const withPhoto = entry('Desk', ['d']);
+  const result = carryPhotos([onlyRemoved, withPhoto, entry('Gone', [], ['x#0'])], [entry('Desk'), entry('Lamp')]);
+  assert.deepEqual(result.assigned, [['d'], []]);
+  assert.deepEqual(result.from, [withPhoto, onlyRemoved]);
+  // A draft that holds nothing is never something to ask about.
+  assert.deepEqual([result.byName, result.lost], [[], []]);
 });
 
 test('a Base64 slot becomes a checked local file, and a web address is downloaded only through the resolver', async () => {
-  const [slot] = sourceSlots([{ kind: 'base64', base64: base64(PNG), mimeType: 'image/png', filename: 'back.png', key: 'k' }], { position: 1, nextKey: () => 'p0' });
+  const [slot] = sourceSlots([{ kind: 'base64', base64: base64(PNG), mimeType: 'image/png', filename: 'back.png', key: 'k', occurrence: 'k#0' }], { position: 1, nextKey: () => 'p0' });
   const file = await decodeSlot(slot, async () => 'ok');
   assert.equal(file.name, 'back.png');
   assert.equal(file.type, 'image/png');
@@ -212,7 +310,7 @@ test('a Base64 slot becomes a checked local file, and a web address is downloade
   await assert.rejects(decodeSlot(slot, async () => 'invalid'), { code: 'BATCH_PHOTO_SOURCE_NOT_IMAGE' });
   await assert.rejects(decodeSlot(slot, async () => 'dimensions'), { code: 'BATCH_PHOTO_SOURCE_DIMENSIONS_TOO_LARGE' });
 
-  const [web] = sourceSlots([{ kind: 'url', url: 'https://cdn.example.com/a/front.jpg?x=1', key: 'u' }], { position: 1, nextKey: () => 'p1' });
+  const [web] = sourceSlots([{ kind: 'url', url: 'https://cdn.example.com/a/front.jpg?x=1', key: 'u', occurrence: 'u#0' }], { position: 1, nextKey: () => 'p1' });
   const calls = [];
   const signal = new AbortController().signal;
   const downloaded = await downloadSlot(web, async (url, options) => {
@@ -388,6 +486,90 @@ test('parallel downloads and downloads per window are bounded', async () => {
   await asyncRefusal(counted.resolve({ url: 'https://cdn.example.com/a.png' }), 429, 'BATCH_PHOTO_SOURCE_RATE_LIMITED');
   now += 10 * 60 * 1000;
   assert.equal((await counted.resolve({ url: 'https://cdn.example.com/a.png' })).type, 'image/png');
+});
+
+test('a resolution holds its place until its image is decoded, and a client that leaves stops it', async () => {
+  // The verifier is held: the downloaded bytes wait for decoding, and that still counts as a running resolution.
+  const releases = [];
+  let decoded = 0;
+  const held = new BatchPhotoSourceService({
+    webClient: { get: async () => ({ url: 'https://cdn.example.com/a.png', body: PNG }) },
+    imageVerifier: async () => {
+      decoded += 1;
+      return new Promise(resolve => releases.push(resolve));
+    },
+    maxActive: 2
+  });
+  const waiting = [held.resolve({ url: 'https://cdn.example.com/a.png' }), held.resolve({ url: 'https://cdn.example.com/b.png' })];
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(decoded, 2);
+  await asyncRefusal(held.resolve({ url: 'https://cdn.example.com/c.png' }), 429, 'BATCH_PHOTO_SOURCE_BUSY');
+  assert.equal(decoded, 2);
+  releases[0]('ok');
+  releases[1]('invalid');
+  assert.equal((await waiting[0]).type, 'image/png');
+  await asyncRefusal(waiting[1], 422, 'BATCH_PHOTO_SOURCE_NOT_IMAGE');
+  // A refusal frees its place too.
+  const next = held.resolve({ url: 'https://cdn.example.com/d.png' });
+  await new Promise(resolve => setImmediate(resolve));
+  releases[2]('ok');
+  assert.equal((await next).type, 'image/png');
+
+  // A client that goes away ends a running download at once, and nothing is decoded.
+  let verified = 0;
+  const service = resolver({ timeoutMs: 5000 }, { imageVerifier: async () => { verified += 1; return 'ok'; } });
+  const controller = new AbortController();
+  const started = Date.now();
+  const hanging = service.resolve({ url: image('/hang') }, { signal: controller.signal });
+  setTimeout(() => controller.abort(), 100);
+  await asyncRefusal(hanging, 499, 'BATCH_PHOTO_SOURCE_CANCELLED');
+  assert.ok(Date.now() - started < 2000);
+  // One that went away before the download ended is not decoded either.
+  const late = new AbortController();
+  const quick = new BatchPhotoSourceService({
+    webClient: { get: async () => { late.abort(); return { url: 'https://cdn.example.com/a.png', body: PNG }; } },
+    imageVerifier: async () => { verified += 1; return 'ok'; }
+  });
+  await asyncRefusal(quick.resolve({ url: 'https://cdn.example.com/a.png' }, { signal: late.signal }), 499, 'BATCH_PHOTO_SOURCE_CANCELLED');
+  assert.equal(verified, 0);
+  assert.equal(service.active + quick.active + held.active, 0);
+});
+
+test('the browser reads the declared size from the header and never decodes an image over the pixel budget', async () => {
+  const formats = [['png', 'image/png', {}], ['gif', 'image/gif', {}], ['webp', 'image/webp', { lossless: true }], ['webp', 'image/webp', {}],
+    ['jpeg', 'image/jpeg', {}], ['jpeg', 'image/jpeg', { progressive: true }]];
+  for (const [format, type, options] of formats) {
+    const bytes = await sharp({ create: { width: 37, height: 21, channels: 4, background: '#c33' } })[format](options).toBuffer();
+    assert.deepEqual(imageDimensions(bytes, type), { width: 37, height: 21 }, `${format} ${JSON.stringify(options)}`);
+  }
+  // A WebP with an alpha channel has an extended (VP8X) header.
+  const alpha = await sharp({ create: { width: 37, height: 21, channels: 4, background: { r: 1, g: 2, b: 3, alpha: 0.5 } } }).webp().toBuffer();
+  assert.deepEqual(imageDimensions(alpha, 'image/webp'), { width: 37, height: 21 });
+  assert.deepEqual(imageDimensions(JPEG, 'image/jpeg'), { width: 5712, height: 4284 });
+  assert.deepEqual(imageDimensions(HUGE_PNG, 'image/png'), { width: 12000, height: 9000 });
+  for (const [bytes, type] of [[JPEG.subarray(0, 5), 'image/jpeg'], [PNG.subarray(0, 20), 'image/png'], [Buffer.from('GIF89a'), 'image/gif'], [PNG, 'image/jpeg']]) {
+    assert.equal(imageDimensions(bytes, type), null);
+  }
+
+  // A tiny file whose header claims 60000 × 60000 pixels never reaches the browser's decoder.
+  const claims = Buffer.from(PNG);
+  claims.writeUInt32BE(60000, 16);
+  claims.writeUInt32BE(60000, 20);
+  const decodes = [];
+  const original = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = async blob => {
+    decodes.push(blob.size);
+    return { width: 8, height: 6, close() {} };
+  };
+  try {
+    assert.equal(await verifyImageInBrowser(claims, 'image/png'), 'dimensions');
+    assert.equal(await verifyImageInBrowser(PNG.subarray(0, 20), 'image/png'), 'invalid');
+    assert.equal(decodes.length, 0);
+    assert.equal(await verifyImageInBrowser(PNG, 'image/png'), 'ok');
+    assert.equal(decodes.length, 1);
+  } finally {
+    globalThis.createImageBitmap = original;
+  }
 });
 
 // ---------------------------------------------------------------------------------------------

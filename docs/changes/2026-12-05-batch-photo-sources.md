@@ -25,8 +25,7 @@ and `null` or `[]` mean no photos. URL support and bounded Base64 support are bo
   browser's decoder. Web addresses wait until the user agrees: an **Images from web addresses** box
   names the hosts, and **Load N images** or a slot's own Load/Try again button downloads them two at
   a time. A source keeps its status and is never dropped on its own. **Create** stays disabled until
-  every source is loaded, replaced, or removed. Edit JSON and removing a slot cancel downloads, and a
-  new preview never adds an already handled source twice (`mergeSourceSlots`). Resolved images are
+  every source is loaded, replaced, or removed. Edit JSON and removing a slot cancel downloads. Resolved images are
   ordinary local `File`s, sent in the existing multipart batch and written in its single transaction.
   The public demo decodes Base64 and explains that web addresses are unavailable there, without
   sending any request.
@@ -44,14 +43,35 @@ and `null` or `[]` mean no photos. URL support and bounded Base64 support are bo
   `docs/features/authentication-and-access.md`, `docs/HOW-TO.md` and `docs/HOW-TO.uk.md`,
   `AGENTS.md`, and the release history.
 
+## Review fixes (pull request #114)
+
+- **A new preview reconciles sources.** Every source has an exact key (the address, or the MIME type,
+  file name, and SHA-256 of the Base64 text; no short hash) and an occurrence per item, so the same
+  image listed twice is two photos. `reconcileSources` replaces `mergeSourceSlots`: an unchanged
+  list keeps every decision; a changed list follows the document's order and cover, reuses loaded
+  sources, keeps removed sources removed, and keeps hand-added photos after the sources. A loaded
+  photo whose source is no longer listed is asked about with the unmatched photos (unassign or
+  discard), and a waiting one is dropped. `carryPhotos` also follows a draft that has only removed
+  sources and reports where each carried list came from.
+- **Decodes and downloads belong to one preview.** A preview generation stops the bulk loading
+  queue and the Base64 decoder on Edit JSON, a new preview, or Cancel; every decode or download
+  settles only its own slot while it still waits for it, and nothing is created after the dialog
+  closed. A result that arrives while the tray compares a selection waits until it has ended.
+- **Limits after a new preview.** Unloaded sources count toward the photo limits; a draft over 10
+  photos or a batch over 100 shows the refusal and disables Create, with nothing hidden.
+- **Bounded decoding.** The browser reads the declared size from the image header
+  (`imageDimensions`) and never decodes an image over 100 megapixels. The resolver holds one of four
+  places for its whole life, download and decoding together, stops when its client goes away
+  (`BATCH_PHOTO_SOURCE_CANCELLED`), and sharp has a decoding deadline.
+
 ## Verification
 
 - `npm run lint` — passed.
 - `npm run build` — passed.
-- `npm test` — 483 passed, 1 skipped, 2 failed: the two guide tests of `test/landing.test.js`,
+- `npm test` — 490 passed, 1 skipped, 2 failed: the two guide tests of `test/landing.test.js`,
   which fail the same way on an unchanged `master` in this Windows CRLF working copy. The new
-  `test/batch-photo-sources.test.js` (16 tests) passed. It covers the SSRF cases with a mocked
+  `test/batch-photo-sources.test.js` (23 tests) passed. It covers the SSRF cases with a mocked
   resolver and a local server and proves that no refused destination is connected to.
 - `APP_VERSION=0.78.0 npm run test:e2e` (with `E2E_API_PORT=3800 E2E_CLOUD_STUB_PORT=3801
-  E2E_LANDING_PORT=4200`, because of Windows reserved ports) — 367 passed, 0 failed. This includes
-  the new `test/e2e/batch-photo-sources.spec.js` (4 tests) and the new demo test.
+  E2E_LANDING_PORT=4200`, because of Windows reserved ports) — 371 passed, 0 failed. This includes
+  the new `test/e2e/batch-photo-sources.spec.js` (8 tests) and the new demo test.

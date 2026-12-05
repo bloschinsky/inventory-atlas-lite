@@ -973,6 +973,7 @@
     "draftCount": "{n} previewed item | {n} previewed items",
     "photoCoverage": "{covered} of {total} with photos, {photos}.",
     "photosUnmatched": "{photos} of {items} cannot be matched to the new JSON: an item was renamed or removed, its name is not unique, or the category changed. Keep them as unassigned photos to assign them again, or discard them; a photo is never moved to another item on its own.",
+    "photosStale": "{photos} came from image sources that the JSON no longer lists for their item. They are never kept on an item on their own: keep them as unassigned photos to assign them again, or discard them.",
     "discardPhotosAndPreview": "Discard these photos and preview",
     "keepEditing": "Keep editing",
     "uncertainTitle": "The batch may have been created",
@@ -1075,7 +1076,8 @@
     "waiting": "Not loaded yet. It will be downloaded from {host}.",
     "downloading": "Downloading…",
     "decoding": "Reading the image…",
-    "resolveBeforeCreate": "Load, replace, or remove {n} image from the document first. | Load, replace, or remove {n} images from the document first."
+    "resolveBeforeCreate": "Load, replace, or remove {n} image from the document first. | Load, replace, or remove {n} images from the document first.",
+    "overItemLimit": "An item has more than {max} photos: remove or unassign some first."
   },
   "scan": {
     "title": "Scan QR",
@@ -2164,6 +2166,7 @@
     "URL_IMPORT_URL_CREDENTIALS": "Addresses with a user name or password are not supported.",
     "URL_IMPORT_BLOCKED_HOST": "This address belongs to this device or a local or private network, which the URL import never accesses.",
     "URL_IMPORT_BUSY": "Other pages are being read right now. Try again in a moment.",
+    "URL_IMPORT_CANCELLED": "The page read was cancelled.",
     "URL_IMPORT_TIMEOUT": "The site took too long to respond.",
     "URL_IMPORT_TOO_MANY_REDIRECTS": "The page redirected too many times.",
     "URL_IMPORT_PAGE_UNAVAILABLE": "The page could not be loaded (HTTP {status}).",
@@ -2259,6 +2262,7 @@
     "BATCH_PHOTO_SOURCE_BLOCKED_HOST": "This address belongs to this device or a local or private network, which Atlas never downloads from.",
     "BATCH_PHOTO_SOURCE_BLOCKED_PORT": "Only images on the standard web ports (80 and 443) can be loaded.",
     "BATCH_PHOTO_SOURCE_BUSY": "Other images are being downloaded right now. Try again in a moment.",
+    "BATCH_PHOTO_SOURCE_CANCELLED": "The download was cancelled.",
     "BATCH_PHOTO_SOURCE_TIMEOUT": "The site took too long to send the image.",
     "BATCH_PHOTO_SOURCE_TOO_MANY_REDIRECTS": "The image address redirected too many times.",
     "BATCH_PHOTO_SOURCE_UNAVAILABLE": "The image could not be downloaded (HTTP {status}).",

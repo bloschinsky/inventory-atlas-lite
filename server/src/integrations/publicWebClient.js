@@ -43,19 +43,27 @@ export class PublicWebClient {
 
   /*
     `types` are the accepted media types and `maxBytes` the decompressed size limit. Returns the
-    final address after redirects, the media type, its charset parameter, and the body bytes.
+    final address after redirects, the media type, its charset parameter, and the body bytes. An
+    aborted `signal` (the caller's client went away) stops the read at once.
   */
-  async get(rawUrl, { types, maxBytes, accept = types.join(', ') }) {
+  async get(rawUrl, { types, maxBytes, accept = types.join(', '), signal }) {
     if (this.active >= this.maxConcurrent) throw failure('URL_IMPORT_BUSY', 429);
     this.active += 1;
-    const deadline = { expired: false };
+    const deadline = { expired: false, cancelled: false };
     const timer = setTimeout(() => {
       deadline.expired = true;
       deadline.abort?.();
     }, this.timeoutMs);
+    const cancel = () => {
+      deadline.cancelled = true;
+      deadline.abort?.();
+    };
+    signal?.addEventListener('abort', cancel);
     try {
+      if (signal?.aborted) cancel();
       let url = readPublicUrl(String(rawUrl), this.isAllowedAddress, this);
       for (let hop = 0; ; hop += 1) {
+        if (deadline.cancelled) throw failure('URL_IMPORT_CANCELLED', 499);
         const response = await this.request(url, accept, deadline);
         if (REDIRECT_STATUSES.has(response.statusCode)) {
           response.destroy();
@@ -74,10 +82,12 @@ export class PublicWebClient {
         return await this.readResponse(url, response, { types, maxBytes });
       }
     } catch (error) {
+      if (deadline.cancelled) throw failure('URL_IMPORT_CANCELLED', 499);
       if (deadline.expired) throw failure('URL_IMPORT_TIMEOUT', 504);
       throw this.translate(error);
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
       this.active -= 1;
     }
   }

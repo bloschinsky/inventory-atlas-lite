@@ -39,6 +39,57 @@ export function detectImageType(bytes) {
 }
 
 /*
+  The pixel size an image declares in its header, read without decoding anything: { width, height },
+  or null when the header is missing or truncated. A browser decodes a whole bitmap before it reports
+  its size, so the browser checks this first and never hands an oversized image to its decoder. A GIF
+  reports its logical screen, the canvas every frame is drawn on. The scan is bounded by the bytes.
+*/
+export function imageDimensions(bytes, type) {
+  const u16be = at => (bytes[at] << 8) | bytes[at + 1];
+  const u16le = at => bytes[at] | (bytes[at + 1] << 8);
+  const u24le = at => bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16);
+  const has = length => bytes.length >= length;
+  const size = (width, height) => (width > 0 && height > 0 ? { width, height } : null);
+  if (type === 'image/png') {
+    // The IHDR chunk always comes first: width and height as 32-bit big-endian numbers.
+    if (!has(24) || String.fromCharCode(...bytes.subarray(12, 16)) !== 'IHDR') return null;
+    const u32be = at => ((bytes[at] << 24) >>> 0) + (bytes[at + 1] << 16) + (bytes[at + 2] << 8) + bytes[at + 3];
+    return size(u32be(16), u32be(20));
+  }
+  if (type === 'image/gif') return has(10) ? size(u16le(6), u16le(8)) : null;
+  if (type === 'image/webp') {
+    if (!has(30)) return null;
+    const chunk = String.fromCharCode(...bytes.subarray(12, 16));
+    if (chunk === 'VP8 ') return size(u16le(26) & 0x3fff, u16le(28) & 0x3fff);
+    if (chunk === 'VP8L') {
+      const [b0, b1, b2, b3] = bytes.subarray(21, 25);
+      return size(1 + (((b1 & 0x3f) << 8) | b0), 1 + (((b3 & 0x0f) << 10) | (b2 << 2) | ((b1 & 0xc0) >> 6)));
+    }
+    if (chunk === 'VP8X') return size(1 + u24le(24), 1 + u24le(27));
+    return null;
+  }
+  if (type === 'image/jpeg') {
+    // Markers up to the first start-of-frame; standalone markers carry no length.
+    for (let at = 2; at + 9 <= bytes.length;) {
+      if (bytes[at] !== 0xff) return null;
+      const marker = bytes[at + 1];
+      if (marker === 0xff) {
+        at += 1;
+        continue;
+      }
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+        at += 2;
+        continue;
+      }
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return size(u16be(at + 7), u16be(at + 5));
+      if (marker === 0xd9 || marker === 0xda) return null;
+      at += 2 + u16be(at + 2);
+    }
+  }
+  return null;
+}
+
+/*
   The batch-wide limits, shared by the browser (on File objects) and the server (on uploaded files):
   every entry has a `size`. Returns null, or the refusal as an AppError.
 */

@@ -224,7 +224,11 @@ optional property kept the document at version 1, and documents without it read 
   or line breaks (`BATCH_PHOTO_SOURCE_BASE64_INVALID`), the bytes must be an image by their
   signature (`BATCH_PHOTO_SOURCE_NOT_IMAGE`) of the declared type
   (`BATCH_PHOTO_SOURCE_MIME_MISMATCH`), and the browser must decode it within 100 megapixels
-  (`verifyImageInBrowser`). The file is named `filename` with the extension of its real type.
+  (`verifyImageInBrowser`). The browser allocates the whole bitmap before it reports a size, so the
+  size the header declares is read first, without decoding (`imageDimensions` in
+  `shared/batchPhotos.js`, for PNG, GIF, WebP, and JPEG): an image whose header claims more than 100
+  megapixels, or whose header cannot be read, never reaches the decoder, and the decoded size is
+  checked again. The file is named `filename` with the extension of its real type.
 - **Web addresses** are first checked in the browser (an `http://` or `https://` address without
   credentials; otherwise `BATCH_PHOTO_SOURCE_INVALID_URL`, `…_UNSUPPORTED_PROTOCOL`, or
   `…_URL_CREDENTIALS`, final for that source). Nothing is requested while typing, pasting, or
@@ -234,16 +238,38 @@ optional property kept the document at version 1, and documents without it read 
   image** / **Try again** button. A failure shows its reason on the slot and stays until it is tried
   again, replaced, or removed.
 - A resolved source becomes an ordinary photo of its draft, checked against the batch limits like a
-  chosen file (`batchPhotoLimitError`), and remembers its source key. A failed source never
-  disappears on its own. **Create** stays disabled while any slot is unresolved, and the footer says
+  chosen file (`batchPhotoLimitError`), and remembers which source of its item it stands for. A
+  source that is not loaded yet already counts toward the photo limits, like a file of no size. A
+  failed source never disappears on its own. **Create** stays disabled while any slot is unresolved, and the footer says
   *Load, replace, or remove N images from the document first.* Removing a draft discards its
   unresolved slots (they cannot wait in the tray) and moves its local photos to the tray as before.
-- **Edit JSON** cancels running downloads (their slots wait again). A new preview keeps the carried
-  photos first, as described above, and then adds only the document's sources that none of them came
-  from (`mergeSourceSlots`, by a key of the address or a fingerprint of the Base64 text), so a loaded,
-  replaced, or waiting source is never added twice. A source removed in the preview comes back if the
-  document still names it. Removing a slot or closing the dialog cancels its download, and a late
-  answer for a slot that is gone is dropped.
+- **Identity of a source.** Every source has a key: the exact address, or the MIME type, file name,
+  and SHA-256 of the Base64 text (`withSourceKeys`), so equal keys mean the same bytes under the same
+  name. Its *occurrence* is that key with its count among the item's earlier sources, so the same
+  image listed twice in one item is two photos, in the list's order.
+- **A new preview** reconciles the sources of every carried draft with its new list
+  (`reconcileSources`). A draft is carried as described above; one whose only state is a removed
+  source is followed too. An *unchanged* source list keeps every decision: the photos, their order
+  and cover, replacements, and removals, and adds nothing. A *changed* list follows the document: its
+  sources come first, in its order (so a new first source is the cover), each reusing its loaded,
+  replaced, waiting, or failed photo, and a source new to the list gets a new slot; a source the user
+  removed stays removed while the document lists it; photos added by hand follow. A source the list
+  no longer names is never kept on its own: a waiting or failed slot is dropped, and a loaded or
+  replaced photo is reported with the same question as unmatched photos (*N photos came from image
+  sources that the JSON no longer lists for their item*) — keep them as unassigned photos, or
+  discard them. A source moved to another item is therefore loaded again there, never attached twice.
+  A photo unassigned from a draft no longer stands for its source, and its source counts as removed.
+- **Limits after a new preview.** Sources can be added to a draft that already has photos, so the
+  preview counts everything it holds: a draft over 10 photos shows *Item N can have at most 10
+  photos.*, the batch over 100 photos (with the unassigned ones) shows its refusal, nothing is hidden
+  or dropped, and **Create** waits until photos are removed or unassigned.
+- **Decodes and downloads belong to one preview.** **Edit JSON** cancels running downloads and stops
+  the bulk loading queue (their slots wait again); a new preview starts its own decoding. Every decode
+  or download settles only the slot it started on, while that slot still waits for it in the same
+  preview: a late result for a slot that was moved on, replaced, removed, left behind by Edit JSON, or
+  closed with the dialog is dropped without creating a preview. While the tray compares a selection
+  with the held photos, a result that arrives waits until the comparison has ended and is checked
+  again, so the comparison never decides against photos that changed meanwhile.
 - **Public demo.** Base64 sources work offline. Web addresses show *Images from web addresses
   cannot be loaded in the public demo* (`BATCH_PHOTO_SOURCE_DEMO_UNAVAILABLE`) without any request,
   and can be replaced or removed; the demo has no resolver route.
@@ -263,12 +289,16 @@ optional property kept the document at version 1, and documents without it read 
   are refused whatever their spelling, and names ending in local-only suffixes too
   (`BATCH_PHOTO_SOURCE_BLOCKED_HOST`). Every DNS answer is checked inside the connection's own lookup,
   so a name that rebinds between two connections is refused; redirects are followed by hand, at most
-  four, and every new destination is checked again. One 15-second deadline covers the whole read,
-  four reads may run at once (more are `429 BATCH_PHOTO_SOURCE_BUSY`), no cookies, credentials,
-  proxies, or browser headers are sent, only the four image media types are accepted, and the body
-  is limited to 15 MB while it streams.
+  four, and every new destination is checked again. One 15-second deadline covers the whole read, no
+  cookies, credentials, proxies, or browser headers are sent, only the four image media types are
+  accepted, and the body is limited to 15 MB while it streams.
+- At most four resolutions run at once over their whole life, download and decoding together, so no
+  more than four downloaded images wait in memory; more are refused, not queued
+  (`429 BATCH_PHOTO_SOURCE_BUSY`), and a place is freed however the resolution ends. A client that
+  goes away (a cancelled load or a closed dialog) ends its download at once, and its image is not
+  decoded.
 - The bytes must then have an image signature and decode completely with the batch photo verifier
-  (sharp) within 100 megapixels (`BATCH_PHOTO_SOURCE_NOT_IMAGE`,
+  (sharp, with a 30-second decoding deadline) within 100 megapixels (`BATCH_PHOTO_SOURCE_NOT_IMAGE`,
   `BATCH_PHOTO_SOURCE_DIMENSIONS_TOO_LARGE`). At most 300 downloads per 10 minutes are made for the
   whole server (`429 BATCH_PHOTO_SOURCE_RATE_LIMITED`).
 - Network failures answer stable codes only — `…_TIMEOUT`, `…_TOO_MANY_REDIRECTS`,
@@ -548,7 +578,9 @@ The document (`shared/inventorySchemaExport.js`, `inventorySchemaExport()` and
   `parseItemImportDocumentWithPhotos` return `{ drafts, photoSources }` for the preview;
   `readItemImportDocument`, used by the server, refuses unresolved sources.
 - `client/src/batchPhotoSources.js` makes the slots (`sourceSlots`), decodes (`decodeSlot`) and
-  downloads (`downloadSlot`) them, and merges them into a new preview (`mergeSourceSlots`).
+  downloads (`downloadSlot`) them, and reconciles a draft's sources in a new preview
+  (`reconcileSources`); `withSourceKeys` in `shared/importPhotoSources.js` gives every source its key
+  and occurrence, and `carryPhotos` reports which previous draft each carried list came from (`from`).
 - `server/src/services/batchPhotoSourceService.js` and `server/src/routes/batchPhotoSourceRoutes.js`
   are the resolver; `readPublicUrl(url, isAllowed, { defaultPortOnly })` in
   `server/src/integrations/publicAddress.js` and the matching `PublicWebClient` option hold its port rule.
@@ -637,13 +669,18 @@ The document (`shared/inventorySchemaExport.js`, `inventorySchemaExport()` and
   Base64 totals, and unresolved sources refused by `readItemImportDocument`; Base64 decoding with safe
   names, bad encodings (a `data:` prefix, line breaks, wrong length, other alphabets), a MIME
   mismatch, non-images, and an oversized text refused before decoding; the browser's address check
-  and names; slots in order, refused and demo addresses, `mergeSourceSlots`, `decodeSlot`, and the
-  resolver request of `downloadSlot`; the default-port rule; and the resolver over a local image
+  and names; SHA-256 keys and occurrences (the same bytes under another name, the same source twice);
+  slots in order, refused and demo addresses; `reconcileSources` with an unchanged list keeping every
+  decision and changed, emptied, reordered, added, removed, duplicated, renamed, and moved sources;
+  `carryPhotos` following a draft with only removed sources; `decodeSlot` and the resolver request of
+  `downloadSlot`; the header size of every format and the browser verifier never decoding an image
+  whose header claims too many pixels; the default-port rule; and the resolver over a local image
   server with mocked DNS: a download with no cookies or credentials sent, literal and resolved
   loopback, private, link-local, ULA, IPv4-mapped, and metadata addresses and redirects to them
   refused with no connection to the refused destination, DNS rebinding, spoofed, truncated, SVG,
   HTML, oversized, and over-100-megapixel images, redirect loops, `403`, `404`, unknown hosts,
-  timeouts, the concurrency limit, and the per-window limit; and over a real server, refusals before
+  timeouts, the concurrency limit, a held verifier keeping its resolution's place until it ends, a
+  client that leaves ending the download with nothing decoded, and the per-window limit; and over a real server, refusals before
   any connection, the viewer's `403` and the anonymous `401`, unresolved sources refused by the batch
   API as JSON and multipart with nothing written, and a resolved photo kept over a restart.
 - `test/e2e/batch-photo-sources.spec.js` — Base64 decoded at once, web addresses waiting with their
@@ -651,7 +688,10 @@ The document (`shared/inventorySchemaExport.js`, `inventorySchemaExport()` and
   retried and replaced by a local file, Make cover, one multipart create with the stored local bytes;
   bad Base64, a MIME mismatch, a refused scheme, and an invalid document, with Create freed by
   removing them; a download cancelled by Edit JSON and by removing its slot, and a new preview that
-  keeps the loaded photo without asking again; and a 390 px phone without sideways scrolling and with
+  keeps the loaded photo without asking again; a changed source list asking about stale photos,
+  reusing a loaded source, taking a new cover, and creating the right bytes in order; a draft over 10
+  photos after a new preview blocking Create; a held browser decoder whose late result never settles
+  a new preview and creates no object URL after Cancel; Edit JSON stopping a bulk load; and a 390 px phone without sideways scrolling and with
   44 px controls. `test/e2e/demo.spec.js` decodes a Base64 photo in the demo and shows the demo
   message for an address, without any request.
 - `test/inventory-schema-export.test.js` — the envelope, versions, timestamp, and rules; every field

@@ -31,16 +31,6 @@ const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const isPlainObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const refuse = (code, params = {}) => new AppError(code, params, 400);
 
-// A cheap, stable fingerprint of a long text (FNV-1a), so two sources can be compared without keeping copies.
-function fingerprint(text) {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16);
-}
-
 const blank = value => value === undefined || value === null || value === '';
 
 function readSource(entry, params) {
@@ -71,13 +61,14 @@ function readSource(entry, params) {
     throw refuse('IMPORT_PHOTO_FILENAME_TOO_LONG', { ...params, max: MAX_PHOTO_FILENAME_LENGTH });
   }
   const { base64, mimeType } = entry;
-  return { kind: 'base64', base64, mimeType, filename, key: `base64:${mimeType}:${base64.length}:${fingerprint(base64)}` };
+  // The key of Base64 content is its SHA-256, computed by withSourceKeys() before the preview uses it.
+  return { kind: 'base64', base64, mimeType, filename, key: null };
 }
 
 /*
   The image sources of one item (1-based `position`), in their order. Absent, `null`, and `[]` mean
-  none. Returns [{ kind: 'url', url, key } | { kind: 'base64', base64, mimeType, filename, key }];
-  `key` identifies the source when the same document is previewed again.
+  none. Returns [{ kind: 'url', url, key } | { kind: 'base64', base64, mimeType, filename, key: null }];
+  withSourceKeys() completes the keys.
 */
 export function readPhotoSources(value, position) {
   if (value === undefined || value === null) return [];
@@ -96,6 +87,33 @@ export function checkPhotoSourceTotals(sourcesByItem) {
   if (encoded > MAX_PHOTO_BASE64_TOTAL_LENGTH) {
     throw refuse('IMPORT_PHOTOS_BASE64_TOTAL_TOO_LARGE', { max: MAX_BATCH_PHOTO_TOTAL_BYTES / MEGABYTE });
   }
+}
+
+const sha256 = async text => {
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', new globalThis.TextEncoder().encode(text)));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+};
+
+/*
+  Completes the identity of every source of a read document, item by item (`sourcesByItem` as
+  readItemImportDocumentWithPhotos returns it), so a new preview can tell exactly which source is which:
+  - `key` is the content: the exact address, or the MIME type, file name, and SHA-256 of the Base64
+    text, so equal keys mean the same bytes under the same name;
+  - `occurrence` is that key and its count among the item's earlier sources with the same key, so the
+    same image listed twice in one item is two sources, and the order of an item's list is its order.
+  Returns new source objects; the input is not changed.
+*/
+export async function withSourceKeys(sourcesByItem) {
+  return Promise.all(sourcesByItem.map(async sources => {
+    const seen = new Map();
+    const keyed = await Promise.all(sources.map(async source => (source.kind === 'url' ? source
+      : { ...source, key: `base64:${source.mimeType}:${JSON.stringify(source.filename)}:${await sha256(source.base64)}` })));
+    return keyed.map(source => {
+      const count = seen.get(source.key) ?? 0;
+      seen.set(source.key, count + 1);
+      return { ...source, occurrence: `${source.key}#${count}` };
+    });
+  }));
 }
 
 /*

@@ -8,9 +8,12 @@ import { AppError } from '../../shared/appError.js';
   The image sources of an import document in the Batch Add preview. A source is a photo slot in its
   draft's ordered photo list, so it keeps its place (the first photo is the cover) and can be moved,
   made the cover, replaced with a local file, or removed like any photo. A slot has no file until it
-  is resolved: { key, file: null, url: null, name, source, sourceKey, status, error }, where `status`
-  is 'pending' (a web address waiting for the user's Load images), 'loading', or 'error'. Once
-  resolved it becomes an ordinary photo ({ key, file, url }) that remembers its `sourceKey`.
+  is resolved: { key, file: null, url: null, name, source, occurrence, status, job, error }, where
+  `status` is 'pending' (a web address waiting for the user's Load images, or Base64 waiting for its
+  decoder), 'loading', or 'error', and `job` names the decode or download that may settle it. Once
+  resolved it becomes an ordinary photo ({ key, file, url }) that remembers its `occurrence`: which
+  source of its item's list it stands for (withSourceKeys). A local file chosen to replace a slot
+  stands for the same occurrence. A photo added by hand has none.
 
   Base64 bytes are decoded in the browser, with no network request; a web address is downloaded only
   through the server's resolver, and only after the user asks for it. Nothing here touches the DOM
@@ -38,7 +41,7 @@ export function sourceSlots(sources, { position, nextKey, demo = false }) {
   return sources.map((source, index) => {
     const fallback = `item-${position}-photo-${index + 1}`;
     const name = (source.kind === 'url' ? photoUrlName(source.url) : safePhotoFileName(source.filename)) ?? fallback;
-    const slot = { key: nextKey(), file: null, url: null, name, source, sourceKey: source.key, status: 'pending', error: null };
+    const slot = { key: nextKey(), file: null, url: null, name, source, occurrence: source.occurrence, status: 'pending', job: null, error: null };
     if (source.kind === 'url') {
       const refusal = photoSourceUrlError(source.url) ?? (demo ? new AppError('BATCH_PHOTO_SOURCE_DEMO_UNAVAILABLE') : null);
       if (refusal) Object.assign(slot, { status: 'error', error: refusal });
@@ -75,12 +78,47 @@ export async function downloadSlot(slot, fetchBlob, signal) {
   return new File([blob], urlPhotoFileName(slot.source.url, blob.type, slot.name), { type: blob.type });
 }
 
+const sameList = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
+
 /*
-  The photos a new preview gives a draft: the photos carried over from the previous preview, then the
-  document's sources that none of them came from, in the document's order. A source already resolved,
-  still waiting, or failed in the previous preview is therefore never added twice.
+  The photos a new preview gives a draft, from the document's new `slots` (sourceSlots) and, when the
+  draft is carried over from the previous preview, that draft's state: `previous` is
+  { sourceList, dismissed } (the occurrences its document listed and those the user removed) and
+  `carried` its photos.
+
+  - An unchanged source list keeps every decision: the carried photos, their order and cover, and
+    every removal stay exactly as they are, and no source is added.
+  - A changed list is reconciled with the document, which is authoritative: its sources come first,
+    in its order, each reusing its carried photo or slot (loaded, replaced, waiting, or failed), and
+    a source that is new to the list gets a new slot. A source the user removed stays removed while
+    the document still lists it. Photos added by hand follow, in their order.
+  - A carried source photo that the new list no longer names is never kept silently: an unresolved
+    slot is `dropped` (nothing of the user's is lost), and a loaded or replaced file is `stale`, for
+    the user to move to the unassigned photos or discard.
+
+  Returns { photos, sourceList, dismissed, stale, dropped }, where `sourceList` and `dismissed` are
+  the draft's new state; the slots that are not used are not returned and hold nothing.
 */
-export function mergeSourceSlots(carried, slots) {
-  const known = new Set(carried.map(photo => photo.sourceKey).filter(Boolean));
-  return [...carried, ...slots.filter(slot => !known.has(slot.sourceKey))];
+export function reconcileSources({ carried = [], previous = null, slots }) {
+  const sourceList = slots.map(slot => slot.occurrence);
+  if (!previous) return { photos: slots, sourceList, dismissed: [], stale: [], dropped: [] };
+  if (sameList(previous.sourceList, sourceList)) {
+    return { photos: carried, sourceList, dismissed: previous.dismissed, stale: [], dropped: [] };
+  }
+  const listed = new Set(sourceList);
+  const byOccurrence = new Map(carried.filter(photo => photo.occurrence).map(photo => [photo.occurrence, photo]));
+  const dismissed = previous.dismissed.filter(occurrence => listed.has(occurrence));
+  const removed = new Set(dismissed);
+  const sources = slots.filter(slot => !removed.has(slot.occurrence)).map(slot => byOccurrence.get(slot.occurrence) ?? slot);
+  const gone = carried.filter(photo => photo.occurrence && !listed.has(photo.occurrence));
+  return {
+    photos: [...sources, ...carried.filter(photo => !photo.occurrence)],
+    sourceList,
+    dismissed,
+    stale: gone.filter(photo => !isSlot(photo)),
+    dropped: gone.filter(isSlot)
+  };
 }
+
+// A photo that leaves its draft (to the tray or another draft) no longer stands for that draft's source.
+export const detachedPhoto = ({ occurrence: _occurrence, ...photo }) => photo;

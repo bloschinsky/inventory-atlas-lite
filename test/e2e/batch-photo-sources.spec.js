@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
 import { expect, test } from './fixtures.js';
 import { createCategory, unique } from './helpers.js';
 
@@ -13,6 +14,9 @@ import { createCategory, unique } from './helpers.js';
 const png = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/sample-photo.png'));
 const pngBase64 = png.toString('base64');
 const image = name => ({ name, mimeType: 'image/png', buffer: png });
+// Other bytes than the sample, so a stored photo can be told apart by its content.
+const other = await sharp({ create: { width: 12, height: 9, channels: 3, background: '#36c' } }).png().toBuffer();
+const otherBase64 = other.toString('base64');
 const RESOLVER = '**/api/items/batch/photo-source';
 
 async function openBatch(page, categoryName, items) {
@@ -181,6 +185,157 @@ test('a running download stops when its source is removed or the JSON is edited,
   await expect(photoImages(dialog, 1)).toHaveCount(1);
   await expect(dialog.getByRole('button', { name: 'Create 1 Item' })).toBeEnabled();
   expect(resolver.requests).toEqual([kept, slow, slow]);
+});
+
+test('a changed source list follows the document, asks about stale photos, and creates the right bytes in its order', async ({ page, request }) => {
+  const categoryName = unique('Source Changes');
+  const category = await createCategory(request, categoryName);
+  const name = unique('Rangefinder');
+  const [a, b, c] = ['a', 'b', 'c'].map(letter => `https://cdn.example.com/${letter}.png`);
+  const resolver = await interceptResolver(page, { images: [a, b, c] });
+  const json = photos => JSON.stringify({ version: 1, category: categoryName, items: [{ name, photos }] });
+  const dialog = await openBatch(page, categoryName, [{ name, photos: [{ url: a }, { url: b }] }]);
+  await dialog.getByRole('button', { name: 'Load 2 images' }).click();
+  await expect(photoImages(dialog, 1)).toHaveCount(2);
+
+  // A and B loaded, then the array becomes [C]: the loaded photos are not kept on the item without asking.
+  await dialog.getByRole('button', { name: 'Edit JSON' }).click();
+  await dialog.getByLabel('Item import JSON').fill(json([{ url: c }]));
+  await dialog.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(dialog.getByText('2 photos came from image sources that the JSON no longer lists for their item.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Keep them as unassigned photos and preview' }).click();
+  await expect(photoList(dialog, 1).getByRole('listitem')).toHaveCount(1);
+  await expect(draft(dialog, 1)).toContainText('Not loaded yet. It will be downloaded from cdn.example.com.');
+  await dialog.getByRole('button', { name: 'Discard 2 unassigned photos' }).click();
+  await dialog.getByRole('button', { name: 'Load image c' }).click();
+  await expect(photoImages(dialog, 1)).toHaveAttribute('alt', 'c.png');
+
+  // A new first source becomes the cover; the loaded C is reused, not downloaded again.
+  await dialog.getByRole('button', { name: 'Edit JSON' }).click();
+  await dialog.getByLabel('Item import JSON').fill(json([{ base64: otherBase64, mimeType: 'image/png', filename: 'first.png' }, { url: c }]));
+  await dialog.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(photoImages(dialog, 1)).toHaveCount(2);
+  await expect(photoImages(dialog, 1).first()).toHaveAttribute('alt', 'first.png');
+  expect(resolver.requests.filter(url => url === c)).toHaveLength(1);
+
+  await dialog.getByRole('button', { name: 'Create 1 Item' }).click();
+  await expect(page.getByText(`Created 1 item in ${categoryName}.`)).toBeVisible();
+  const [item] = (await (await request.get(`/api/items?categoryId=${category.id}&pageSize=10`)).json()).items;
+  const photos = (await (await request.get(`/api/items/${item.uuid}`)).json()).photos;
+  expect(photos.map(photo => photo.filename)).toEqual(['first.png', 'c.png']);
+  const bytes = async photo => Buffer.from(await (await request.get(`/api/photos/${photo.id}`)).body());
+  expect(await bytes(photos[0])).toEqual(other);
+  expect(await bytes(photos[1])).toEqual(png);
+});
+
+test('a draft over the photo limit after a new preview keeps everything visible and Create waits', async ({ page, request }) => {
+  const categoryName = unique('Source Limits');
+  await createCategory(request, categoryName);
+  const name = unique('Enlarger');
+  const source = filename => ({ base64: pngBase64, mimeType: 'image/png', filename });
+  const dialog = await openBatch(page, categoryName, [{ name, photos: [source('doc-1.png')] }]);
+  await expect(photoImages(dialog, 1)).toHaveCount(1);
+  await draft(dialog, 1).getByLabel('Add photos to proposed item 1').setInputFiles(Array.from({ length: 9 }, (_, index) => image(`local-${index}.png`)));
+  await expect(photoImages(dialog, 1)).toHaveCount(10);
+
+  // The document now lists a second source: 11 photos, more than the server takes for one item.
+  await dialog.getByRole('button', { name: 'Edit JSON' }).click();
+  await dialog.getByLabel('Item import JSON').fill(JSON.stringify({ version: 1, category: categoryName, items: [{ name, photos: [source('doc-1.png'), source('doc-2.png')] }] }));
+  await dialog.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(photoImages(dialog, 1)).toHaveCount(11);
+  await expect(draft(dialog, 1).getByRole('alert')).toHaveText('Item 1 can have at most 10 photos.');
+  await expect(dialog.getByText('An item has more than 10 photos: remove or unassign some first.')).toBeVisible();
+  const create = dialog.getByRole('button', { name: 'Create 1 Item' });
+  await expect(create).toBeDisabled();
+  // No photo can be added to a full draft, and removing one frees Create.
+  await draft(dialog, 1).getByRole('button', { name: 'Remove photo local-8.png' }).click();
+  await expect(draft(dialog, 1).getByRole('alert')).toBeHidden();
+  await expect(create).toBeEnabled();
+});
+
+test.describe('with a held image decoder', () => {
+  /*
+    The browser's decoder waits until the test releases it, and every object URL is counted, so a
+    decode that ends after its preview was left or the dialog closed is seen to create nothing.
+  */
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      const create = URL.createObjectURL.bind(URL);
+      const revoke = URL.revokeObjectURL.bind(URL);
+      const decode = window.createImageBitmap.bind(window);
+      Object.assign(window, { liveUrls: new Set(), decodes: 0 });
+      URL.createObjectURL = blob => {
+        const url = create(blob);
+        window.liveUrls.add(url);
+        return url;
+      };
+      URL.revokeObjectURL = url => {
+        window.liveUrls.delete(url);
+        revoke(url);
+      };
+      let release;
+      let gate = new Promise(resolve => { release = resolve; });
+      window.releaseDecoder = () => release();
+      window.holdDecoder = () => { gate = new Promise(resolve => { release = resolve; }); };
+      window.createImageBitmap = async (...args) => {
+        window.decodes += 1;
+        await gate;
+        return decode(...args);
+      };
+    });
+  });
+  const live = page => page.evaluate(() => window.liveUrls.size);
+  const decodes = page => page.evaluate(() => window.decodes);
+
+  test('a decode of a left preview never settles the new one, and a closed dialog creates nothing', async ({ page, request }) => {
+    const categoryName = unique('Held Decoder');
+    await createCategory(request, categoryName);
+    const name = unique('Slide');
+    const dialog = await openBatch(page, categoryName, [{ name, photos: [{ base64: pngBase64, mimeType: 'image/png', filename: 'slide.png' }] }]);
+    await expect(draft(dialog, 1)).toContainText('Reading the image…');
+    await expect.poll(() => decodes(page)).toBe(1);
+    const before = await live(page);
+
+    // The same document again: the first decode is left behind, a new one starts, and only one photo is made.
+    await dialog.getByRole('button', { name: 'Edit JSON' }).click();
+    await dialog.getByRole('button', { name: 'Preview', exact: true }).click();
+    await expect.poll(() => decodes(page)).toBe(2);
+    await page.evaluate(() => window.releaseDecoder());
+    await expect(photoImages(dialog, 1)).toHaveCount(1);
+    await expect(photoImages(dialog, 1)).toHaveAttribute('alt', 'slide.png');
+    await expect.poll(() => live(page)).toBe(before + 1);
+
+    // A decode that ends after Cancel adds no photo and keeps no object URL.
+    await page.evaluate(() => window.holdDecoder());
+    await dialog.getByRole('button', { name: 'Edit JSON' }).click();
+    await dialog.getByLabel('Item import JSON').fill(JSON.stringify({ version: 1, category: categoryName, items: [{ name,
+      photos: [{ base64: pngBase64, mimeType: 'image/png', filename: 'slide.png' }, { base64: pngBase64, mimeType: 'image/png', filename: 'late.png' }] }] }));
+    await dialog.getByRole('button', { name: 'Preview', exact: true }).click();
+    await expect.poll(() => decodes(page)).toBe(3);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await page.evaluate(() => window.releaseDecoder());
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 200)));
+    expect(await live(page)).toBe(before);
+  });
+});
+
+test('Edit JSON stops a bulk load, so the next preview downloads nothing until it is asked to', async ({ page, request }) => {
+  const categoryName = unique('Bulk Cancel');
+  await createCategory(request, categoryName);
+  const urls = ['one', 'two', 'three'].map(name => `https://cdn.example.com/${name}.png`);
+  const resolver = await interceptResolver(page, { images: urls, held: urls });
+  const dialog = await openBatch(page, categoryName, [{ name: unique('Projector'), photos: urls.map(url => ({ url })) }]);
+  await dialog.getByRole('button', { name: 'Load 3 images' }).click();
+  // Two at a time: the third waits in the queue of this preview.
+  await expect.poll(() => resolver.requests.length).toBe(2);
+  await dialog.getByRole('button', { name: 'Edit JSON' }).click();
+  await dialog.getByRole('button', { name: 'Preview', exact: true }).click();
+  urls.forEach(resolver.release);
+  await expect(dialog.getByRole('button', { name: 'Load 3 images' })).toBeEnabled();
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)));
+  expect(resolver.requests).toHaveLength(2);
+  await expect(photoList(dialog, 1).getByText('Not loaded yet. It will be downloaded from cdn.example.com.')).toHaveCount(3);
 });
 
 test.describe('on a phone in portrait', () => {
