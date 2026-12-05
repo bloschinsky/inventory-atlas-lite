@@ -119,6 +119,15 @@ test('Batch Add from JSON creates items with their photos inside the demo', asyn
     name: 'visitor-crate.png', mimeType: 'image/png', buffer: fs.readFileSync('test/e2e/fixtures/sample-photo.png')
   });
   await expect(dialog.getByText('1 of 2 with photos, 1 photo.')).toBeVisible();
+  // Batch Photo Assignment works offline too: a file name match proposed, reviewed, and applied.
+  await dialog.getByRole('button', { name: 'Assign photos' }).click();
+  await dialog.getByLabel('Select photos for the batch').setInputFiles({
+    name: 'visitor_box.png', mimeType: 'image/png', buffer: fs.readFileSync('test/e2e/fixtures/sample-photo.png')
+  });
+  await dialog.getByRole('button', { name: 'By file name', exact: true }).click();
+  await expect(dialog.getByRole('region', { name: 'Proposed assignment' })).toContainText('visitor_box.png → Item 2: Visitor box (0 photos)');
+  await dialog.getByRole('button', { name: 'Assign 1 photo' }).click();
+  await expect(dialog.getByText('2 of 2 with photos, 2 photos.')).toBeVisible();
   await dialog.getByRole('button', { name: 'Create 2 Items' }).click();
   await expect(page.getByText(`Created 2 items in ${storage}.`)).toBeVisible();
 

@@ -8,7 +8,8 @@ JSON** on the Items page, picks the category, pastes or generates an item import
 Nothing reaches the database before that explicit confirmation, and a failed batch creates no item.
 
 Photos are optional and are added per proposed item in the preview, from this device only: chosen,
-taken with the camera, dropped, or pasted. They travel with the batch in the same atomic request, so
+taken with the camera, dropped, or pasted, or many at once through **Batch Photo Assignment**,
+which assigns them by hand, by their order, or by file name after a review. They travel with the batch in the same atomic request, so
 an item and its photos are created together or not at all. The import document itself stays version
 1 and never carries photos; the feature downloads no image, accepts no Base64 data, and calls no AI
 service.
@@ -93,7 +94,9 @@ service.
   server for one item opens that item. Folded fields stay in the page (`v-show`), so edits and errors
   are never lost by folding.
 - The summary adds the photo coverage, for example `3 items in this batch. 2 of 3 with photos, 4 photos.`
-- **Remove** drops that item, and its photos, from the draft only. **Edit JSON** returns to the pasted text.
+- **Remove** drops that item from the draft only; its photos become unassigned photos of the
+  [tray](#batch-photo-assignment) and never go to another item on their own. **Edit JSON** returns
+  to the pasted text.
 - **Create N Items** counts the remaining drafts. It stays disabled while any draft is invalid or no
   draft is left. Items without photos are valid.
 - After a successful create the dialog closes, the Items list switches to the batch's category, and a
@@ -133,9 +136,10 @@ service.
   - **Confirmed by the user:** the same category and a name that is unique in both documents, but
     the entry changed. The dialog asks; **Keep photos with the same-name items and preview** moves
     them, and the user decides that it is the same physical item.
-  - **Discarded on confirmation:** a renamed, removed, or unnamed item, a name that is not unique
-    (identical duplicates included), or another category. **Discard these photos and preview**
-    discards them; they never go to another draft.
+  - **Discarded or kept unassigned on confirmation:** a renamed, removed, or unnamed item, a name
+    that is not unique (identical duplicates included), or another category. **Discard these photos
+    and preview** discards them, and **Keep them as unassigned photos and preview** moves them to the
+    tray of Batch Photo Assignment; they never go to another draft on their own.
 
   The question offers **Keep editing** too. It belongs to the JSON and category it was asked about:
   any change of the editor or the category withdraws it, and the next **Preview** asks again for the
@@ -152,6 +156,64 @@ service.
   in a new tab, and keeps **Create** disabled until *I checked the Items list: this batch was not
   created* is ticked. **Edit JSON** and a new preview keep this state until the dialog is closed. Recovery is to look for the batch's items in that list: because the batch is
   atomic, either all of them exist (close the dialog) or none does (tick the box and create again).
+
+## Batch Photo Assignment
+
+For large batches, photos can be chosen many at once and assigned without opening each card.
+**Assign photos** in the bar above the cards opens the **Batch photo assignment** panel
+(`client/src/components/BatchPhotoAssignment.vue`) between that bar and the cards. Everything happens
+in the browser; nothing is sent or written until **Create**, through the same request as above.
+
+- **Unassigned photos (the tray).** **Select photos** is a file input with `multiple` (the native
+  picker, or the photo library on a phone), and image files dropped on the tray on a desktop join it
+  too. Each photo is a row with its position, a 4 rem thumbnail, its file name, an item selector
+  (*Item 3: Lamp (1 photo)*), **Assign**, and **Remove photo**. A photo is assigned by choosing the
+  item and pressing **Assign**, so mouse, keyboard, and touch work alike and nothing needs dragging;
+  it is added after the item's photos, so an existing cover stays. **Sort by file name** puts the
+  tray in natural order (`IMG_2` before `IMG_10`); otherwise it keeps the order the files were
+  chosen in. **Discard N unassigned photos** releases every tray photo.
+- **Moving and unassigning.** Every photo row on a card has **Move to unassigned photos** (44 px,
+  like its other controls), which returns it to the end of the tray; from there it can be assigned to
+  another item. Reordering and Make cover stay on the card, with the first-photo rule. Removing a
+  draft moves its photos to the tray as well, and **Keep them as unassigned photos and preview** does
+  the same for the photos a new preview cannot match.
+- **Limits and resources.** Tray photos count toward the batch limits (100 photos and 150 MB), so
+  everything held in memory stays bounded; type and size are checked when a file is added
+  (`trayAdditionError`), and the 10-photo limit of an item when a photo is assigned to it. A file
+  already held anywhere in the dialog — the same name and size, since a phone gallery may report the
+  time of the pick as the modification time — is skipped with a notice instead of being added twice
+  (`withoutDuplicateFiles`). Removing or discarding a photo, and closing the dialog, revoke its
+  object URL.
+- **Automatic assignment.** Two explicit modes build a proposal from the current tray and drafts;
+  nothing moves until it is applied.
+  - **By photo order** (`proposeByOrder`) gives the tray photos, in their shown order, one each to the
+    drafts that have no photo, in preview order. Drafts that already have photos are skipped, so no
+    cover or attachment is replaced. Extra photos stay in the tray; drafts left over stay without a photo.
+  - **By file name** (`proposeByName`) compares the file name without its extension and the draft's
+    current name, both Unicode-normalized (NFKC), case-insensitive, and with every run of spaces,
+    underscores, hyphens, and dots read as one space: `Zenit_ET.jpg` matches *Zenit ET*. A photo is
+    proposed only for exactly one draft, and only when no other tray photo has the same normalized
+    name. A shared file name (*several photos have this file name*), a name shared by several drafts
+    (*several items have this name*), no equal name (*no item has this name*), and a draft that
+    already has 10 photos stay in the tray with their reason. There is no fuzzy or AI matching. A
+    match may go to a draft that already has photos; it is added after them.
+
+  The proposal lists every pair (*IMG_3.jpg → Item 3: Lamp (0 photos)*) and every photo that stays
+  with its reason, and counts what will be assigned, what stays, and how many items will have no
+  photo. **Assign N photos** applies it and **Cancel** drops it. The proposal is recalculated whenever
+  the tray or the drafts change, so it never applies a stale mapping. After it is applied, **Undo**
+  returns the photos it assigned, as long as they are still on those drafts, to the front of the tray.
+- **Overview.** The panel counts the unassigned photos and the items with and without photos, and
+  lists every draft compactly: its cover thumbnail (or a placeholder), *Item N: name (n photos)*, and
+  a *No photo* badge, so the covers of a long batch can be checked without opening cards.
+- **Nothing is dropped silently.** Unassigned photos are never sent. While the tray holds a photo the
+  panel stays open (its **Hide** button and **Assign photos** are unavailable), **Create** is disabled,
+  and the footer says *Assign or discard N unassigned photos first.* The tray survives folding, field
+  edits, Edit JSON and a new preview, and a failed or uncertain create; Cancel releases it with the
+  rest of the dialog. Photos stay optional: a batch with an empty tray and no photos is created as before.
+- **Phones.** The panel is one column: tray rows wrap so the selector and its buttons take their own
+  line, every control is a 44 px touch target, and the modal body never scrolls sideways.
+- **Public demo.** The panel is part of the same dialog and works offline in the demo.
 
 ## Request contract
 
@@ -246,7 +308,11 @@ service.
   computed value. It uses the same Vue-driven Bootstrap modal markup as the other dialogs, without
   Bootstrap JavaScript. `client/src/batchPhotoAssignments.js` holds its DOM-free photo rules: the
   match key and signature of a draft, `carryPhotos` for a new preview, `photoAdditionError`, and
-  `batchCreateOptions`, which builds the JSON or multipart request.
+  `batchCreateOptions`, which builds the JSON or multipart request; and for Batch Photo Assignment
+  `trayAdditionError`, `withoutDuplicateFiles`, `byFileName`, `photoNameKey`/`itemNameKey`,
+  `proposeByOrder`, and `proposeByName`. `client/src/components/BatchPhotoAssignment.vue` is the
+  panel; the dialog owns the tray and every photo, and the panel only asks it to add, assign,
+  remove, discard, sort, apply, or undo.
 - `shared/batchPhotos.js` holds the photo and pixel limits, the signature check, `readBatchPhotos`,
   and `verifyBatchPhotos`.
 - The public demo builds the same route with a stand-in of multer's `.any()` over the request's
@@ -258,8 +324,8 @@ service.
 
 ## Boundaries
 
-- Photos come only from files on this device. No image URLs, Base64 data, remote fetches, AI image
-  matching, or bulk assignment of a folder of photos to many items.
+- Photos come only from files on this device. No image URLs, Base64 data, remote fetches, ZIP
+  archives, or AI image matching; file name matching is exact after normalization.
 - Items are always created top-level; the containing item is set afterwards in the item form.
 - The document cannot create categories or custom fields, and it cannot update existing items.
 - There is no item export and no CSV import.
@@ -303,4 +369,17 @@ service.
   withdrawn by an edit of the JSON or the category, and another category's same names discarded; an
   unexpected 500 handled as uncertain, also after Edit JSON; refused files and
   the per-item limit; and a 390 px phone without sideways scrolling and with 44 px photo controls.
-- `test/e2e/demo.spec.js` — the batch with a photo in the public demo, without any server request.
+  Batch Photo Assignment: a removed draft's photo waiting in the tray, kept over a new preview, and
+  blocking Create until it is discarded; ten photos chosen at once, sorted by name, a duplicate
+  selection skipped, the order proposal reviewed, cancelled, applied, undone, and applied again,
+  the covers in the item list, folding, field edits, and hiding the panel, and ten created items each
+  with its own cover; file name matching with an existing cover kept, duplicate files, duplicate
+  items, and unmatched files left unassigned, manual assignment by keyboard, moving a photo through
+  the tray, removing one, unmatched photos kept as unassigned on a new preview and assigned again;
+  and the tray by touch on a 390 px phone.
+- `test/batch-photos.test.js` also covers the assignment rules: the order proposal for ten drafts,
+  drafts with photos skipped, more and fewer photos than drafts; file name normalization and exact,
+  duplicate-file, duplicate-item, unmatched, full-item, and unnamed cases; and the tray limits,
+  duplicate files, and the natural sort.
+- `test/e2e/demo.spec.js` — the batch with a photo, and a second one assigned by file name through
+  Batch Photo Assignment, in the public demo without any server request.

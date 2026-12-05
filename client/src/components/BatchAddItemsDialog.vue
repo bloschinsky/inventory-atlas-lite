@@ -3,18 +3,22 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import {
-  IconCamera, IconChevronDown, IconChevronLeft, IconChevronRight, IconPhotoPlus, IconReplace, IconStar, IconStarFilled, IconTrash
+  IconArrowBackUp, IconCamera, IconChevronDown, IconChevronLeft, IconChevronRight, IconPhotoPlus, IconReplace, IconStar, IconStarFilled, IconTrash
 } from '@tabler/icons-vue';
 import { ApiError, api } from '../api.js';
 import { translateError } from '../i18n/index.js';
 import { CONDITION_GRADES_BEST_FIRST } from '../conditionGrades.js';
 import ColorPicker from './ColorPicker.vue';
+import BatchPhotoAssignment from './BatchPhotoAssignment.vue';
 import {
   MAX_BATCH_ITEMS, hasDraftErrors, itemImportDocument, itemImportTemplate, parseItemImportDocument,
   reviewItemDraft
 } from '../../../shared/itemImport.js';
 import { BATCH_PHOTO_TYPES, MAX_BATCH_PHOTO_TOTAL_BYTES, MAX_PHOTOS_PER_BATCH_ITEM } from '../../../shared/batchPhotos.js';
-import { batchCreateOptions, carryPhotos, draftMatchKey, draftSignature, photoAdditionError } from '../batchPhotoAssignments.js';
+import { AppError } from '../../../shared/appError.js';
+import {
+  batchCreateOptions, byFileName, carryPhotos, draftMatchKey, draftSignature, photoAdditionError, trayAdditionError, withoutDuplicateFiles
+} from '../batchPhotoAssignments.js';
 
 const props = defineProps({
   categories: { type: Array, required: true },
@@ -47,6 +51,16 @@ const uncertain = ref(false);
 const checkedList = ref(false);
 const dragTarget = ref(null);
 const editor = ref(null);
+/*
+  Batch Photo Assignment: `tray` holds the photos chosen for the batch but not assigned to a draft,
+  as { key, file, url } like a draft's photos, in their shown order. They are never sent: Create waits
+  until each one is assigned or discarded. The panel is shown on request and whenever the tray holds a photo.
+*/
+const tray = ref([]);
+const trayError = ref('');
+const trayNotice = ref('');
+const assignOpen = ref(false);
+const showAssignment = computed(() => assignOpen.value || tray.value.length > 0);
 let nextId = 0;
 
 const category = computed(() => props.categories.find(c => c.id === categoryId.value) || null);
@@ -69,6 +83,8 @@ const review = entry => reviews.value.get(entry.id);
 const invalid = entry => hasDraftErrors(review(entry));
 const invalidCount = computed(() => (entries.value ?? []).filter(invalid).length);
 const allPhotos = computed(() => (entries.value ?? []).flatMap(entry => entry.photos));
+// Every file the dialog holds, assigned or not: the batch limits bound all of them.
+const heldFiles = computed(() => [...allPhotos.value, ...tray.value].map(photo => photo.file));
 const summary = computed(() => {
   const count = t('batchItems.count', entries.value.length);
   if (!invalidCount.value) return t('batchItems.summary', { count });
@@ -81,6 +97,8 @@ const photoSummary = computed(() => t('batchItems.photoCoverage', {
 }));
 
 const releasePhotos = list => list.forEach(entry => entry.photos.forEach(photo => URL.revokeObjectURL(photo.url)));
+// Photos that are not discarded on purpose go back to the tray, where they wait for a decision.
+const toTray = list => { tray.value = [...tray.value, ...list.flatMap(entry => entry.photos)]; };
 
 // A valid draft starts folded so a long batch can be checked quickly; a draft that needs attention starts open.
 // Its identity for a later preview is what the document said, taken before any edit in the preview.
@@ -120,14 +138,19 @@ function preview() {
   if (lost.length || byName.length) pendingPreview.value = { next, assigned, byName, lost };
   else showPreview(next, assigned);
 }
-// `keep` moves the photos of changed items to the draft with the same name; everything else listed is discarded.
-function confirmPreview(keep) {
+/*
+  `keep` moves the photos of changed items to the draft with the same name. Everything else listed is
+  discarded, or with `keepUnassigned` moved to the unassigned photos of the tray.
+*/
+function confirmPreview(keep, keepUnassigned = false) {
   const { next, assigned, byName, lost } = pendingPreview.value;
+  const rest = [...lost];
   for (const { index, entry } of byName) {
     if (keep) assigned[index] = entry.photos;
-    else releasePhotos([entry]);
+    else rest.push(entry);
   }
-  releasePhotos(lost);
+  if (keepUnassigned) toTray(rest);
+  else releasePhotos(rest);
   showPreview(next, assigned);
 }
 // The decision belongs to the document it was asked about: any change of the JSON or the category withdraws it.
@@ -149,9 +172,10 @@ function backToInput() {
   error.value = '';
   nextTick(() => editor.value?.focus());
 }
-// Removing a proposed item only changes this draft; nothing has been written yet.
+// Removing a proposed item only changes this draft; nothing has been written yet. Its photos are not
+// lost and never go to another draft: they become unassigned photos in the tray.
 function removeEntry(entry) {
-  releasePhotos([entry]);
+  toTray([entry]);
   entries.value = entries.value.filter(candidate => candidate !== entry);
 }
 const position = entry => entries.value.indexOf(entry) + 1;
@@ -161,11 +185,12 @@ let photoKey = 0;
 function addPhotos(entry, files) {
   const list = Array.from(files ?? []);
   if (!list.length) return;
-  const refusal = photoAdditionError(list, { current: entry.photos, batch: allPhotos.value.map(photo => photo.file), position: position(entry) });
+  const refusal = photoAdditionError(list, { current: entry.photos, batch: heldFiles.value, position: position(entry) });
   entry.photoError = refusal ? translateError(refusal) : '';
   if (refusal) return;
-  entry.photos = [...entry.photos, ...list.map(file => ({ key: `p${photoKey++}`, file, url: URL.createObjectURL(file) }))];
+  entry.photos = [...entry.photos, ...list.map(newPhoto)];
 }
+const newPhoto = file => ({ key: `p${photoKey++}`, file, url: URL.createObjectURL(file) });
 function onFileInput(entry, event) {
   addPhotos(entry, event.target.files);
   // The same file can be chosen again after it was removed.
@@ -175,12 +200,12 @@ function replacePhoto(entry, index, event) {
   const [file] = event.target.files ?? [];
   event.target.value = '';
   if (!file) return;
-  const others = allPhotos.value.filter(photo => photo !== entry.photos[index]).map(photo => photo.file);
+  const others = heldFiles.value.filter(held => held !== entry.photos[index].file);
   const refusal = photoAdditionError([file], { current: [], batch: others, position: position(entry) });
   entry.photoError = refusal ? translateError(refusal) : '';
   if (refusal) return;
   URL.revokeObjectURL(entry.photos[index].url);
-  entry.photos = entry.photos.map((photo, at) => (at === index ? { key: `p${photoKey++}`, file, url: URL.createObjectURL(file) } : photo));
+  entry.photos = entry.photos.map((photo, at) => (at === index ? newPhoto(file) : photo));
 }
 // Focus follows the moved photo, so the arrows can be pressed again from the keyboard.
 async function movePhoto(entry, index, target) {
@@ -197,6 +222,59 @@ function removePhoto(entry, index) {
   entry.photos = entry.photos.filter((_photo, at) => at !== index);
   entry.photoError = '';
 }
+// Unassign: the photo leaves the draft for the tray, from where it can go to another draft.
+function unassignPhoto(entry, index) {
+  tray.value = [...tray.value, entry.photos[index]];
+  entry.photos = entry.photos.filter((_photo, at) => at !== index);
+  entry.photoError = '';
+}
+
+// The tray's operations. Files already held anywhere in the dialog are skipped, not added twice.
+function addToTray(files) {
+  trayError.value = '';
+  trayNotice.value = '';
+  const { fresh, duplicates } = withoutDuplicateFiles(files, heldFiles.value);
+  if (duplicates.length) trayNotice.value = t('batchPhotoAssign.duplicatesSkipped', duplicates.length);
+  if (!fresh.length) return;
+  const refusal = trayAdditionError(fresh, heldFiles.value);
+  if (refusal) trayError.value = translateError(refusal);
+  else tray.value = [...tray.value, ...fresh.map(newPhoto)];
+}
+const roomFor = entry => entry.photos.length < MAX_PHOTOS_PER_BATCH_ITEM;
+// Moves one tray photo to the end of a draft's photos, so a draft that has a cover keeps it.
+function assignPhoto({ photo, entry }) {
+  trayNotice.value = '';
+  if (!roomFor(entry)) {
+    trayError.value = translateError(new AppError('BATCH_PHOTOS_TOO_MANY_FOR_ITEM', { index: position(entry), max: MAX_PHOTOS_PER_BATCH_ITEM }));
+    return;
+  }
+  trayError.value = '';
+  tray.value = tray.value.filter(candidate => candidate !== photo);
+  entry.photos = [...entry.photos, photo];
+}
+// Applies a reviewed proposal; a pair whose photo or draft is no longer where it was is skipped.
+function applyAssignment(pairs) {
+  for (const pair of pairs) {
+    if (tray.value.includes(pair.photo) && entries.value.includes(pair.entry) && roomFor(pair.entry)) assignPhoto(pair);
+  }
+}
+// Undo of the last applied proposal: photos still on the draft they were given to return to the front of the tray.
+function undoAssignment(pairs) {
+  const back = pairs.filter(({ photo, entry }) => entries.value.includes(entry) && entry.photos.includes(photo));
+  for (const { photo, entry } of back) entry.photos = entry.photos.filter(candidate => candidate !== photo);
+  tray.value = [...back.map(pair => pair.photo), ...tray.value];
+}
+function removeFromTray(photo) {
+  URL.revokeObjectURL(photo.url);
+  tray.value = tray.value.filter(candidate => candidate !== photo);
+}
+function discardTray() {
+  releasePhotos([{ photos: tray.value }]);
+  tray.value = [];
+  trayError.value = '';
+  trayNotice.value = '';
+}
+const sortTray = () => { tray.value = [...tray.value].sort(byFileName); };
 
 const hasFiles = event => Array.from(event.dataTransfer?.types ?? []).includes('Files');
 function onDragOver(entry, event) {
@@ -229,7 +307,7 @@ function onPaste(entry, event) {
 }
 
 async function create() {
-  if (saving.value) return;
+  if (saving.value || tray.value.length) return;
   saving.value = true;
   error.value = '';
   try {
@@ -277,7 +355,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.body.classList.remove('modal-open');
   document.removeEventListener('keydown', onKeydown);
-  releasePhotos([...(entries.value ?? []), ...held.value]);
+  releasePhotos([...(entries.value ?? []), ...held.value, { photos: tray.value }]);
 });
 </script>
 
@@ -346,6 +424,13 @@ onBeforeUnmount(() => {
                   @click="confirmPreview(true)"
                 >
                   {{ $t('batchItems.keepPhotosByName') }}
+                </button>
+                <button
+                  type="button"
+                  class="btn"
+                  @click="confirmPreview(false, true)"
+                >
+                  {{ $t('batchItems.unassignPhotosAndPreview') }}
                 </button>
                 <button
                   type="button"
@@ -455,6 +540,20 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="btn btn-sm"
+                  :aria-expanded="showAssignment ? 'true' : 'false'"
+                  :disabled="saving || tray.length > 0"
+                  @click="assignOpen = !assignOpen"
+                >
+                  <IconPhotoPlus
+                    :size="16"
+                    class="me-1"
+                    aria-hidden="true"
+                  />
+                  {{ $t('batchPhotoAssign.open') }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm"
                   :disabled="saving"
                   @click="setAllOpen(true)"
                 >
@@ -470,6 +569,22 @@ onBeforeUnmount(() => {
                 </button>
               </div>
             </div>
+            <BatchPhotoAssignment
+              v-if="showAssignment"
+              :entries="entries"
+              :tray="tray"
+              :disabled="saving"
+              :error="trayError"
+              :notice="trayNotice"
+              @add="addToTray"
+              @assign="assignPhoto"
+              @remove="removeFromTray"
+              @discard="discardTray"
+              @sort="sortTray"
+              @apply="applyAssignment"
+              @undo="undoAssignment"
+              @close="assignOpen = false"
+            />
             <section
               v-for="entry in entries"
               :key="entry.id"
@@ -652,6 +767,18 @@ onBeforeUnmount(() => {
                           @click="movePhoto(entry, index, index + 1)"
                         >
                           <IconChevronRight
+                            :size="18"
+                            aria-hidden="true"
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-icon app-photo-tile-action"
+                          :title="$t('batchPhotoAssign.unassign')"
+                          :aria-label="$t('batchPhotoAssign.unassignNamed', { name: photo.file.name })"
+                          @click="unassignPhoto(entry, index)"
+                        >
+                          <IconArrowBackUp
                             :size="18"
                             aria-hidden="true"
                           />
@@ -1000,10 +1127,16 @@ onBeforeUnmount(() => {
             >
               {{ $t('common.editJson') }}
             </button>
+            <span
+              v-if="tray.length"
+              id="batch-items-tray-pending"
+              class="text-warning small me-auto"
+            >{{ $t('batchPhotoAssign.resolveBeforeCreate', tray.length) }}</span>
             <button
               type="button"
               class="btn btn-primary"
-              :disabled="saving || !entries.length || invalidCount > 0 || (uncertain && !checkedList)"
+              :disabled="saving || !entries.length || invalidCount > 0 || (uncertain && !checkedList) || tray.length > 0"
+              :aria-describedby="tray.length ? 'batch-items-tray-pending' : undefined"
               @click="create"
             >
               <span

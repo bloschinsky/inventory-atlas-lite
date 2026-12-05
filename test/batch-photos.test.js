@@ -16,7 +16,10 @@ const {
   MAX_BATCH_PHOTOS, MAX_BATCH_PHOTO_PIXELS, MAX_BATCH_PHOTO_TOTAL_BYTES, MAX_PHOTOS_PER_BATCH_ITEM, detectImageType, readBatchPhotos,
   verifyBatchPhotos
 } = await import('../shared/batchPhotos.js');
-const { batchCreateOptions, carryPhotos, draftMatchKey, draftSignature, photoAdditionError } = await import('../client/src/batchPhotoAssignments.js');
+const {
+  batchCreateOptions, byFileName, carryPhotos, draftMatchKey, draftSignature, itemNameKey, photoAdditionError, photoNameKey, proposeByName,
+  proposeByOrder, trayAdditionError, withoutDuplicateFiles
+} = await import('../client/src/batchPhotoAssignments.js');
 const { applySchema } = await import('../server/src/db.js');
 const { CategoryRepository } = await import('../server/src/repositories/categoryRepository.js');
 const { CustomFieldRepository } = await import('../server/src/repositories/customFieldRepository.js');
@@ -179,6 +182,73 @@ test('the browser checks a photo before it is added to a draft', () => {
   const full = Array.from({ length: 10 }, () => file());
   assert.deepEqual(photoAdditionError([file()], { ...context, current: full }).params, { index: 2, max: 10 });
   assert.equal(photoAdditionError([file()], { ...context, batch: Array.from({ length: 100 }, () => file()) }).code, 'BATCH_PHOTOS_TOO_MANY');
+});
+
+// Batch Photo Assignment: tray photos and drafts as the dialog holds them.
+const trayPhoto = name => ({ key: name, file: { name } });
+const assignEntry = (name, photos = []) => ({ draft: { name }, photos });
+const names = list => list.map(pair => [pair.photo.file.name, pair.entry.draft.name]);
+
+test('order assignment gives the shown photos one each to the drafts without photos and never replaces a cover', () => {
+  const drafts = Array.from({ length: 10 }, (_value, index) => assignEntry(`Item ${index + 1}`));
+  const photos = Array.from({ length: 10 }, (_value, index) => trayPhoto(`IMG_${index + 1}.jpg`));
+  const all = proposeByOrder(photos, drafts);
+  assert.deepEqual(names(all.pairs), photos.map((photo, index) => [photo.file.name, `Item ${index + 1}`]));
+  assert.deepEqual([all.unmatched, all.itemsLeft], [[], []]);
+
+  // Drafts that already have photos are skipped; extra photos stay; missing photos leave drafts without one.
+  const mixed = [assignEntry('A', [trayPhoto('a.jpg')]), assignEntry('B'), assignEntry('C')];
+  const more = proposeByOrder([trayPhoto('1.jpg'), trayPhoto('2.jpg'), trayPhoto('3.jpg')], mixed);
+  assert.deepEqual(names(more.pairs), [['1.jpg', 'B'], ['2.jpg', 'C']]);
+  assert.deepEqual(more.unmatched.map(row => [row.photo.file.name, row.reason]), [['3.jpg', 'noItemLeft']]);
+  const fewer = proposeByOrder([trayPhoto('1.jpg')], mixed);
+  assert.deepEqual(names(fewer.pairs), [['1.jpg', 'B']]);
+  assert.deepEqual(fewer.itemsLeft.map(entry => entry.draft.name), ['C']);
+  // Proposing changes nothing.
+  assert.equal(mixed[1].photos.length, 0);
+});
+
+test('file name assignment takes only exact, unambiguous normalized matches and never guesses', () => {
+  assert.equal(photoNameKey('Zenit_ET.JPG'), 'zenit et');
+  assert.equal(photoNameKey('zenit-et .png'), 'zenit et');
+  assert.equal(itemNameKey('  Zenit   ET '), 'zenit et');
+  assert.equal(photoNameKey('Київ-88.jpeg'), itemNameKey('КИЇВ 88'));
+  assert.equal(photoNameKey('archive.tar.gz'), 'archive tar');
+
+  const full = assignEntry('Full', Array.from({ length: 10 }, (_value, index) => trayPhoto(`f${index}.jpg`)));
+  const drafts = [assignEntry('Zenit ET', [trayPhoto('old.jpg')]), assignEntry('Lamp'), assignEntry('Lamp'), assignEntry('Kiev 88'), full, assignEntry('Smena')];
+  const photos = ['zenit_et.jpg', 'lamp.jpg', 'kiev-88.png', 'Kiev 88.jpg', 'full.png', 'unknown.gif', 'Smena 8M.jpg'].map(trayPhoto);
+  const result = proposeByName(photos, drafts);
+  // A match is added after the existing photos, so the cover of Zenit ET stays.
+  assert.deepEqual(names(result.pairs), [['zenit_et.jpg', 'Zenit ET']]);
+  assert.deepEqual(result.unmatched.map(row => [row.photo.file.name, row.reason]), [
+    ['lamp.jpg', 'duplicateItems'],
+    ['kiev-88.png', 'duplicateFiles'],
+    ['Kiev 88.jpg', 'duplicateFiles'],
+    ['full.png', 'itemFull'],
+    ['unknown.gif', 'noMatch'],
+    ['Smena 8M.jpg', 'noMatch']
+  ]);
+  assert.deepEqual(result.itemsLeft.map(entry => entry.draft.name), ['Lamp', 'Lamp', 'Kiev 88', 'Smena']);
+  // An unnamed draft never matches a file whose name normalizes to nothing.
+  assert.deepEqual(proposeByName([trayPhoto('.jpg')], [assignEntry('')]).unmatched.map(row => row.reason), ['noMatch']);
+});
+
+test('the tray refuses unsupported files, keeps the batch limits, skips files it already holds, and sorts naturally', () => {
+  const file = (name, size = 10, type = 'image/png', lastModified = 1) => ({ name, size, type, lastModified });
+  // Eleven photos fit the tray: the per-item limit applies only when one is assigned.
+  assert.equal(trayAdditionError(Array.from({ length: 11 }, (_value, index) => file(`${index}.png`)), []), null);
+  assert.equal(trayAdditionError([file('a.svg', 10, 'image/svg+xml')], []).code, 'UNSUPPORTED_IMAGE_TYPE');
+  assert.equal(trayAdditionError([file('a.png', 16 * 1024 * 1024)], []).code, 'UPLOAD_FILE_TOO_LARGE');
+  assert.equal(trayAdditionError([file('a.png')], Array.from({ length: MAX_BATCH_PHOTOS }, () => file('x.png'))).code, 'BATCH_PHOTOS_TOO_MANY');
+
+  const held = [file('a.png')];
+  const { fresh, duplicates } = withoutDuplicateFiles([file('a.png', 10, 'image/png', 2), file('a.png', 11), file('b.png'), file('b.png')], held);
+  assert.deepEqual(fresh, [file('a.png', 11), file('b.png')]);
+  assert.equal(duplicates.length, 2);
+
+  const sorted = ['IMG_10.jpg', 'img_2.jpg', 'IMG_1.jpg'].map(trayPhoto).sort(byFileName).map(photo => photo.file.name);
+  assert.deepEqual(sorted, ['IMG_1.jpg', 'img_2.jpg', 'IMG_10.jpg']);
 });
 
 test('the create request stays JSON without photos and becomes one multipart request with them', async () => {
