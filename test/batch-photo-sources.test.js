@@ -26,7 +26,7 @@ const { verifyImageInBrowser } = await import('../client/src/demo/imageVerifier.
 const { carryPhotos, draftMatchKey, draftSignature } = await import('../client/src/batchPhotoAssignments.js');
 const { parseItemImportDocument, parseItemImportDocumentWithPhotos, readItemImportDocument, readItemImportDocumentWithPhotos } =
   await import('../shared/itemImport.js');
-const { canLoad, decodeSlot, detachedPhoto, downloadSlot, reconcileSources, sourceHost, sourceSlots } = await import('../client/src/batchPhotoSources.js');
+const { canLoad, decodeSlot, decoderBusy, detachedPhoto, downloadSlot, reconcileSources, sourceHost, sourceSlots, useDecoder } = await import('../client/src/batchPhotoSources.js');
 const { PublicWebClient } = await import('../server/src/integrations/publicWebClient.js');
 const { readPublicUrl } = await import('../server/src/integrations/publicAddress.js');
 const { verifyImage } = await import('../server/src/integrations/imageVerifier.js');
@@ -632,4 +632,22 @@ test('over HTTP: the resolver refuses unsafe addresses, needs items:write, and t
   } finally {
     if (server) await stopServer(server.child);
   }
+});
+
+test('the browser decoder is admitted one decode at a time for the whole page, until the decode really ends', async () => {
+  assert.equal(decoderBusy(), null);
+  let finish;
+  const first = useDecoder(() => new Promise(resolve => { finish = resolve; }));
+  // Whoever asks next, from any preview or dialog, waits for the running decode; admitting two is refused.
+  const busy = decoderBusy();
+  assert.ok(busy);
+  assert.throws(() => useDecoder(() => Promise.resolve()), /busy/);
+  finish('file');
+  assert.equal(await first, 'file');
+  await busy;
+  assert.equal(decoderBusy(), null);
+  // A failed decode frees the decoder too, and its failure reaches the caller.
+  await assert.rejects(useDecoder(() => Promise.reject(new Error('bad'))), /bad/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(decoderBusy(), null);
 });

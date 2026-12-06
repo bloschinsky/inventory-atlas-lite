@@ -275,9 +275,11 @@ optional property kept the document at version 1, and documents without it read 
   the bulk loading queue (their slots wait again); a new preview starts its own decoding. Every decode
   or download settles only the slot it started on, while that slot still waits for it in the same
   preview: a late result for a slot that was moved on, replaced, removed, left behind by Edit JSON, or
-  closed with the dialog is dropped without creating a preview. The browser decoder is shared by every
-  preview and decodes one image at a time: a decode of a left preview keeps it until that decode has
-  really ended, so a new preview never decodes alongside it, and at most one bitmap is held. While the tray compares a selection
+  closed with the dialog is dropped without creating a preview. The browser decoder is shared by the whole
+  page and decodes one image at a time (`decoderBusy` and `useDecoder` in
+  `client/src/batchPhotoSources.js`): a decode of a left preview, or of a dialog that was closed and
+  opened again, keeps it until that decode has really ended, so no preview decodes alongside it, and
+  at most one bitmap is held. While the tray compares a selection
   with the held photos, a result that arrives waits until the comparison has ended and is checked
   again, so the comparison never decides against photos that changed meanwhile.
 - **Public demo.** Base64 sources work offline. Web addresses show *Images from web addresses
@@ -682,7 +684,8 @@ The document (`shared/inventorySchemaExport.js`, `inventorySchemaExport()` and
   and names; SHA-256 keys and occurrences (the same bytes under another name, the same source twice);
   slots in order, refused and demo addresses; `reconcileSources` with an unchanged list keeping every
   decision and changed, emptied, reordered, added, removed, duplicated, renamed, and moved sources;
-  `carryPhotos` following a draft with only removed sources; `decodeSlot` and the resolver request of
+  `carryPhotos` following a draft with only removed sources; the page-wide decoder admitting one decode
+  until it settles or fails; `decodeSlot` and the resolver request of
   `downloadSlot`; the header size of every format and the browser verifier never decoding an image
   whose header claims too many pixels; the default-port rule; and the resolver over a local image
   server with mocked DNS: a download with no cookies or credentials sent, literal and resolved
@@ -702,7 +705,7 @@ The document (`shared/inventorySchemaExport.js`, `inventorySchemaExport()` and
   reusing a loaded source, taking a new cover, and creating the right bytes in order; a draft over 10
   photos after a new preview blocking Create; a held browser decoder whose late result never settles
   a new preview, keeps the decoder until it ends (never two decodes at once), and creates no object
-  URL after Cancel; a decoded source waiting while the tray compares a selection (a held file read);
+  URL after Cancel, while a dialog reopened at once waits for it and settles only its own source; a decoded source waiting while the tray compares a selection (a held file read);
   three Preview clicks preparing once with a busy button, and Cancel stopping the preparation after its
   first piece; Base64 preview, re-preview, and create with no `crypto.subtle`; Edit JSON stopping a bulk load; and a 390 px phone without sideways scrolling and with
   44 px controls. `test/e2e/demo.spec.js` decodes a Base64 photo in the demo and shows the demo

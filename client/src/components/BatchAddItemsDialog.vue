@@ -25,7 +25,7 @@ import {
   batchCreateOptions, byFileName, carryPhotos, draftMatchKey, draftSignature, photoAdditionError, trayAdditionError, withoutDuplicateFiles
 } from '../batchPhotoAssignments.js';
 import {
-  canLoad, decodeSlot, detachedPhoto, downloadSlot, isSlot, reconcileSources, sourceHost, sourceSlots
+  canLoad, decodeSlot, decoderBusy, detachedPhoto, downloadSlot, isSlot, reconcileSources, sourceHost, sourceSlots, useDecoder
 } from '../batchPhotoSources.js';
 import { verifyImageInBrowser } from '../demo/imageVerifier.js';
 
@@ -388,24 +388,20 @@ const sourceError = failure => (failure?.code ? { code: failure.code, params: fa
 
 /*
   Base64 sources are decoded in this browser when the preview opens, one at a time so the page stays
-  responsive and at most one bitmap is held. The decoder is shared by every preview: a decode whose
-  preview was left keeps it until that decode really ends, and only then may the next one start.
+  responsive and at most one bitmap is held. The decoder is shared by the whole page (decoderBusy,
+  useDecoder): a decode whose preview was left, or whose dialog was closed, keeps it until that decode
+  really ends, and only then may the next one start. After waiting, the slot is chosen again.
 */
-let decoding = null;
 async function decodeSources() {
   const run = generation;
   const current = () => run === generation && !unmounted;
   while (current()) {
-    while (decoding) await decoding;
+    await yieldToPage();
+    while (decoderBusy()) await decoderBusy();
     const slot = current() ? nextBase64() : null;
     if (!slot) return;
     const job = startJob(slot.key);
-    await yieldToPage();
-    if (!ownSlot(slot.key, job)) continue;
-    const work = decodeSlot(slot, verifyImageInBrowser);
-    const ended = work.then(() => {}, () => {});
-    decoding = ended;
-    ended.then(() => { if (decoding === ended) decoding = null; });
+    const work = useDecoder(() => decodeSlot(slot, verifyImageInBrowser));
     try {
       await resolveSlot(slot.key, job, await work);
     } catch (failure) {

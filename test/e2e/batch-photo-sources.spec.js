@@ -305,7 +305,7 @@ test.describe('with a held image decoder', () => {
   const maxInFlight = page => page.evaluate(() => window.maxInFlight);
   const settle = page => page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)));
 
-  test('a decode of a left preview keeps the decoder, never settles the new one, and a closed dialog creates nothing', async ({ page, request }) => {
+  test('a decode of a left preview or a closed dialog keeps the decoder and never settles anything later', async ({ page, request }) => {
     const categoryName = unique('Held Decoder');
     await createCategory(request, categoryName);
     const name = unique('Slide');
@@ -338,10 +338,24 @@ test.describe('with a held image decoder', () => {
     await expect.poll(() => decodes(page)).toBe(3);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog).toBeHidden();
-    await page.evaluate(() => window.releaseDecoder());
-    await settle(page);
     expect(await live(page)).toBe(before);
+
+    // Reopened at once, with the closed dialog's decode still held: the new preview waits for the decoder.
+    await page.getByRole('button', { name: 'More ways to add an item' }).click();
+    await page.getByRole('button', { name: 'Batch Add from JSON' }).click();
+    await dialog.getByLabel('Item import JSON').fill(JSON.stringify({ version: 1, category: categoryName, items: [{ name,
+      photos: [{ base64: otherBase64, mimeType: 'image/png', filename: 'reopened.png' }] }] }));
+    await dialog.getByRole('button', { name: 'Preview', exact: true }).click();
+    await expect(draft(dialog, 1)).toContainText('Reading the image…');
+    await settle(page);
     expect(await decodes(page)).toBe(3);
+    // Released, the closed dialog's decode ends unused and starts nothing; only the new source settles.
+    await page.evaluate(() => window.releaseDecoder());
+    await expect(photoImages(dialog, 1)).toHaveCount(1);
+    await expect(photoImages(dialog, 1)).toHaveAttribute('alt', 'reopened.png');
+    await settle(page);
+    expect(await decodes(page)).toBe(4);
+    expect(await live(page)).toBe(before + 1);
     expect(await maxInFlight(page)).toBe(1);
   });
 

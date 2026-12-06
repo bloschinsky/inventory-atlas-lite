@@ -68,6 +68,29 @@ export async function decodeSlot(slot, verify) {
 }
 
 /*
+  The browser's decoder is admitted one image at a time for the whole page, not per dialog: a decode
+  cannot be cancelled, so one left behind by an Edit JSON, a new preview, or a closed and reopened
+  dialog keeps the decoder until it has really ended. `decoderBusy()` is the end of the running decode,
+  or null when none runs; `useDecoder(start)` must follow a null answer synchronously (no await in
+  between) and holds the decoder until the promise `start()` returns has settled.
+*/
+let decoding = null;
+export const decoderBusy = () => decoding;
+export function useDecoder(start) {
+  if (decoding) throw new Error('The image decoder is busy.');
+  let work;
+  try {
+    work = Promise.resolve(start());
+  } catch (failure) {
+    work = Promise.reject(failure);
+  }
+  const ended = work.then(() => {}, () => {});
+  decoding = ended;
+  ended.then(() => { if (decoding === ended) decoding = null; });
+  return work;
+}
+
+/*
   The local File of a web address slot, downloaded by the server's resolver. `fetchBlob(url, options)`
   is apiBlob; `signal` cancels the request when the slot is removed or the dialog closes.
 */
