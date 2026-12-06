@@ -255,15 +255,17 @@ test('a draft over the photo limit after a new preview keeps everything visible 
 
 test.describe('with a held image decoder', () => {
   /*
-    The browser's decoder waits until the test releases it, and every object URL is counted, so a
-    decode that ends after its preview was left or the dialog closed is seen to create nothing.
+    The browser's decoder waits until the test releases it, the decodes in flight are counted, and
+    every object URL is counted, so a decode that ends after its preview was left or the dialog closed
+    is seen to create nothing. File reads (the tray's byte comparison) can be held too.
   */
   test.beforeEach(async ({ page }) => {
     await page.addInitScript(() => {
       const create = URL.createObjectURL.bind(URL);
       const revoke = URL.revokeObjectURL.bind(URL);
       const decode = window.createImageBitmap.bind(window);
-      Object.assign(window, { liveUrls: new Set(), decodes: 0 });
+      const read = Blob.prototype.arrayBuffer;
+      Object.assign(window, { liveUrls: new Set(), decodes: 0, inFlight: 0, maxInFlight: 0 });
       URL.createObjectURL = blob => {
         const url = create(blob);
         window.liveUrls.add(url);
@@ -279,15 +281,31 @@ test.describe('with a held image decoder', () => {
       window.holdDecoder = () => { gate = new Promise(resolve => { release = resolve; }); };
       window.createImageBitmap = async (...args) => {
         window.decodes += 1;
-        await gate;
-        return decode(...args);
+        window.inFlight += 1;
+        window.maxInFlight = Math.max(window.maxInFlight, window.inFlight);
+        try {
+          await gate;
+          return await decode(...args);
+        } finally {
+          window.inFlight -= 1;
+        }
+      };
+      let releaseReads;
+      let reads = Promise.resolve();
+      window.holdReads = () => { reads = new Promise(resolve => { releaseReads = resolve; }); };
+      window.releaseReads = () => releaseReads();
+      Blob.prototype.arrayBuffer = async function arrayBuffer() {
+        await reads;
+        return read.call(this);
       };
     });
   });
   const live = page => page.evaluate(() => window.liveUrls.size);
   const decodes = page => page.evaluate(() => window.decodes);
+  const maxInFlight = page => page.evaluate(() => window.maxInFlight);
+  const settle = page => page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)));
 
-  test('a decode of a left preview never settles the new one, and a closed dialog creates nothing', async ({ page, request }) => {
+  test('a decode of a left preview keeps the decoder, never settles the new one, and a closed dialog creates nothing', async ({ page, request }) => {
     const categoryName = unique('Held Decoder');
     await createCategory(request, categoryName);
     const name = unique('Slide');
@@ -296,27 +314,159 @@ test.describe('with a held image decoder', () => {
     await expect.poll(() => decodes(page)).toBe(1);
     const before = await live(page);
 
-    // The same document again: the first decode is left behind, a new one starts, and only one photo is made.
+    // The same document again: the first decode still holds the decoder, so the new one waits for it.
     await dialog.getByRole('button', { name: 'Edit JSON' }).click();
     await dialog.getByRole('button', { name: 'Preview', exact: true }).click();
-    await expect.poll(() => decodes(page)).toBe(2);
+    await expect(draft(dialog, 1)).toContainText('Reading the image…');
+    await settle(page);
+    expect(await decodes(page)).toBe(1);
+    // Released, the left decode ends unused; then the new preview decodes, and only one photo is made.
     await page.evaluate(() => window.releaseDecoder());
     await expect(photoImages(dialog, 1)).toHaveCount(1);
     await expect(photoImages(dialog, 1)).toHaveAttribute('alt', 'slide.png');
+    expect(await decodes(page)).toBe(2);
     await expect.poll(() => live(page)).toBe(before + 1);
 
-    // A decode that ends after Cancel adds no photo and keeps no object URL.
+    // A decode that ends after Cancel adds no photo, keeps no object URL, and starts no other decode.
     await page.evaluate(() => window.holdDecoder());
     await dialog.getByRole('button', { name: 'Edit JSON' }).click();
-    await dialog.getByLabel('Item import JSON').fill(JSON.stringify({ version: 1, category: categoryName, items: [{ name,
-      photos: [{ base64: pngBase64, mimeType: 'image/png', filename: 'slide.png' }, { base64: pngBase64, mimeType: 'image/png', filename: 'late.png' }] }] }));
+    await dialog.getByLabel('Item import JSON').fill(JSON.stringify({ version: 1, category: categoryName, items: [{ name, photos: [
+      { base64: pngBase64, mimeType: 'image/png', filename: 'slide.png' }, { base64: pngBase64, mimeType: 'image/png', filename: 'late.png' },
+      { base64: pngBase64, mimeType: 'image/png', filename: 'later.png' }
+    ] }] }));
     await dialog.getByRole('button', { name: 'Preview', exact: true }).click();
     await expect.poll(() => decodes(page)).toBe(3);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog).toBeHidden();
     await page.evaluate(() => window.releaseDecoder());
-    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 200)));
+    await settle(page);
     expect(await live(page)).toBe(before);
+    expect(await decodes(page)).toBe(3);
+    expect(await maxInFlight(page)).toBe(1);
+  });
+
+  test('a decoded source waits while the tray compares a selection, then joins the batch', async ({ page, request }) => {
+    const categoryName = unique('Held Tray');
+    await createCategory(request, categoryName);
+    const dialog = await openBatch(page, categoryName, [{ name: unique('Lantern'), photos: [{ base64: pngBase64, mimeType: 'image/png', filename: 'slide.png' }] }]);
+    await expect.poll(() => decodes(page)).toBe(1);
+    await draft(dialog, 1).getByLabel('Add photos to proposed item 1').setInputFiles(image('local.png'));
+    await expect(photoImages(dialog, 1)).toHaveCount(1);
+    const before = await live(page);
+
+    // The same file again in the tray: its bytes are compared with the held file, and that read is held.
+    await page.evaluate(() => window.holdReads());
+    await dialog.getByRole('button', { name: 'Assign photos' }).click();
+    await dialog.getByLabel('Select photos for the batch').setInputFiles(image('local.png'));
+    await expect(dialog.getByRole('button', { name: 'Create 1 Item' })).toBeDisabled();
+    // The decode ends during the comparison: the held files do not change until it is over.
+    await page.evaluate(() => window.releaseDecoder());
+    await settle(page);
+    await expect(draft(dialog, 1)).toContainText('Reading the image…');
+    expect(await live(page)).toBe(before);
+
+    await page.evaluate(() => window.releaseReads());
+    await expect(dialog.getByText('1 file is already in this batch and was skipped.')).toBeVisible();
+    await expect(photoImages(dialog, 1)).toHaveCount(2);
+    await expect(photoImages(dialog, 1).first()).toHaveAttribute('alt', 'slide.png');
+    await expect.poll(() => live(page)).toBe(before + 1);
+    await expect(dialog.getByRole('button', { name: 'Create 1 Item' })).toBeEnabled();
+  });
+});
+
+test.describe('while a preview is prepared', () => {
+  // Every text the page encodes is counted by its length: the Base64 sources are hashed piece by piece.
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      const encode = TextEncoder.prototype.encode;
+      window.encoded = [];
+      TextEncoder.prototype.encode = function (text = '') {
+        if (text.length > 1000) window.encoded.push(text.length);
+        return encode.call(this, text);
+      };
+    });
+  });
+  const encoded = page => page.evaluate(() => window.encoded);
+  const MIB = 1024 * 1024;
+  // Three pieces of text to hash; its bytes are no image, so the source is refused once it is decoded.
+  const big = { base64: 'AAAA'.repeat((3 * MIB) / 4), mimeType: 'image/png', filename: 'big.png' };
+
+  test('Preview prepares one document at a time, shows it, and stops when the dialog closes', async ({ page, request }) => {
+    const categoryName = unique('Preparing');
+    await createCategory(request, categoryName);
+    await page.goto('/items');
+    await page.mouse.move(600, 400);
+    await page.getByLabel('Category').selectOption({ label: categoryName });
+    await page.getByRole('button', { name: 'More ways to add an item' }).click();
+    await page.getByRole('button', { name: 'Batch Add from JSON' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Item import JSON').fill(JSON.stringify({ version: 1, category: categoryName, items: [{ name: unique('Reel'), photos: [big] }] }));
+
+    // Three clicks at once start one preparation; the button is busy while it runs.
+    const busy = await page.evaluate(async () => {
+      const button = [...document.querySelectorAll('.modal-footer button')].find(candidate => candidate.textContent.trim() === 'Preview');
+      button.click();
+      button.click();
+      button.click();
+      await new Promise(resolve => setTimeout(resolve));
+      const state = { text: button.textContent.trim(), disabled: button.disabled, busy: button.getAttribute('aria-busy') };
+      button.click();
+      return state;
+    });
+    expect(busy).toEqual({ text: 'Preparing images…', disabled: true, busy: 'true' });
+    await expect(draft(dialog, 1)).toContainText('This is not a JPEG, PNG, WebP, or GIF image.');
+    expect(await encoded(page)).toEqual([MIB, MIB, MIB]);
+
+    // Cancel during the next preparation: nothing after its first piece is read.
+    await dialog.getByRole('button', { name: 'Edit JSON' }).click();
+    await page.evaluate(() => {
+      window.encoded = [];
+      const buttons = [...document.querySelectorAll('.modal-footer button')];
+      buttons.find(candidate => candidate.textContent.trim() === 'Preview').click();
+      buttons.find(candidate => candidate.textContent.trim() === 'Cancel').click();
+    });
+    await expect(dialog).toBeHidden();
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)));
+    expect(await encoded(page)).toEqual([MIB]);
+  });
+});
+
+test.describe('without crypto.subtle', () => {
+  // As on a plain-HTTP address of a trusted network (ATLAS_ALLOW_HTTP), which is no secure context.
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(Crypto.prototype, 'subtle', { get: () => undefined, configurable: true });
+    });
+  });
+
+  test('Base64 sources are previewed, kept by a new preview of the same document, and created', async ({ page, request }) => {
+    const categoryName = unique('Plain HTTP');
+    const category = await createCategory(request, categoryName);
+    const name = unique('Viewer');
+    const json = filename => JSON.stringify({ version: 1, category: categoryName, items: [{ name, photos: [{ base64: otherBase64, mimeType: 'image/png', filename }] }] });
+    const dialog = await openBatch(page, categoryName, [{ name, photos: [{ base64: otherBase64, mimeType: 'image/png', filename: 'view.png' }] }]);
+    expect(await page.evaluate(() => window.crypto.subtle)).toBeUndefined();
+    await expect(photoImages(dialog, 1)).toHaveAttribute('alt', 'view.png');
+    const url = await photoImages(dialog, 1).getAttribute('src');
+
+    // The same document: the same source, the same photo.
+    await dialog.getByRole('button', { name: 'Edit JSON' }).click();
+    await dialog.getByRole('button', { name: 'Preview', exact: true }).click();
+    await expect(photoImages(dialog, 1)).toHaveAttribute('src', url);
+    // Another file name is another source: the photo of the old one is not kept without asking.
+    await dialog.getByRole('button', { name: 'Edit JSON' }).click();
+    await dialog.getByLabel('Item import JSON').fill(json('renamed.png'));
+    await dialog.getByRole('button', { name: 'Preview', exact: true }).click();
+    await expect(dialog.getByText('1 photo came from image sources that the JSON no longer lists for their item.')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Discard these photos and preview' }).click();
+    await expect(photoImages(dialog, 1)).toHaveAttribute('alt', 'renamed.png');
+
+    await dialog.getByRole('button', { name: 'Create 1 Item' }).click();
+    await expect(page.getByText(`Created 1 item in ${categoryName}.`)).toBeVisible();
+    const [item] = (await (await request.get(`/api/items?categoryId=${category.id}&pageSize=10`)).json()).items;
+    const [photo] = (await (await request.get(`/api/items/${item.uuid}`)).json()).photos;
+    expect(photo.filename).toBe('renamed.png');
+    expect(Buffer.from(await (await request.get(`/api/photos/${photo.id}`)).body())).toEqual(other);
   });
 });
 

@@ -246,7 +246,15 @@ optional property kept the document at version 1, and documents without it read 
 - **Identity of a source.** Every source has a key: the exact address, or the MIME type, file name,
   and SHA-256 of the Base64 text (`withSourceKeys`), so equal keys mean the same bytes under the same
   name. Its *occurrence* is that key with its count among the item's earlier sources, so the same
-  image listed twice in one item is two photos, in the list's order.
+  image listed twice in one item is two photos, in the list's order. The SHA-256 is plain JavaScript
+  (`shared/sha256.js`), not `crypto.subtle`, which a browser offers only in a secure context: a
+  plain-HTTP installation on a trusted network (`ATLAS_ALLOW_HTTP`) previews Base64 sources the same
+  way.
+- **Preparing a preview.** The Base64 texts are hashed one after another, 1 MiB of text at a time
+  with a pause between pieces, so the page and **Cancel** stay responsive. **Preview** shows
+  *Preparing images…* and is busy while it runs; only one preparation runs at a time, and a second
+  click is ignored. An edit of the JSON or the category, or a closed dialog, stops it before its
+  next piece.
 - **A new preview** reconciles the sources of every carried draft with its new list
   (`reconcileSources`). A draft is carried as described above; one whose only state is a removed
   source is followed too. An *unchanged* source list keeps every decision: the photos, their order
@@ -267,7 +275,9 @@ optional property kept the document at version 1, and documents without it read 
   the bulk loading queue (their slots wait again); a new preview starts its own decoding. Every decode
   or download settles only the slot it started on, while that slot still waits for it in the same
   preview: a late result for a slot that was moved on, replaced, removed, left behind by Edit JSON, or
-  closed with the dialog is dropped without creating a preview. While the tray compares a selection
+  closed with the dialog is dropped without creating a preview. The browser decoder is shared by every
+  preview and decodes one image at a time: a decode of a left preview keeps it until that decode has
+  really ended, so a new preview never decodes alongside it, and at most one bitmap is held. While the tray compares a selection
   with the held photos, a result that arrives waits until the comparison has ended and is checked
   again, so the comparison never decides against photos that changed meanwhile.
 - **Public demo.** Base64 sources work offline. Web addresses show *Images from web addresses
@@ -580,7 +590,7 @@ The document (`shared/inventorySchemaExport.js`, `inventorySchemaExport()` and
 - `client/src/batchPhotoSources.js` makes the slots (`sourceSlots`), decodes (`decodeSlot`) and
   downloads (`downloadSlot`) them, and reconciles a draft's sources in a new preview
   (`reconcileSources`); `withSourceKeys` in `shared/importPhotoSources.js` gives every source its key
-  and occurrence, and `carryPhotos` reports which previous draft each carried list came from (`from`).
+  and occurrence (hashing with `sha256Text` from `shared/sha256.js`, in bounded, stoppable pieces), and `carryPhotos` reports which previous draft each carried list came from (`from`).
 - `server/src/services/batchPhotoSourceService.js` and `server/src/routes/batchPhotoSourceRoutes.js`
   are the resolver; `readPublicUrl(url, isAllowed, { defaultPortOnly })` in
   `server/src/integrations/publicAddress.js` and the matching `PublicWebClient` option hold its port rule.
@@ -691,9 +701,15 @@ The document (`shared/inventorySchemaExport.js`, `inventorySchemaExport()` and
   keeps the loaded photo without asking again; a changed source list asking about stale photos,
   reusing a loaded source, taking a new cover, and creating the right bytes in order; a draft over 10
   photos after a new preview blocking Create; a held browser decoder whose late result never settles
-  a new preview and creates no object URL after Cancel; Edit JSON stopping a bulk load; and a 390 px phone without sideways scrolling and with
+  a new preview, keeps the decoder until it ends (never two decodes at once), and creates no object
+  URL after Cancel; a decoded source waiting while the tray compares a selection (a held file read);
+  three Preview clicks preparing once with a busy button, and Cancel stopping the preparation after its
+  first piece; Base64 preview, re-preview, and create with no `crypto.subtle`; Edit JSON stopping a bulk load; and a 390 px phone without sideways scrolling and with
   44 px controls. `test/e2e/demo.spec.js` decodes a Base64 photo in the demo and shows the demo
   message for an address, without any request.
+- `test/sha256.test.js` — the plain JavaScript SHA-256 against Node's at every padding boundary and
+  fed in uneven pieces; a text hashed in 1 MiB pieces as UTF-8, a surrogate pair at a boundary, and
+  no `crypto.subtle`; source keys computed one text at a time, and a stopped run reading nothing more.
 - `test/inventory-schema-export.test.js` — the envelope, versions, timestamp, and rules; every field
   type; templates equal to the canonical `itemImportTemplate` with one item; renamed, added, retyped,
   and deleted categories and fields read again; an empty inventory; a failed read rejecting the

@@ -2,6 +2,7 @@ import { AppError } from './appError.js';
 import {
   BATCH_PHOTO_TYPES, MAX_BATCH_PHOTOS, MAX_BATCH_PHOTO_BYTES, MAX_BATCH_PHOTO_TOTAL_BYTES, MAX_PHOTOS_PER_BATCH_ITEM, detectImageType
 } from './batchPhotos.js';
+import { sha256Text } from './sha256.js';
 
 /*
   Image sources of an item import document: the optional, ordered `photos` array of an item. Each
@@ -89,11 +90,6 @@ export function checkPhotoSourceTotals(sourcesByItem) {
   }
 }
 
-const sha256 = async text => {
-  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', new globalThis.TextEncoder().encode(text)));
-  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
-};
-
 /*
   Completes the identity of every source of a read document, item by item (`sourcesByItem` as
   readItemImportDocumentWithPhotos returns it), so a new preview can tell exactly which source is which:
@@ -101,19 +97,29 @@ const sha256 = async text => {
     text, so equal keys mean the same bytes under the same name;
   - `occurrence` is that key and its count among the item's earlier sources with the same key, so the
     same image listed twice in one item is two sources, and the order of an item's list is its order.
-  Returns new source objects; the input is not changed.
+  The texts are hashed one after another in bounded pieces (sha256Text, plain JavaScript, so it works
+  without a secure context). `pause` is awaited after every piece and `stopped` asked before it: a
+  stopped run returns null and reads nothing more. Returns new source objects; the input is not changed.
 */
-export async function withSourceKeys(sourcesByItem) {
-  return Promise.all(sourcesByItem.map(async sources => {
+export async function withSourceKeys(sourcesByItem, { pause, stopped = () => false } = {}) {
+  const result = [];
+  for (const sources of sourcesByItem) {
     const seen = new Map();
-    const keyed = await Promise.all(sources.map(async source => (source.kind === 'url' ? source
-      : { ...source, key: `base64:${source.mimeType}:${JSON.stringify(source.filename)}:${await sha256(source.base64)}` })));
-    return keyed.map(source => {
-      const count = seen.get(source.key) ?? 0;
-      seen.set(source.key, count + 1);
-      return { ...source, occurrence: `${source.key}#${count}` };
-    });
-  }));
+    const keyed = [];
+    for (const source of sources) {
+      let { key } = source;
+      if (source.kind === 'base64') {
+        const digest = await sha256Text(source.base64, { pause, stopped });
+        if (!digest) return null;
+        key = `base64:${source.mimeType}:${JSON.stringify(source.filename)}:${digest}`;
+      }
+      const count = seen.get(key) ?? 0;
+      seen.set(key, count + 1);
+      keyed.push({ ...source, key, occurrence: `${key}#${count}` });
+    }
+    result.push(keyed);
+  }
+  return stopped() ? null : result;
 }
 
 /*

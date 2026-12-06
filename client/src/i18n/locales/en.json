@@ -997,6 +997,7 @@
     "removePhoto": "Remove photo",
     "removePhotoNamed": "Remove photo {name}",
     "creating": "Creating…",
+    "preparing": "Preparing images…",
     "photosChanged": "{photos} of {items} belong to an item whose details changed in the JSON while its name stayed unique. Keep them with the item of the same name only if it is the same physical item.",
     "keepPhotosByName": "Keep photos with the same-name items and preview",
     "unassignPhotosAndPreview": "Keep them as unassigned photos and preview"

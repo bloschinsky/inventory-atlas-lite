@@ -64,14 +64,28 @@ and `null` or `[]` mean no photos. URL support and bounded Base64 support are bo
   places for its whole life, download and decoding together, stops when its client goes away
   (`BATCH_PHOTO_SOURCE_CANCELLED`), and sharp has a decoding deadline.
 
+## Second review fixes (pull request #114)
+
+- **No secure context needed.** The SHA-256 of a Base64 source is plain JavaScript
+  (`shared/sha256.js`), so a plain-HTTP installation on a trusted network previews and creates
+  Base64 photos as before. The identity is unchanged: the full SHA-256, no short hash and no fallback.
+- **Bounded preparation.** `withSourceKeys` hashes one text at a time, 1 MiB at a time with a pause
+  between pieces, and stops before its next piece when its preview is obsolete. Only one preparation
+  runs; **Preview** shows *Preparing images…* meanwhile, and Cancel stays responsive.
+- **One decode at a time across previews.** The browser decoder is shared: a decode of a left
+  preview keeps it until it ends, and only then may the next one start.
+- **Tests.** `test/sha256.test.js` (3 tests); e2e tests for the decoder across previews, the tray
+  comparison holding back a decoded source, the preparation (single run, busy button, Cancel), and
+  Base64 without `crypto.subtle`.
+
 ## Verification
 
 - `npm run lint` — passed.
 - `npm run build` — passed.
-- `npm test` — 490 passed, 1 skipped, 2 failed: the two guide tests of `test/landing.test.js`,
+- `npm test` — 493 passed, 1 skipped, 2 failed: the two guide tests of `test/landing.test.js`,
   which fail the same way on an unchanged `master` in this Windows CRLF working copy. The new
-  `test/batch-photo-sources.test.js` (23 tests) passed. It covers the SSRF cases with a mocked
+  `test/batch-photo-sources.test.js` (23 tests) and `test/sha256.test.js` (3 tests) passed. It covers the SSRF cases with a mocked
   resolver and a local server and proves that no refused destination is connected to.
 - `APP_VERSION=0.78.0 npm run test:e2e` (with `E2E_API_PORT=3800 E2E_CLOUD_STUB_PORT=3801
-  E2E_LANDING_PORT=4200`, because of Windows reserved ports) — 371 passed, 0 failed. This includes
-  the new `test/e2e/batch-photo-sources.spec.js` (8 tests) and the new demo test.
+  E2E_LANDING_PORT=4200`, because of Windows reserved ports) — 374 passed, 0 failed. This includes
+  the new `test/e2e/batch-photo-sources.spec.js` (11 tests) and the new demo test.

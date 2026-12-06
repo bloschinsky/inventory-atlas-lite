@@ -199,22 +199,38 @@ function showPreview(next, plans) {
   The image sources of a carried draft are reconciled with its new list (reconcileSources): a loaded
   photo whose source the document no longer lists is `stale` and part of the same question.
 */
+/*
+  Preparing a preview hashes every Base64 source (withSourceKeys), in bounded pieces with a pause after
+  each. Only one preparation runs at a time: Preview is busy until it ends, and a click that arrives
+  before the button shows it is ignored. An edit of the JSON or the category and a closed dialog stop it
+  before its next piece, so Cancel stays responsive and obsolete work reads nothing more.
+*/
 let previewRun = 0;
+let preparation = false;
+const preparing = ref(false);
+const yieldToPage = () => new Promise(resolve => setTimeout(resolve));
 async function preview() {
+  if (preparation) return;
+  preparation = true;
+  preparing.value = true;
   error.value = '';
   pendingPreview.value = null;
   const run = ++previewRun;
+  const obsolete = () => run !== previewRun || unmounted;
   let parsed;
   let sources;
   try {
     parsed = parseItemImportDocumentWithPhotos(source.value, { categoryName: category.value.name, fields: fields.value });
-    sources = await withSourceKeys(parsed.photoSources);
+    sources = await withSourceKeys(parsed.photoSources, { pause: yieldToPage, stopped: obsolete });
   } catch (parseError) {
-    if (run === previewRun) error.value = translateError(parseError);
+    if (!obsolete()) error.value = translateError(parseError);
     return;
+  } finally {
+    preparation = false;
+    preparing.value = false;
   }
-  // An edit of the JSON, another preview, or a closed dialog meanwhile makes this one obsolete.
-  if (run !== previewRun || unmounted || entries.value) return;
+  // An edit of the JSON, a closed dialog, or a shown preview meanwhile makes this one obsolete.
+  if (!sources || obsolete() || entries.value) return;
   const next = parsed.drafts.map(newEntry);
   const slotsOf = next.map((_entry, index) => sourceSlots(sources[index], { position: index + 1, nextKey: () => `p${photoKey++}`, demo: __DEMO__ }));
   const { assigned, from, byName, lost } = carryPhotos(held.value, next);
@@ -370,15 +386,28 @@ async function resolveSlot(key, job, file) {
 }
 const sourceError = failure => (failure?.code ? { code: failure.code, params: failure.params ?? {} } : { code: 'BATCH_PHOTO_SOURCE_CONNECTION_FAILED', params: {} });
 
-// Base64 sources are decoded in this browser when the preview opens, one at a time so the page stays responsive.
+/*
+  Base64 sources are decoded in this browser when the preview opens, one at a time so the page stays
+  responsive and at most one bitmap is held. The decoder is shared by every preview: a decode whose
+  preview was left keeps it until that decode really ends, and only then may the next one start.
+*/
+let decoding = null;
 async function decodeSources() {
   const run = generation;
-  for (let slot = nextBase64(); slot && run === generation && !unmounted; slot = nextBase64()) {
+  const current = () => run === generation && !unmounted;
+  while (current()) {
+    while (decoding) await decoding;
+    const slot = current() ? nextBase64() : null;
+    if (!slot) return;
     const job = startJob(slot.key);
-    await new Promise(resolve => setTimeout(resolve));
+    await yieldToPage();
     if (!ownSlot(slot.key, job)) continue;
+    const work = decodeSlot(slot, verifyImageInBrowser);
+    const ended = work.then(() => {}, () => {});
+    decoding = ended;
+    ended.then(() => { if (decoding === ended) decoding = null; });
     try {
-      await resolveSlot(slot.key, job, await decodeSlot(slot, verifyImageInBrowser));
+      await resolveSlot(slot.key, job, await work);
     } catch (failure) {
       settleSlot(slot.key, job, { status: 'error', error: sourceError(failure) });
     }
@@ -1440,10 +1469,16 @@ onBeforeUnmount(() => {
             v-if="!entries"
             type="button"
             class="btn btn-primary"
-            :disabled="!category || !source.trim()"
+            :disabled="!category || !source.trim() || preparing"
+            :aria-busy="preparing ? 'true' : undefined"
             @click="preview"
           >
-            {{ $t('common.preview') }}
+            <span
+              v-if="preparing"
+              class="spinner-border spinner-border-sm me-2"
+              aria-hidden="true"
+            />
+            {{ preparing ? $t('batchItems.preparing') : $t('common.preview') }}
           </button>
           <template v-else>
             <button
