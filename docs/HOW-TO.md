@@ -576,8 +576,34 @@ to unassigned photos** takes a photo off an item, so you can assign it to anothe
 photos are never created: assign them, remove them one by one, or press **Discard N unassigned
 photos** before **Create**.
 
-The document cannot contain IDs, UUIDs, photos, or a containing item: photos are added in the
-preview, and **Stored inside** afterwards through each item's **Edit** form.
+**Photos named in the JSON.** An item may list its photos in an optional `photos` array, in order —
+the first is the cover. Each entry is either the address of an image on the web or the image itself
+as Base64 text with its type and an optional file name:
+
+```json
+"photos": [
+  { "url": "https://example.com/images/zenit-front.jpg" },
+  { "base64": "iVBORw0KGgo…", "mimeType": "image/png", "filename": "zenit-back.png" }
+]
+```
+
+Use one source per entry, never both; `mimeType` is `image/jpeg`, `image/png`, `image/webp`, or
+`image/gif`, and Base64 is the plain text without a `data:` prefix or line breaks. Leave `photos`
+out, or set it to `[]` or `null`, for an item without photos. `photos` is not the item's
+`sourceUrl`: that is the product page, and it is never downloaded. Base64 images are read in your
+browser as soon as you press **Preview** and appear as normal photos. Web addresses are not
+contacted until you agree: an **Images from web addresses** box names the sites, and **Load N
+images** (or the download button on one photo) lets this Atlas server download them. Only public
+`http://` or `https://` addresses on the standard ports work; addresses on this device or the local
+network are refused. Each downloaded image is checked and kept with the batch as a local photo; the
+address itself is never saved, so the item keeps its photo even if the address later disappears.
+A photo that could not be loaded or read shows the reason on its card and is never dropped: try
+again, replace it with a file of your own, or remove it. **Create** stays disabled until every
+named photo is loaded, replaced, or removed. The same 10 photos per item, 100 photos and 150 MB per
+batch apply. In the public demo, Base64 photos work, but web addresses cannot be loaded.
+
+The document cannot contain IDs, UUIDs, or a containing item: **Stored inside** is set afterwards
+through each item's **Edit** form.
 
 **Schema for an AI assistant.** To let an AI assistant write import documents for any category,
 open the **Export inventory schema** row under the JSON editor and press **Copy schema** or
@@ -1644,8 +1670,10 @@ backup, and keep the copies on a different machine than the server.
   restore of single items or categories, and no CSV import or any export of items; the inventory
   schema for AI assistants holds only categories, fields, and import rules.
 - **Batch Add from JSON** only creates new items, at most 100 per batch, in one existing category.
-  It never creates categories or fields or updates existing items. Its photos come from this device
-  only, never from addresses or Base64 text in the JSON.
+  It never creates categories or fields or updates existing items. Photos named in the JSON by a web
+  address are downloaded only after you press **Load images**, only from public addresses on the
+  standard web ports, and the address is never stored; the batch API itself never downloads or
+  decodes them.
 - Restoring a backup or resetting the inventory replaces or removes all current data. Only
   administrators can do it, after confirming their password; the typed confirmation and the
   single-use token guard against accidents. Accounts, sessions, and API tokens are never part of a

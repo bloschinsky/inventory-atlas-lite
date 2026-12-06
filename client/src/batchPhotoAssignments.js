@@ -25,25 +25,32 @@ export const draftSignature = draft => JSON.stringify(draft);
   - `byName`: the draft's entry changed, but its name is unique in both documents of the same
     category. The dialog may move these photos only when the user explicitly keeps them.
   - `lost`: no draft can be told apart (a renamed, removed, or duplicated item, or another category).
-  Returns `assigned` (photo lists by position of `next`), `byName` ([{ index, entry }]), and `lost`.
+  A draft without photos is followed too when its document listed image sources (`sourceList`), so a
+  source the user removed is not offered again; it is never `byName` or `lost`, as it holds nothing.
+  Returns `assigned` (photo lists by position of `next`), `from` (the previous entry each assigned list
+  came from, by position of `next`), `byName` ([{ index, entry }]), and `lost`.
 */
 export function carryPhotos(previous, next) {
   const assigned = next.map(() => []);
+  const from = next.map(() => null);
   const byName = [];
   const lost = [];
   const count = (list, key) => list.reduce((counts, entry) => counts.set(entry[key], (counts.get(entry[key]) ?? 0) + 1), new Map());
   const signatures = [count(previous, 'signature'), count(next, 'signature')];
   const names = [count(previous, 'matchKey'), count(next, 'matchKey')];
   const unique = (entry, key, counts) => counts.every(map => map.get(entry[key]) === 1);
-  for (const entry of previous.filter(candidate => candidate.photos.length)) {
+  for (const entry of previous.filter(candidate => candidate.photos.length || candidate.sourceList?.length)) {
     const sameCategory = next.length > 0 && next[0].categoryId === entry.categoryId;
     const exact = sameCategory && unique(entry, 'signature', signatures) ? next.findIndex(candidate => candidate.signature === entry.signature) : -1;
     const named = sameCategory && entry.matchKey && unique(entry, 'matchKey', names) ? next.findIndex(candidate => candidate.matchKey === entry.matchKey) : -1;
-    if (exact >= 0) assigned[exact] = entry.photos;
+    if (exact >= 0) {
+      assigned[exact] = entry.photos;
+      from[exact] = entry;
+    } else if (!entry.photos.length) continue;
     else if (named >= 0) byName.push({ index: named, entry });
     else lost.push(entry);
   }
-  return { assigned, byName, lost };
+  return { assigned, from, byName, lost };
 }
 
 /*

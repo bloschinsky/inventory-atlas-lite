@@ -411,7 +411,7 @@ const cover = entry => entry.photos[0];
         >
           <div class="app-photo-tile-frame app-batch-cover-frame">
             <img
-              v-if="cover(entry)"
+              v-if="cover(entry)?.file"
               :src="cover(entry).url"
               :alt="$t('batchPhotoAssign.coverOf', { n: position(entry), name: cover(entry).file.name })"
             >

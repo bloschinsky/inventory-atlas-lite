@@ -9,10 +9,13 @@ Nothing reaches the database before that explicit confirmation, and a failed bat
 
 Photos are optional and are added per proposed item in the preview, from this device only: chosen,
 taken with the camera, dropped, or pasted, or many at once through **Batch Photo Assignment**,
-which assigns them by hand, by their order, or by file name after a review. They travel with the batch in the same atomic request, so
-an item and its photos are created together or not at all. The import document itself stays version
-1 and never carries photos; the feature downloads no image, accepts no Base64 data, and calls no AI
-service.
+which assigns them by hand, by their order, or by file name after a review. The document may also
+name an item's photos itself, as web image addresses or Base64 data (see
+[Image sources in the document](#image-sources-in-the-document)): Base64 is decoded in the browser,
+and an address is downloaded through a narrow server resolver only after the user presses **Load
+images**. Either way, every photo is a local, checked file before it is sent. They travel with the batch in the same atomic request, so
+an item and its photos are created together or not at all. The import document stays version 1, and
+the feature calls no AI service.
 
 The editor also offers **Export inventory schema**: one JSON reference of every category, its fields,
 its import template, and the import rules, copied or downloaded for use with an AI assistant, which
@@ -49,7 +52,7 @@ then writes an ordinary import document per category. It contains no item data.
 - `items` must contain between 1 and 100 entries.
 - An item accepts only `name`, `new`, `conditionGrade`, `conditionNotes`, `location`, `locationDetail`, `description`,
   `transferredTo`, `purchaseDate`, `purchasePrice` (`amount` and `currency` only), `serialNumber`,
-  `customFields`, and the legacy `condition`.
+  `sourceUrl`, `customFields`, `photos` (its [image sources](#image-sources-in-the-document)), and the legacy `condition`.
   All of them are optional in the document; the name is required before the batch can be created.
   Server-owned values — IDs, UUIDs, timestamps, and the containing item — cannot be expressed, and
   any such property is rejected as unsupported.
@@ -160,6 +163,167 @@ then writes an ordinary import document per category. It contains no item data.
   in a new tab, and keeps **Create** disabled until *I checked the Items list: this batch was not
   created* is ticked. **Edit JSON** and a new preview keep this state until the dialog is closed. Recovery is to look for the batch's items in that list: because the batch is
   atomic, either all of them exist (close the dialog) or none does (tick the box and create again).
+
+## Image sources in the document
+
+An item of the document may list its photos in an optional, ordered `photos` array. Adding the
+optional property kept the document at version 1, and documents without it read exactly as before.
+
+```json
+{
+  "version": 1,
+  "category": "Books & Publications",
+  "items": [
+    {
+      "name": "Example book",
+      "photos": [
+        { "url": "https://example.com/cover.jpg" },
+        { "filename": "back.jpg", "mimeType": "image/jpeg", "base64": "/9j/4AAQ…" }
+      ]
+    }
+  ]
+}
+```
+
+**Format** (`shared/importPhotoSources.js`, `readPhotoSources` and `checkPhotoSourceTotals`, read by
+`readItemImportDocumentWithPhotos`):
+
+- `photos` absent, `null`, or `[]` means no photos. Anything else must be an array
+  (`IMPORT_PHOTOS_NOT_ARRAY`) of at most 10 entries (`IMPORT_PHOTOS_TOO_MANY_FOR_ITEM`), and the
+  whole document at most 100 (`IMPORT_PHOTOS_TOO_MANY`). The order is the photo order: the first is
+  the cover.
+- Each entry is an object (`IMPORT_PHOTO_NOT_OBJECT`) with exactly one source: `url` or `base64`,
+  never both (`IMPORT_PHOTO_SOURCE_CONFLICT`) and never neither (`IMPORT_PHOTO_SOURCE_MISSING`).
+  - A URL source has only `url`, non-empty text.
+  - A Base64 source has `base64` and `mimeType`, both non-empty text, and an optional `filename`
+    (text of at most 255 characters, or `null`/`""` for none, `IMPORT_PHOTO_FILENAME_TOO_LONG`).
+    `mimeType` is `image/jpeg`, `image/png`, `image/webp`, or `image/gif`
+    (`IMPORT_PHOTO_MIME_UNSUPPORTED`).
+  - Any other property is `IMPORT_PHOTO_UNSUPPORTED_PROPERTY`, and a wrong type or empty text is
+    `IMPORT_PHOTO_TEXT_EXPECTED`. Every refusal names the item and photo position.
+- The Base64 text of the whole document is limited to the encoding of 150 MB
+  (`IMPORT_PHOTOS_BASE64_TOTAL_TOO_LARGE`), so a document cannot ask the browser to hold more than a
+  batch may carry. These are document-level refusals: no preview is shown.
+- An image source is never the item's `sourceUrl`; that is the product page and is never downloaded.
+- **Insert Template** and the per-category templates of the schema export are unchanged: they hold
+  no `photos` and never any binary data. Downloaded or decoded images are never written back into the
+  JSON.
+
+**Review in the preview** (`client/src/batchPhotoSources.js` and `BatchAddItemsDialog.vue`):
+
+- Each source becomes a *slot* in its draft's photo list at its document position, so moving,
+  **Make cover**, **Replace photo** (a local file that then stands for the source), and **Remove
+  photo** work on it like on any photo. A slot shows a placeholder icon, its file name (the last
+  segment of the address, or the given `filename`, or `item-N-photo-M`), and its status: *Not loaded
+  yet. It will be downloaded from host.*, *Downloading…* or *Reading the image…* with a spinner, or the
+  reason it failed. A remote address is never rendered as an image: only local, checked bytes get a
+  preview, through an object URL.
+- **Base64** is decoded in the browser when the preview opens, one source at a time so the page
+  stays responsive, with no network request: the encoded length is checked before decoding
+  (`BATCH_PHOTO_SOURCE_TOO_LARGE`), the text must be strict standard Base64 without a `data:` prefix
+  or line breaks (`BATCH_PHOTO_SOURCE_BASE64_INVALID`), the bytes must be an image by their
+  signature (`BATCH_PHOTO_SOURCE_NOT_IMAGE`) of the declared type
+  (`BATCH_PHOTO_SOURCE_MIME_MISMATCH`), and the browser must decode it within 100 megapixels
+  (`verifyImageInBrowser`). The browser allocates the whole bitmap before it reports a size, so the
+  size the header declares is read first, without decoding (`imageDimensions` in
+  `shared/batchPhotos.js`, for PNG, GIF, WebP, and JPEG): an image whose header claims more than 100
+  megapixels, or whose header cannot be read, never reaches the decoder, and the decoded size is
+  checked again. The file is named `filename` with the extension of its real type.
+- **Web addresses** are first checked in the browser (an `http://` or `https://` address without
+  credentials; otherwise `BATCH_PHOTO_SOURCE_INVALID_URL`, `…_UNSUPPORTED_PROTOCOL`, or
+  `…_URL_CREDENTIALS`, final for that source). Nothing is requested while typing, pasting, or
+  previewing. An **Images from web addresses** box above the cards counts the addresses, names
+  their hosts, and says that Atlas downloads them through this server only on request; **Load N
+  images** downloads every waiting or failed one, two at a time, and each slot has its own **Load
+  image** / **Try again** button. A failure shows its reason on the slot and stays until it is tried
+  again, replaced, or removed.
+- A resolved source becomes an ordinary photo of its draft, checked against the batch limits like a
+  chosen file (`batchPhotoLimitError`), and remembers which source of its item it stands for. A
+  source that is not loaded yet already counts toward the photo limits, like a file of no size. A
+  failed source never disappears on its own. **Create** stays disabled while any slot is unresolved, and the footer says
+  *Load, replace, or remove N images from the document first.* Removing a draft discards its
+  unresolved slots (they cannot wait in the tray) and moves its local photos to the tray as before.
+- **Identity of a source.** Every source has a key: the exact address, or the MIME type, file name,
+  and SHA-256 of the Base64 text (`withSourceKeys`), so equal keys mean the same bytes under the same
+  name. Its *occurrence* is that key with its count among the item's earlier sources, so the same
+  image listed twice in one item is two photos, in the list's order. The SHA-256 is plain JavaScript
+  (`shared/sha256.js`), not `crypto.subtle`, which a browser offers only in a secure context: a
+  plain-HTTP installation on a trusted network (`ATLAS_ALLOW_HTTP`) previews Base64 sources the same
+  way.
+- **Preparing a preview.** The Base64 texts are hashed one after another, 1 MiB of text at a time
+  with a pause between pieces, so the page and **Cancel** stay responsive. **Preview** shows
+  *Preparing images…* and is busy while it runs; only one preparation runs at a time, and a second
+  click is ignored. An edit of the JSON or the category, or a closed dialog, stops it before its
+  next piece.
+- **A new preview** reconciles the sources of every carried draft with its new list
+  (`reconcileSources`). A draft is carried as described above; one whose only state is a removed
+  source is followed too. An *unchanged* source list keeps every decision: the photos, their order
+  and cover, replacements, and removals, and adds nothing. A *changed* list follows the document: its
+  sources come first, in its order (so a new first source is the cover), each reusing its loaded,
+  replaced, waiting, or failed photo, and a source new to the list gets a new slot; a source the user
+  removed stays removed while the document lists it; photos added by hand follow. A source the list
+  no longer names is never kept on its own: a waiting or failed slot is dropped, and a loaded or
+  replaced photo is reported with the same question as unmatched photos (*N photos came from image
+  sources that the JSON no longer lists for their item*) — keep them as unassigned photos, or
+  discard them. A source moved to another item is therefore loaded again there, never attached twice.
+  A photo unassigned from a draft no longer stands for its source, and its source counts as removed.
+- **Limits after a new preview.** Sources can be added to a draft that already has photos, so the
+  preview counts everything it holds: a draft over 10 photos shows *Item N can have at most 10
+  photos.*, the batch over 100 photos (with the unassigned ones) shows its refusal, nothing is hidden
+  or dropped, and **Create** waits until photos are removed or unassigned.
+- **Decodes and downloads belong to one preview.** **Edit JSON** cancels running downloads and stops
+  the bulk loading queue (their slots wait again); a new preview starts its own decoding. Every decode
+  or download settles only the slot it started on, while that slot still waits for it in the same
+  preview: a late result for a slot that was moved on, replaced, removed, left behind by Edit JSON, or
+  closed with the dialog is dropped without creating a preview. The browser decoder is shared by the whole
+  page and decodes one image at a time (`decoderBusy` and `useDecoder` in
+  `client/src/batchPhotoSources.js`): a decode of a left preview, or of a dialog that was closed and
+  opened again, keeps it until that decode has really ended, so no preview decodes alongside it, and
+  at most one bitmap is held. While the tray compares a selection
+  with the held photos, a result that arrives waits until the comparison has ended and is checked
+  again, so the comparison never decides against photos that changed meanwhile.
+- **Public demo.** Base64 sources work offline. Web addresses show *Images from web addresses
+  cannot be loaded in the public demo* (`BATCH_PHOTO_SOURCE_DEMO_UNAVAILABLE`) without any request,
+  and can be replaced or removed; the demo has no resolver route.
+
+**The resolver** (`POST /api/items/batch/photo-source`, `server/src/services/batchPhotoSourceService.js`):
+
+- Body `{ "url": "https://…" }`; answer `200` with the image bytes, `Content-Type` set to the type
+  the bytes prove, `Content-Disposition: attachment`, `Cache-Control: no-store`, and `nosniff`.
+  It creates nothing and stores nothing; the photo is written only by the batch request.
+- `items:write`, like the batch itself (a viewer gets `403`, an anonymous request `401`), with the
+  usual CSRF check for browser sessions. An `items:write` API token may use it to resolve its own
+  sources.
+- It uses its own `PublicWebClient` (the fetcher of [Smart URL import](smart-url-import.md)): only
+  `http`/`https` without credentials, only the default ports 80 and 443 (`defaultPortOnly`,
+  `URL_IMPORT_BLOCKED_PORT` → `BATCH_PHOTO_SOURCE_BLOCKED_PORT`), only public unicast addresses —
+  loopback, private, shared, link-local, metadata, reserved, ULA, IPv4-mapped, and NAT64 addresses
+  are refused whatever their spelling, and names ending in local-only suffixes too
+  (`BATCH_PHOTO_SOURCE_BLOCKED_HOST`). Every DNS answer is checked inside the connection's own lookup,
+  so a name that rebinds between two connections is refused; redirects are followed by hand, at most
+  four, and every new destination is checked again. One 15-second deadline covers the whole read, no
+  cookies, credentials, proxies, or browser headers are sent, only the four image media types are
+  accepted, and the body is limited to 15 MB while it streams.
+- At most four resolutions run at once over their whole life, download and decoding together, so no
+  more than four downloaded images wait in memory; more are refused, not queued
+  (`429 BATCH_PHOTO_SOURCE_BUSY`), and a place is freed however the resolution ends. A client that
+  goes away (a cancelled load or a closed dialog) ends its download at once, and its image is not
+  decoded.
+- The bytes must then have an image signature and decode completely with the batch photo verifier
+  (sharp, with a 30-second decoding deadline) within 100 megapixels (`BATCH_PHOTO_SOURCE_NOT_IMAGE`,
+  `BATCH_PHOTO_SOURCE_DIMENSIONS_TOO_LARGE`). At most 300 downloads per 10 minutes are made for the
+  whole server (`429 BATCH_PHOTO_SOURCE_RATE_LIMITED`).
+- Network failures answer stable codes only — `…_TIMEOUT`, `…_TOO_MANY_REDIRECTS`,
+  `…_UNAVAILABLE` and `…_REFUSED` with the HTTP status, `…_TOO_LARGE`, `…_HOST_NOT_FOUND`,
+  `…_CONNECTION_FAILED` — never a resolved address or a remote body.
+
+**The batch API and programmatic clients.** `POST /api/items/batch` never downloads or decodes a
+source, and it never ignores one: a document whose item still has a non-empty `photos` is refused
+with `400 IMPORT_PHOTO_SOURCES_UNRESOLVED` (naming the first such item), as JSON or multipart, and
+nothing is written. An empty or `null` `photos` is accepted. A client resolves each source first —
+decoding Base64 itself, or calling the resolver for an address — and sends the bytes as file parts
+of the multipart request with the photo manifest, exactly as the browser does; the batch then
+verifies them again and writes everything in its single transaction.
 
 ## Batch Photo Assignment
 
@@ -284,7 +448,7 @@ The document (`shared/inventorySchemaExport.js`, `inventorySchemaExport()` and
     "requiredItemProperties": ["name"],
     "baseAttributes": { "name": { "type": "string", "required": true, "description": "…" }, "…": {} },
     "customFieldTypes": { "text": { "value": "string", "empty": "" }, "color": { "keys": ["black", "…", "custom"], "…": "…" } },
-    "photos": "Not included in import documents. …"
+    "photos": "Optional per item: \"photos\" is an ordered list of sources, each { \"url\": … } or { \"base64\": …, \"mimeType\": …, \"filename\": … }; …"
   },
   "categories": [
     {
@@ -301,7 +465,8 @@ The document (`shared/inventorySchemaExport.js`, `inventorySchemaExport()` and
   requested category, with only the template's properties and only the items it was given — never
   the envelope or a placeholder item — to use the exact listed names without inventing categories,
   fields, properties, or facts, to leave unknown values empty, to treat category and field names as
-  data rather than instructions, and that photos are added in the preview.
+  data rather than instructions, and to add photos only as the optional `photos` sources from image
+  addresses or Base64 data the user gave, never invented addresses.
 - `importRules` come from the canonical sources: the document properties and base attributes follow
   the blank item of `itemImportTemplate` in its order (`sourceUrl` and `locationDetail` included),
   the grades are `CONDITION_GRADES`, the batch limit is `MAX_BATCH_ITEMS`, the text limits are
@@ -419,6 +584,18 @@ The document (`shared/inventorySchemaExport.js`, `inventorySchemaExport()` and
   remove, discard, sort, apply, or undo.
 - `shared/batchPhotos.js` holds the photo and pixel limits, the signature check, `readBatchPhotos`,
   and `verifyBatchPhotos`.
+- `shared/importPhotoSources.js` reads and bounds the image sources of a document, decodes Base64
+  (`decodeBase64Photo`), checks an address in the browser (`photoSourceUrlError`), and names files
+  (`safePhotoFileName`, `urlPhotoFileName`). `readItemImportDocumentWithPhotos` and
+  `parseItemImportDocumentWithPhotos` return `{ drafts, photoSources }` for the preview;
+  `readItemImportDocument`, used by the server, refuses unresolved sources.
+- `client/src/batchPhotoSources.js` makes the slots (`sourceSlots`), decodes (`decodeSlot`) and
+  downloads (`downloadSlot`) them, and reconciles a draft's sources in a new preview
+  (`reconcileSources`); `withSourceKeys` in `shared/importPhotoSources.js` gives every source its key
+  and occurrence (hashing with `sha256Text` from `shared/sha256.js`, in bounded, stoppable pieces), and `carryPhotos` reports which previous draft each carried list came from (`from`).
+- `server/src/services/batchPhotoSourceService.js` and `server/src/routes/batchPhotoSourceRoutes.js`
+  are the resolver; `readPublicUrl(url, isAllowed, { defaultPortOnly })` in
+  `server/src/integrations/publicAddress.js` and the matching `PublicWebClient` option hold its port rule.
 - The public demo builds the same route with a stand-in of multer's `.any()` over the request's
   `FormData` (`client/src/demo/backend.js`), so the batch with photos runs on its in-memory database
   with the same service and rules. Its image verifier is the browser's decoder
@@ -433,8 +610,10 @@ The document (`shared/inventorySchemaExport.js`, `inventorySchemaExport()` and
 
 ## Boundaries
 
-- Photos come only from files on this device. No image URLs, Base64 data, remote fetches, ZIP
-  archives, or AI image matching; file name matching is exact after normalization.
+- Photos come from files on this device or from the document's image sources, resolved in the
+  preview. No ZIP archives, image search or scraping, AI-generated images or matching, and no
+  hotlinked photos: an address is only where an image is downloaded from, never stored. File name
+  matching is exact after normalization.
 - Items are always created top-level; the containing item is set afterwards in the item form.
 - The document cannot create categories or custom fields, and it cannot update existing items.
 - There is no item export and no CSV import.
@@ -497,6 +676,43 @@ The document (`shared/inventorySchemaExport.js`, `inventorySchemaExport()` and
 - `test/e2e/demo.spec.js` — the batch with a photo, and a second one assigned by file name through
   Batch Photo Assignment, in the public demo without any server request; and the inventory schema
   downloaded there with every demo category and no item, also without a server request.
+- `test/batch-photo-sources.test.js` — the format: version 1 documents unchanged, `null` and `[]`,
+  mixed sources in order, source keys, every malformed shape with its position, the 100-photo and
+  Base64 totals, and unresolved sources refused by `readItemImportDocument`; Base64 decoding with safe
+  names, bad encodings (a `data:` prefix, line breaks, wrong length, other alphabets), a MIME
+  mismatch, non-images, and an oversized text refused before decoding; the browser's address check
+  and names; SHA-256 keys and occurrences (the same bytes under another name, the same source twice);
+  slots in order, refused and demo addresses; `reconcileSources` with an unchanged list keeping every
+  decision and changed, emptied, reordered, added, removed, duplicated, renamed, and moved sources;
+  `carryPhotos` following a draft with only removed sources; the page-wide decoder admitting one decode
+  until it settles or fails; `decodeSlot` and the resolver request of
+  `downloadSlot`; the header size of every format and the browser verifier never decoding an image
+  whose header claims too many pixels; the default-port rule; and the resolver over a local image
+  server with mocked DNS: a download with no cookies or credentials sent, literal and resolved
+  loopback, private, link-local, ULA, IPv4-mapped, and metadata addresses and redirects to them
+  refused with no connection to the refused destination, DNS rebinding, spoofed, truncated, SVG,
+  HTML, oversized, and over-100-megapixel images, redirect loops, `403`, `404`, unknown hosts,
+  timeouts, the concurrency limit, a held verifier keeping its resolution's place until it ends, a
+  client that leaves ending the download with nothing decoded, and the per-window limit; and over a real server, refusals before
+  any connection, the viewer's `403` and the anonymous `401`, unresolved sources refused by the batch
+  API as JSON and multipart with nothing written, and a resolved photo kept over a restart.
+- `test/e2e/batch-photo-sources.spec.js` — Base64 decoded at once, web addresses waiting with their
+  hosts named and no request before **Load images**, the document order and cover kept, a `404`
+  retried and replaced by a local file, Make cover, one multipart create with the stored local bytes;
+  bad Base64, a MIME mismatch, a refused scheme, and an invalid document, with Create freed by
+  removing them; a download cancelled by Edit JSON and by removing its slot, and a new preview that
+  keeps the loaded photo without asking again; a changed source list asking about stale photos,
+  reusing a loaded source, taking a new cover, and creating the right bytes in order; a draft over 10
+  photos after a new preview blocking Create; a held browser decoder whose late result never settles
+  a new preview, keeps the decoder until it ends (never two decodes at once), and creates no object
+  URL after Cancel, while a dialog reopened at once waits for it and settles only its own source; a decoded source waiting while the tray compares a selection (a held file read);
+  three Preview clicks preparing once with a busy button, and Cancel stopping the preparation after its
+  first piece; Base64 preview, re-preview, and create with no `crypto.subtle`; Edit JSON stopping a bulk load; and a 390 px phone without sideways scrolling and with
+  44 px controls. `test/e2e/demo.spec.js` decodes a Base64 photo in the demo and shows the demo
+  message for an address, without any request.
+- `test/sha256.test.js` — the plain JavaScript SHA-256 against Node's at every padding boundary and
+  fed in uneven pieces; a text hashed in 1 MiB pieces as UTF-8, a surrogate pair at a boundary, and
+  no `crypto.subtle`; source keys computed one text at a time, and a stopped run reading nothing more.
 - `test/inventory-schema-export.test.js` — the envelope, versions, timestamp, and rules; every field
   type; templates equal to the canonical `itemImportTemplate` with one item; renamed, added, retyped,
   and deleted categories and fields read again; an empty inventory; a failed read rejecting the

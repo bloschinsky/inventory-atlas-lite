@@ -146,31 +146,32 @@ test('a new preview moves photos on its own only to an unchanged, unique draft o
   const entry = (draft, photos = [], categoryId = 1) => ({
     categoryId, signature: draftSignature({ customFields: {}, ...draft }), matchKey: draftMatchKey(draft.name), photos
   });
+  const withoutFrom = ({ from: _from, ...result }) => result;
   const zenit1 = { name: 'Zenit ET', serialNumber: '001' };
   const zenit2 = { name: 'Zenit ET', serialNumber: '002' };
   // Two items with one name, swapped in the JSON: each photo follows its own serial number, not its position.
   const swapped = carryPhotos([entry(zenit1, ['one']), entry(zenit2, ['two'])], [entry(zenit2), entry(zenit1)]);
-  assert.deepEqual(swapped, { assigned: [['two'], ['one']], byName: [], lost: [] });
+  assert.deepEqual(withoutFrom(swapped), { assigned: [['two'], ['one']], byName: [], lost: [] });
   // A reordered or shortened document keeps unchanged items with their photos.
   const lamp = entry({ name: 'Lamp' }, ['a']);
   const moved = carryPhotos([lamp, entry({ name: 'Desk' }), entry({ name: 'Chair' }, ['c'])], [entry({ name: 'Chair' }), entry({ name: 'Lamp' })]);
-  assert.deepEqual(moved, { assigned: [['c'], ['a']], byName: [], lost: [] });
+  assert.deepEqual(withoutFrom(moved), { assigned: [['c'], ['a']], byName: [], lost: [] });
   // Identical duplicates cannot be told apart: their photos are reported, never handed out by position.
   const twin = entry({ name: 'Lamp' }, ['t']);
   const twins = carryPhotos([twin, entry({ name: 'Lamp' })], [entry({ name: 'Lamp' }), entry({ name: 'Lamp' })]);
-  assert.deepEqual(twins, { assigned: [[], []], byName: [], lost: [twin] });
+  assert.deepEqual(withoutFrom(twins), { assigned: [[], []], byName: [], lost: [twin] });
   // The same names in another category never inherit photos.
   const other = carryPhotos([lamp], [entry({ name: 'Lamp' }, [], 2)]);
-  assert.deepEqual(other, { assigned: [[]], byName: [], lost: [lamp] });
+  assert.deepEqual(withoutFrom(other), { assigned: [[]], byName: [], lost: [lamp] });
   // A changed item with a unique name is only a candidate the user has to confirm.
   const changed = carryPhotos([lamp], [entry({ name: 'Desk' }), entry({ name: 'Lamp', location: 'Shelf' })]);
-  assert.deepEqual(changed, { assigned: [[], []], byName: [{ index: 1, entry: lamp }], lost: [] });
+  assert.deepEqual(withoutFrom(changed), { assigned: [[], []], byName: [{ index: 1, entry: lamp }], lost: [] });
   // A renamed, removed, unnamed, or no longer unique item is lost.
   const renamed = carryPhotos([lamp, entry({ name: '' }, ['n'])], [entry({ name: 'Floor lamp' }), entry({ name: '', location: 'x' })]);
   assert.equal(renamed.lost.length, 2);
   const duplicated = carryPhotos([entry({ name: 'Desk' }, ['d'])], [entry({ name: 'Desk', location: 'a' }), entry({ name: 'Desk', location: 'b' })]);
   assert.equal(duplicated.lost.length, 1);
-  assert.deepEqual(carryPhotos([entry({ name: 'Lamp' })], [entry({ name: 'Desk' })]), { assigned: [[]], byName: [], lost: [] });
+  assert.deepEqual(withoutFrom(carryPhotos([entry({ name: 'Lamp' })], [entry({ name: 'Desk' })])), { assigned: [[]], byName: [], lost: [] });
 });
 
 test('the browser checks a photo before it is added to a draft', () => {

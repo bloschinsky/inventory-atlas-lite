@@ -172,7 +172,7 @@ test('batch item import creates every item through the regular item rules', () =
     { code: 'IMPORT_ITEM_UNSUPPORTED_PROPERTY', params: {
       index: 1, property: 'uuid',
       supported: 'name, conditionGrade, conditionNotes, location, locationDetail, description, transferredTo, purchaseDate, serialNumber, sourceUrl, new, '
-        + 'purchasePrice, customFields, condition'
+        + 'purchasePrice, customFields, photos, condition'
     } });
   refused(batch([{ name: 'X', customFields: { Colour: 'Red' } }]), { code: 'IMPORT_UNKNOWN_CUSTOM_FIELD', params: { index: 1, field: 'Colour', known: 'Brand, Ports, Released, Working' } });
   refused(batch([{ name: 'X' }, { name: 'Y', customFields: { Ports: 'many' } }]), inItem(2, 'INVALID_CUSTOM_FIELD_NUMBER', { field: 'Ports' }));

@@ -3,6 +3,7 @@ import {
   requiredText, validateConditionGrade, validateFieldValue, validateLocationDetail, validatePurchaseDate, validatePurchasePrice,
   validateSerialNumber, validateSourceUrl, validateTransferredTo
 } from './itemValidation.js';
+import { checkPhotoSourceTotals, readPhotoSources } from './importPhotoSources.js';
 
 /*
   Application-level item import format shared by the batch editor and the API. It describes items in
@@ -24,7 +25,8 @@ const textProperties = ['name', 'conditionGrade', 'conditionNotes', 'location', 
   read as Condition Notes, never as a grade; the structured grade only comes from `conditionGrade`.
 */
 const LEGACY_CONDITION = 'condition';
-const itemProperties = [...textProperties, 'new', 'purchasePrice', 'customFields', LEGACY_CONDITION];
+// `photos` is the optional, ordered list of image sources of an item (shared/importPhotoSources.js).
+const itemProperties = [...textProperties, 'new', 'purchasePrice', 'customFields', 'photos', LEGACY_CONDITION];
 const priceProperties = ['amount', 'currency'];
 
 const isPlainObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -119,7 +121,7 @@ const readItem = (item, index, fieldsByKey) => {
     customFields[field.name] = draftFieldValue(field.type, value);
   }
 
-  return {
+  const draft = {
     ...Object.fromEntries(textProperties.map(property => [property, item[property] ?? ''])),
     conditionGrade: item.conditionGrade || null,
     conditionNotes: item.conditionNotes || item[LEGACY_CONDITION] || '',
@@ -130,13 +132,15 @@ const readItem = (item, index, fieldsByKey) => {
     },
     customFields
   };
+  return { draft, photos: readPhotoSources(item.photos, position) };
 };
 
 /*
   Structural checks only: value problems a user can fix in the preview are left to reviewItemDraft,
-  so those drafts stay visible and editable instead of failing the whole document.
+  so those drafts stay visible and editable instead of failing the whole document. Returns the drafts
+  and, by the same position, each item's image sources.
 */
-export function readItemImportDocument(document, { categoryName, fields }) {
+export function readItemImportDocumentWithPhotos(document, { categoryName, fields }) {
   if (!isPlainObject(document)) throw refuse('IMPORT_DOCUMENT_NOT_OBJECT');
   const unknown = Object.keys(document).find(property => !documentProperties.includes(property));
   if (unknown) throw refuse('UNSUPPORTED_DOCUMENT_PROPERTY', { property: unknown, supported: documentProperties.join(', ') });
@@ -154,19 +158,35 @@ export function readItemImportDocument(document, { categoryName, fields }) {
     throw refuse('IMPORT_TOO_MANY_ITEMS', { max: MAX_BATCH_ITEMS, count: document.items.length });
   }
   const fieldsByKey = new Map(fields.map(field => [key(field.name), field]));
-  return document.items.map((item, index) => readItem(item, index, fieldsByKey));
+  const read = document.items.map((item, index) => readItem(item, index, fieldsByKey));
+  const photoSources = read.map(entry => entry.photos);
+  checkPhotoSourceTotals(photoSources);
+  return { drafts: read.map(entry => entry.draft), photoSources };
 }
 
-export function parseItemImportDocument(text, context) {
-  let document;
+/*
+  The drafts of a document whose photos, if it had any, are already files. Image sources are resolved
+  only in the reviewed Batch Add preview, never by the batch API: a document that still names one is
+  refused rather than created without its photos. An absent, null, or empty `photos` names none.
+*/
+export function readItemImportDocument(document, context) {
+  const { drafts, photoSources } = readItemImportDocumentWithPhotos(document, context);
+  const unresolved = photoSources.findIndex(sources => sources.length);
+  if (unresolved >= 0) throw refuse('IMPORT_PHOTO_SOURCES_UNRESOLVED', { index: unresolved + 1 });
+  return drafts;
+}
+
+const parseJson = text => {
   try {
-    document = JSON.parse(text);
+    return JSON.parse(text);
   } catch (error) {
     // The parser's wording comes from the JavaScript engine; it is kept as diagnostic context.
     throw Object.assign(refuse('INVALID_JSON', { detail: error.message }), { cause: error });
   }
-  return readItemImportDocument(document, context);
-}
+};
+
+export const parseItemImportDocumentWithPhotos = (text, context) => readItemImportDocumentWithPhotos(parseJson(text), context);
+export const parseItemImportDocument = (text, context) => readItemImportDocument(parseJson(text), context);
 
 // The same document shape travels back to the API, so the server re-reads exactly what was previewed.
 export const itemImportDocument = (categoryName, items) => ({ version: ITEM_IMPORT_VERSION, category: categoryName, items });
