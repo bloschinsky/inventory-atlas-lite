@@ -529,7 +529,8 @@ audits, and deleting the container keeps its audits readable.
    **Details** (or **Expand all**) to see its fields. An item that needs attention starts open and is
    marked **Needs attention**. Every value can be edited in place, and problems such as a missing
    name, a non-numeric number field, an invalid date, or an unknown currency are shown under the
-   affected control. Each card has an optional **Photos** section: press **Add photos** to choose
+   affected control. **Location** suggests the locations already in use, as in the item form, for
+   each item on its own. Each card has an optional **Photos** section: press **Add photos** to choose
    images (on a phone, also from the photo library), **Take photo** to use the camera where the
    browser offers it, drag image files from the desktop onto the card, or paste a copied image while
    the card's **Photos** area or one of its buttons has focus. Pasting text into a field stays a text
@@ -846,7 +847,7 @@ counts only active items and shows how many are retired under the total. Direct 
 retired item still open it.
 
 To bring an item back, open it and choose **More** → **Restore to inventory**. Choose where it goes: **On its own,
-at a location** (its saved location and specific location are filled in; change or clear them) or **Inside an active container**
+at a location** (its saved location and specific location are filled in; change or clear them, and **Location** suggests the locations in use) or **Inside an active container**
 (search and pick one). It is never put back into its former container automatically. Everything that
 was retired inside it comes back with it and stays inside it. Restoring keeps the same item, UUID,
 photos, and details, and clears the retirement details.
@@ -1176,7 +1177,8 @@ location**, and **Uncontained items** are only views, not records.
 2. Values already saved for that exact field appear, most used first.
 3. Keep typing to filter them; matching is case-insensitive and matches from the start of the value.
 4. Choose one with the mouse, or with `ArrowDown`/`ArrowUp` and `Enter`. `Escape` closes the list and
-   `Tab` leaves the field without choosing anything.
+   `Tab` leaves the field without choosing anything. In a dialog, the first `Escape` closes only the
+   list and keeps the dialog open.
 5. You can always type a completely new value. Once saved, it is suggested the next time.
 
 ### Replace a field value on many items

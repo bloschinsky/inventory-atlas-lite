@@ -10,6 +10,7 @@ import { ApiError, api, apiBlob } from '../api.js';
 import { translateError } from '../i18n/index.js';
 import { CONDITION_GRADES_BEST_FIRST } from '../conditionGrades.js';
 import ColorPicker from './ColorPicker.vue';
+import LocationAutocomplete from './LocationAutocomplete.vue';
 import BatchPhotoAssignment from './BatchPhotoAssignment.vue';
 import InventorySchemaExport from './InventorySchemaExport.vue';
 import {
@@ -1241,11 +1242,10 @@ onBeforeUnmount(() => {
                       class="form-label"
                       :for="inputId(entry, 'location')"
                     >{{ $t('items.fields.location') }}</label>
-                    <input
-                      :id="inputId(entry, 'location')"
+                    <LocationAutocomplete
                       v-model="entry.draft.location"
-                      class="form-control"
-                    >
+                      :input-id="inputId(entry, 'location')"
+                    />
                   </div>
                   <div class="col-md-6">
                     <label

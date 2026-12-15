@@ -64,15 +64,23 @@ function schedule(search) {
   Fits the list into the part of the page the user can actually see. On a phone the software keyboard
   shrinks the visual viewport, not the layout one, so a list below the field would open behind the
   keyboard; it then opens above the field instead, below the sticky top bar, and is never taller than
-  the room it has. Its own scrolling still reaches every suggestion.
+  the room it has. Its own scrolling still reaches every suggestion. Inside a dialog the page's top bar
+  lies under the dialog and does not count, but every scrolling or clipping box around the field
+  does: the list stays within the visible part of a dialog's scrollable body.
 */
 function place() {
   if (!input.value) return;
   const viewport = window.visualViewport;
   const field = input.value.getBoundingClientRect();
-  const header = document.querySelector('header.sticky-top')?.getBoundingClientRect().bottom || 0;
-  const top = Math.max(viewport ? viewport.offsetTop : 0, header);
-  const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+  const header = input.value.closest('.modal') ? 0 : document.querySelector('header.sticky-top')?.getBoundingClientRect().bottom || 0;
+  let top = Math.max(viewport ? viewport.offsetTop : 0, header);
+  let bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+  for (let node = root.value.parentElement; node && node !== document.body; node = node.parentElement) {
+    if (getComputedStyle(node).overflowY === 'visible') continue;
+    const box = node.getBoundingClientRect();
+    top = Math.max(top, box.top);
+    bottom = Math.min(bottom, box.bottom);
+  }
   const below = bottom - field.bottom - GAP;
   const above = field.top - top - GAP;
   const up = below < MIN_BELOW && above > below;
@@ -137,6 +145,15 @@ function onEnter(event) {
   event.preventDefault();
   select(visible.value[highlighted.value]);
 }
+// While the list is shown, Escape only closes it: the dialog around the field listens for Escape on
+// the document and must not close too. With no list shown, Escape reaches the dialog as usual.
+function onEscape(event) {
+  if (shown.value) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  close();
+}
 function onFocusOut(event) {
   if (!pressingList && !root.value?.contains(event.relatedTarget)) close();
 }
@@ -166,7 +183,7 @@ function onFocusOut(event) {
       @keydown.down.prevent="move(1)"
       @keydown.up.prevent="move(-1)"
       @keydown.enter="onEnter"
-      @keydown.esc="close"
+      @keydown.esc="onEscape"
     >
     <!--
       A suggestion is chosen on click, which mouse, touch, and pen all produce once the press ends, so

@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.78.1",
+    "date": "2026-12-16",
+    "changes": [
+      "Location now suggests the locations already in use in every place where you type it: the item cards of Batch Add from JSON, for each item on its own, and Restore to inventory, just like the item form.",
+      "In a dialog, the first Escape closes only an open suggestion list and keeps the dialog and your edits; the next Escape closes the dialog as before. The list also stays within the visible part of a dialog instead of being cut off."
+    ]
+  },
+  {
     "version": "0.78.0",
     "date": "2026-12-05",
     "changes": [

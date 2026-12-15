@@ -90,6 +90,8 @@ then writes an ordinary import document per category. It contains no item data.
 - A parsed document becomes one card per proposed item. Every base attribute, the purchase date,
   the purchase price amount and currency, the serial number, and every custom field are editable:
   booleans are a Yes/No list, colors use the color picker, dates use the date control, numbers and text are text inputs.
+  **Location** suggests the locations in use for each draft on its own; see
+  [Location autocomplete](location-autocomplete.md).
   A color may be written as its `{ "key", "hex" }` object or that object as a JSON string; see
   [Color custom field](color-custom-field.md).
 - Value problems are shown inline on the affected control and the card is outlined, for example
