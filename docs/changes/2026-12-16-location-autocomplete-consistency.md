@@ -23,6 +23,10 @@ text inputs, so an iPhone Safari user saw no suggestions there.
 - The list's placement now also keeps it within every scrolling or clipping ancestor, such as a
   dialog's `.modal-body`. Inside a dialog it ignores the page's sticky top bar, which lies under the
   dialog. Before, a list low in a scrolling dialog body could extend past its bottom and be cut off.
+  After review, the list is never taller than the real room on its side (the former 96 px minimum is
+  gone). When neither side has room for one whole option (`MIN_ROOM`, 56 px), or the field is out of
+  sight, the list is not shown or announced until a scroll or resize makes room. The arrow keys,
+  Enter, and Escape treat it as closed meanwhile.
 - Edit JSON keeps its documented behaviour: it returns to the pasted text, and a new preview starts
   again from that document. A Location chosen in the preview is saved only by **Create N Items**.
 
@@ -38,16 +42,25 @@ text inputs, so an iPhone Safari user saw no suggestions there.
 ## Verification
 
 - `npm run lint`: passed.
-- `npm test`: 492 of 497 passed in the first run. Two `test/releaseHistory.test.js` failures came
+- `npm test` on the reviewed head: 496 passed, 1 skipped, 0 failed. Earlier runs made while
+  Playwright ran in parallel lost one to three different server-process tests (Color field, batch
+  import, Specific location) to the load; all of them passed in the full rerun.
+- `npm test` on the first head: 492 of 497 passed in the first run. Two `test/releaseHistory.test.js` failures came
   from bumping the version during the run; that file then passed 4/4. Two `test/landing.test.js`
   guide tests fail on this Windows checkout because of CRLF line endings, as on `master`. With the two
   guides converted to LF, `test/landing.test.js` passed 20/20.
 - `npm run build`: passed.
-- `test/e2e/location-autocomplete.spec.js`: 9 tests passed, 5 of them new (Batch Add and Restore on
+- `test/e2e/location-autocomplete.spec.js`: 10 tests passed, 6 of them new; the sixth, added after
+  review, covers a visible body too short for one option, a resize, scrolling the field away and
+  back, and a wholly visible, tappable first option, and fails against the first head's component.
+  The first five are (Batch Add and Restore on
   the desktop, Restore with a failing endpoint, and Batch Add and Restore on a phone). Against the
   previous `FieldAutocomplete.vue`, the Restore Escape test and the scrolling-body placement test
   fail.
 - `APP_VERSION=0.78.1 npm run test:e2e` (with `E2E_API_PORT=3800 E2E_CLOUD_STUB_PORT=3801
-  E2E_LANDING_PORT=4200`, because the default ports are reserved on this machine): not completed. The run was stopped at test 277 of 379 because the machine ran low on memory. Up to then the only failure was `print-labels.spec.js` with `Target crashed` (the browser ran out of memory; Print Labels is untouched). The full suite still needs a run, for example the `app` and `tour` projects separately.
+  E2E_LANDING_PORT=4200`, because the default ports are reserved on this machine): the first
+  full run was stopped at test 277 of 379 because the machine ran low on memory. On the reviewed
+  head the two projects ran separately with the same settings: `--project=app` 364 passed and
+  `--project=tour` 16 passed, 0 failed.
 - Real iPhone Safari was not tested; the phone behaviour is verified with Playwright touch
   emulation only.

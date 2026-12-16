@@ -16,8 +16,11 @@ const emit = defineEmits(['update:modelValue']);
 defineOptions({ inheritAttrs: false });
 
 // The list is at most this tall, and opens above the field when less than `MIN_BELOW` fits below it.
+// With less than `MIN_ROOM` on both sides, not even one whole option (44 px on touch screens, plus
+// the list's padding and border) could be seen, so the list waits until there is room again.
 const LIST_HEIGHT = 224;
 const MIN_BELOW = 160;
+const MIN_ROOM = 56;
 const GAP = 8;
 
 const root = ref(null);
@@ -26,6 +29,8 @@ const suggestions = ref([]);
 const open = ref(false);
 const highlighted = ref(-1);
 const placement = ref({ above: false, maxHeight: LIST_HEIGHT });
+// Whether the list has room to be seen at all; see `place()`.
+const fits = ref(true);
 let timer = null;
 let latestRequest = 0;
 // A finger or mouse is pressed on the list: losing focus now must not close it before the tap lands.
@@ -35,7 +40,10 @@ let pressingList = false;
 const typed = computed(() => (props.modelValue || '').trim());
 // A value the user already typed in full is not worth suggesting back to them.
 const visible = computed(() => suggestions.value.filter(s => s.value.toLowerCase() !== typed.value.toLowerCase()));
-const shown = computed(() => open.value && visible.value.length > 0);
+// `active`: there is something to suggest. `shown`: it is also on screen, the only state the
+// keyboard, `aria-expanded`, and Escape treat as an open list.
+const active = computed(() => open.value && visible.value.length > 0);
+const shown = computed(() => active.value && fits.value);
 const listId = computed(() => `${props.inputId}-suggestions`);
 const activeId = computed(() => (highlighted.value >= 0 ? `${listId.value}-${highlighted.value}` : undefined));
 
@@ -84,7 +92,13 @@ function place() {
   const below = bottom - field.bottom - GAP;
   const above = field.top - top - GAP;
   const up = below < MIN_BELOW && above > below;
-  placement.value = { above: up, maxHeight: Math.max(96, Math.min(LIST_HEIGHT, up ? above : below)) };
+  // The list is never taller than the room it has, so it never reaches into a clipped part. When the
+  // field itself is out of sight, or neither side has room for one option, it is not shown; scrolling
+  // or resizing calls this again and brings it back.
+  const room = Math.max(0, Math.min(LIST_HEIGHT, up ? above : below));
+  fits.value = field.bottom > top && field.top < bottom && room >= MIN_ROOM;
+  if (!fits.value) highlighted.value = -1;
+  placement.value = { above: up, maxHeight: room };
 }
 
 function close() {
@@ -108,7 +122,9 @@ const listeners = [
 const listen = on => {
   for (const [target, type, handler] of listeners) target?.[on ? 'addEventListener' : 'removeEventListener'](type, handler, true);
 };
-watch(shown, value => {
+// The listeners follow `active`, not `shown`: a list hidden for lack of room must still hear the
+// scroll or resize that makes room for it.
+watch(active, value => {
   listen(value);
   if (value) place();
 });
@@ -135,13 +151,13 @@ function select(suggestion) {
 }
 // Highlighting cycles through the suggestions and back to "nothing highlighted".
 function move(step) {
-  if (!open.value || !visible.value.length) return;
+  if (!shown.value) return;
   const stops = visible.value.length + 1;
   highlighted.value = (highlighted.value + 1 + step + stops) % stops - 1;
 }
 function onEnter(event) {
   // Enter only selects while a suggestion is highlighted; otherwise the form submits as usual.
-  if (!open.value || highlighted.value < 0) return;
+  if (!shown.value || highlighted.value < 0) return;
   event.preventDefault();
   select(visible.value[highlighted.value]);
 }

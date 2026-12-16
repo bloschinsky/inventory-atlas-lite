@@ -17,7 +17,8 @@ input: suggestions speed up typing, they do not restrict what can be saved.
   can scroll a long list without choosing anything, and a tap anywhere else closes it.
 - On a phone whose keyboard leaves too little room below the field, the list opens above it, below
   the sticky top bar, and is never taller than the visible space. Inside a dialog the visible space
-  is the dialog's scrolling body.
+  is the dialog's scrolling body. With no room for even one option, the list waits until a scroll or
+  resize makes room.
 - Any new value can still be typed and saved, and it becomes a suggestion for the next item
   automatically.
 - Suggestions belong to one exact custom field. `Brand` in `Cameras` and `Brand` in `Lenses` are

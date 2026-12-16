@@ -329,6 +329,61 @@ test.describe('on a phone', () => {
     await expect(dialog.getByRole('region', { name: /^Proposed item/ })).toHaveCount(3);
   });
 
+  test('a list with no room in the dialog body waits until there is room', async ({ page, request }) => {
+    const { token, categoryName, category } = await seed(request);
+    for (const place of ['Cellar', 'Den', 'Hall']) await createItem(request, { name: unique('Crate'), category_id: category.id, location: `${token} ${place}` });
+    const dialog = await openBatch(page, categoryName, [unique('Rope'), unique('Tent'), unique('Stove')]);
+    const body = dialog.locator('.modal-body');
+    const listbox = dialog.getByRole('listbox');
+    const field = draftLocation(dialog, 2);
+    const center = () => field.evaluate(input => {
+      const frame = input.closest('.modal-body');
+      const [box, view] = [input.getBoundingClientRect(), frame.getBoundingClientRect()];
+      frame.scrollBy({ top: (box.top + box.bottom) / 2 - (view.top + view.bottom) / 2, behavior: 'instant' });
+    });
+    // Room on each side of the centred field, inside the visible body.
+    const room = async () => {
+      const [frame, box] = [await body.boundingBox(), await field.boundingBox()];
+      return Math.min(box.y - frame.y, frame.y + frame.height - box.y - box.height);
+    };
+
+    // A very short visible body: neither side has room for one whole option, so no list is
+    // advertised, and the field stays a working text field.
+    await page.setViewportSize({ width: 390, height: 280 });
+    await center();
+    expect(await room()).toBeLessThan(56 + 8);
+    await field.tap();
+    await field.fill(token);
+    await field.press('ArrowDown');
+    await expect(listbox).toBeHidden();
+    await expect(field).toHaveAttribute('aria-expanded', 'false');
+    await expect(field).toHaveValue(token);
+
+    // More room after a resize: the list appears, no taller than the room it has.
+    await page.setViewportSize({ width: 390, height: 400 });
+    await center();
+    await expect(listbox).toBeVisible();
+    const [frame, box] = [await body.boundingBox(), await listbox.boundingBox()];
+    expect(box.y).toBeGreaterThanOrEqual(frame.y - 1);
+    expect(box.y + box.height).toBeLessThanOrEqual(frame.y + frame.height + 1);
+    await expect(field).toHaveAttribute('aria-expanded', 'true');
+
+    // Scrolling the field out of the body hides the list, and scrolling back shows it again.
+    await body.evaluate(frame => frame.scrollBy({ top: frame.clientHeight, behavior: 'instant' }));
+    await expect(listbox).toBeHidden();
+    await center();
+    await expect(listbox).toBeVisible();
+
+    // The first option is wholly visible and can be tapped.
+    const option = options(page).first();
+    const [list, first] = [await listbox.boundingBox(), await option.boundingBox()];
+    expect(first.y).toBeGreaterThanOrEqual(list.y - 1);
+    expect(first.y + first.height).toBeLessThanOrEqual(list.y + list.height + 1);
+    await option.tap();
+    await expect(field).toHaveValue(`${token} Garage`);
+    await expect(dialog.getByRole('region', { name: /^Proposed item/ })).toHaveCount(3);
+  });
+
   test('Restore to inventory takes a tapped suggestion', async ({ page, request }) => {
     const { token, category } = await seed(request);
     const restore = await openRestore(page, request, category);

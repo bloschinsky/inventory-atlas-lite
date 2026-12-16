@@ -35,7 +35,10 @@ desktop browsers and on iPhone Safari. Location stays free text: a suggestion on
   pasted text, and **Create N Items** saves it. In Restore, **Restore to inventory** saves it with the
   ordinary lifecycle change and its history.
 - Inside a dialog the list stays within the visible part of the dialog's scrolling body: it opens
-  above the field when the body has too little room below it.
+  above the field when the body has too little room below it, and it is never taller than the room
+  it has. When neither side has room for one whole option, or the field is scrolled out of sight, no
+  list is shown (and none is announced) until a scroll or resize makes room; the field keeps working
+  as a text field meanwhile.
 - If the request fails, Location behaves as a plain text field and saving is unaffected.
 
 The Specific location, the translation button, and the detach/rehome choice that rewrites Location
@@ -72,7 +75,10 @@ programmatically are unchanged.
 - `FieldAutocomplete.vue` stops `Escape` from reaching the document while its list is shown, so the
   dialogs' document-level `Escape` handlers close the dialog only on the next press. Its placement
   also keeps the list within every scrolling or clipping ancestor of the field (such as a dialog's
-  `.modal-body`) and ignores the page's sticky top bar inside a dialog. The combobox's
+  `.modal-body`) and ignores the page's sticky top bar inside a dialog. Its `max-height` is the real
+  room on the chosen side; below `MIN_ROOM` (56 px) on both sides, or with the field outside the
+  visible area, `fits` is false and the list is not `shown` (no `aria-expanded`, no arrow-key
+  highlight), while the scroll and resize listeners stay on so it returns when room appears. The combobox's
   touch selection, outside-tap closing, keyboard highlight, and viewport-aware placement are
   described in [custom-field autocomplete](custom-field-autocomplete.md); they also apply to
   Transferred To and text custom fields.
@@ -93,7 +99,10 @@ programmatically are unchanged.
   draft, Edit JSON and a new preview, and the saved values after Create; for Restore, suggestions,
   the first and second Escape, Enter that does not restore, the saved choice, and a failing endpoint.
   On a phone with a short viewport it checks that the Batch Add list stays inside the dialog body,
-  above the last card's field and below the first one's, and tap selection in Restore.
+  above the last card's field and below the first one's, and tap selection in Restore. With a visible
+  body too short for one option around a centred field, no list is shown; after a resize the list
+  appears inside the body, hides when the field is scrolled away and returns when it is back, and
+  its first option is wholly visible and tappable.
 
 ## Notes and limitations
 
