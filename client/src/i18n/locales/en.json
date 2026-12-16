@@ -684,7 +684,19 @@
     "zoomOut": "Zoom out",
     "fitView": "Fit to view",
     "graphHint": "Drag to pan, scroll or pinch to zoom. Click a name or double-click an item to open it. The graph is read-only.",
-    "graphTooLarge": "Visible items: {count}. The graph draws at most {limit} at once — collapse some branches, search, or use the Tree view."
+    "graphTooLarge": "Visible items: {count}. The graph draws at most {limit} at once — collapse some branches, search, or use the Tree view.",
+    "searching": "Searching…",
+    "searchComplete": "{count} match | {count} matches",
+    "searchPartial": "Showing {shown} of {count} match | Showing {shown} of {count} matches",
+    "searchMore": "Load more matches",
+    "expanding": "Expanding branches…",
+    "stopExpanding": "Stop",
+    "expandPartial": "Expand all stopped early to keep the page responsive: some branches stay collapsed or have more items to show. Open them one at a time, or search.",
+    "expandPartialGraph": "Expand all stopped before the graph passed {limit} nodes: some branches stay collapsed. Open them one at a time, search, or use the Tree view.",
+    "branchLoading": "Loading…",
+    "loadMore": "Show 1 more | Show {shown} more of {count}",
+    "graphBranchTooLarge": "Opening {name} would show more than {limit} nodes in the graph, so it stays closed. Collapse other branches, search, or use the Tree view.",
+    "graphPageTooLarge": "Showing more here would pass {limit} nodes in the graph. Collapse other branches, search, or use the Tree view."
   },
   "aiAddItem": {
     "title": "AI Add Item",
@@ -2276,7 +2288,13 @@
     "BATCH_PHOTO_SOURCE_DIMENSIONS_TOO_LARGE": "The image is larger than {max} megapixels.",
     "BATCH_PHOTO_SOURCE_BASE64_INVALID": "The Base64 data is malformed. Use plain standard Base64 without a \"data:\" prefix or line breaks.",
     "BATCH_PHOTO_SOURCE_MIME_MISMATCH": "The data is an image of type {detected}, but \"mimeType\" says {declared}.",
-    "BATCH_PHOTO_SOURCE_DEMO_UNAVAILABLE": "Images from web addresses cannot be loaded in the public demo. Replace this one with a local file or remove it."
+    "BATCH_PHOTO_SOURCE_DEMO_UNAVAILABLE": "Images from web addresses cannot be loaded in the public demo. Replace this one with a local file or remove it.",
+    "HIERARCHY_GROUP_INVALID": "Unknown hierarchy grouping. Choose Location or Category.",
+    "HIERARCHY_NODE_INVALID": "This hierarchy branch is not valid for the chosen grouping.",
+    "HIERARCHY_NODE_NOT_FOUND": "This hierarchy branch no longer exists. Reload the hierarchy.",
+    "HIERARCHY_PAGE_INVALID": "The requested page of the hierarchy is not valid. Ask for 1 to {max} results at a time.",
+    "HIERARCHY_SEARCH_INVALID": "Enter a hierarchy search of 1 to {max} characters.",
+    "HIERARCHY_QUERY_INVALID": "The hierarchy request has an unknown option."
   },
   "notices": {
     "AI_CONNECTED": "Connected to {provider}. {count} model is available. | Connected to {provider}. {count} models are available.",

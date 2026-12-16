@@ -3,26 +3,28 @@ import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Handle, MarkerType, Position, VueFlow } from '@vue-flow/core';
 import '@vue-flow/core/dist/style.css';
-import { IconBox, IconFocusCentered, IconInbox, IconMapPin, IconMapPinOff, IconMinus, IconPackage, IconPlus, IconSitemap, IconTags, IconZoomIn, IconZoomOut } from '@tabler/icons-vue';
+import { IconAlertTriangle, IconBox, IconDots, IconFocusCentered, IconInbox, IconMapPin, IconMapPinOff, IconMinus, IconPackage, IconPlus, IconSitemap, IconTags, IconZoomIn, IconZoomOut } from '@tabler/icons-vue';
 import { GRAPH_NODE_LIMIT, fitViewport, graphBounds, layoutGraph } from '../hierarchyGraph.js';
 import { itemMeta, rowName } from '../hierarchyTree.js';
 import { photoUrl } from '../api.js';
+import { PAGE_SIZE } from '../hierarchySource.js';
 
 /*
   The read-only Graph view of the Hierarchy page. It draws the same visible rows as the Tree, laid out
   by layoutGraph(), whichever grouping they project; Vue Flow only supplies pan, zoom, and selection.
   Nodes cannot be dragged or connected, and nothing here writes: containment changes only through
-  Stored inside, and a category only through the item form.
+  Stored inside, and a category only through the item form. A branch that is loading, failed, or has
+  more children than loaded ends in a status node with its own action.
 */
 const props = defineProps({
   // The visibleRows() of the page's expansion.
   rows: { type: Array, required: true },
-  // The searchTree() result, or null while nothing is searched.
+  // The page's search result, or null while nothing is searched.
   search: { type: Object, default: null },
   // The grouping the rows project, which names the graph pane.
   mode: { type: String, required: true }
 });
-const emit = defineEmits(['toggle', 'expand-all', 'collapse-all']);
+const emit = defineEmits(['toggle', 'load-more', 'retry', 'expand-all', 'collapse-all']);
 const router = useRouter();
 
 const MIN_ZOOM = 0.1;
@@ -199,6 +201,7 @@ const openItem = ({ node }) => { if (node.data.item) router.push(`/items/${node.
             :class="{
               'hierarchy-node-container': data.type === 'item' && data.contentCount,
               'hierarchy-node-virtual': data.type !== 'item',
+              'hierarchy-row-loading': data.type === 'loading',
               'hierarchy-node-location': data.type === 'location',
               'hierarchy-node-category': data.type === 'category',
               'hierarchy-node-match': search?.matches.has(data.key)
@@ -216,6 +219,18 @@ const openItem = ({ node }) => { if (node.data.item) router.push(`/items/${node.
               >
               <IconSitemap
                 v-else-if="data.type === 'root'"
+                :size="18"
+              />
+              <span
+                v-else-if="data.type === 'loading'"
+                class="spinner-border spinner-border-sm"
+              />
+              <IconAlertTriangle
+                v-else-if="data.type === 'error'"
+                :size="18"
+              />
+              <IconDots
+                v-else-if="data.type === 'more'"
                 :size="18"
               />
               <IconInbox
@@ -251,6 +266,31 @@ const openItem = ({ node }) => { if (node.data.item) router.push(`/items/${node.
                   {{ [data.contentCount ? $t('items.count', data.contentCount) : '', itemMeta(data, $t)].filter(Boolean).join(' · ') }}
                 </span>
               </template>
+              <span
+                v-else-if="data.type === 'loading'"
+                class="meta-text d-block"
+              >{{ $t('hierarchy.branchLoading') }}</span>
+              <template v-else-if="data.type === 'error'">
+                <span
+                  class="text-danger d-block text-truncate"
+                  :title="data.error"
+                >{{ data.error }}</span>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-link p-0 nodrag nopan"
+                  @click.stop="emit('retry', data.branchKey)"
+                >
+                  {{ $t('common.retry') }}
+                </button>
+              </template>
+              <button
+                v-else-if="data.type === 'more'"
+                type="button"
+                class="btn btn-sm btn-ghost-primary nodrag nopan text-truncate mw-100"
+                @click.stop="emit('load-more', data.branchKey)"
+              >
+                {{ $t('hierarchy.loadMore', { shown: Math.min(data.remaining, PAGE_SIZE), count: data.remaining }, data.remaining) }}
+              </button>
               <template v-else-if="data.type === 'location' || data.type === 'category'">
                 <span
                   class="fw-bold d-block text-truncate"

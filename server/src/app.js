@@ -10,6 +10,7 @@ import { ChecklistRunRepository } from './repositories/checklistRunRepository.js
 import { CustomFieldRepository } from './repositories/customFieldRepository.js';
 import { DashboardRepository } from './repositories/dashboardRepository.js';
 import { DatabaseMetadataRepository } from './repositories/databaseMetadataRepository.js';
+import { HierarchyRepository } from './repositories/hierarchyRepository.js';
 import { ItemHistoryRepository } from './repositories/itemHistoryRepository.js';
 import { ItemPhotoRepository } from './repositories/itemPhotoRepository.js';
 import { ItemRepository } from './repositories/itemRepository.js';
@@ -52,6 +53,7 @@ import { ImageService } from './services/imageService.js';
 import { ItemHistoryService } from './services/itemHistoryService.js';
 import { ItemLifecycleService } from './services/itemLifecycleService.js';
 import { ItemService } from './services/itemService.js';
+import { HierarchyService } from './services/hierarchyService.js';
 import { ItemTransferService } from './services/itemTransferService.js';
 import { ItemTemplateService } from './services/itemTemplateService.js';
 import { PhotoService } from './services/photoService.js';
@@ -154,7 +156,9 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   const itemTransferService = new ItemTransferService({ itemRepository, itemHistoryRepository, itemHistoryService });
   const itemLifecycleService = new ItemLifecycleService({ itemRepository, itemService, itemHistoryService });
   const bulkReplaceService = new BulkReplaceService({ bulkReplaceRepository, itemHistoryService });
-  const databaseMetadataService = new DatabaseMetadataService({ databaseMetadataRepository: new DatabaseMetadataRepository(db) });
+  const databaseMetadataRepository = new DatabaseMetadataRepository(db);
+  const databaseMetadataService = new DatabaseMetadataService({ databaseMetadataRepository });
+  const hierarchyService = new HierarchyService({ hierarchyRepository: new HierarchyRepository(db), categoryRepository, databaseMetadataRepository });
   const itemTemplateService = new ItemTemplateService({ itemTemplateRepository, categoryRepository, customFieldRepository });
   const checklistService = new ChecklistService({ checklistRepository, checklistRunRepository, itemRepository });
   const checklistRunService = new ChecklistRunService({ checklistRepository, checklistRunRepository, itemRepository });
@@ -222,7 +226,7 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   app.use(createDashboardRoutes({ dashboardService }));
   app.use(createDatabaseMetadataRoutes({ databaseMetadataService }));
   app.use(createFieldRoutes({ customFieldService, aiFieldService }));
-  app.use(createItemRoutes({ itemService, bulkReplaceService, itemTransferService, itemLifecycleService, batchItemUpload: createBatchItemUpload() }));
+  app.use(createItemRoutes({ itemService, hierarchyService, bulkReplaceService, itemTransferService, itemLifecycleService, batchItemUpload: createBatchItemUpload() }));
   app.use(createUrlImportRoutes({ urlImportService, urlImportAiService }));
   app.use(createBatchPhotoSourceRoutes({ batchPhotoSourceService }));
   app.use(createItemTemplateRoutes({ itemTemplateService }));

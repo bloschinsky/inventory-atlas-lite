@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures.js';
-import { createCategory, createItem, unique } from './helpers.js';
+import { createCategory, createItem, revealHierarchyGroup, unique } from './helpers.js';
 
 const phone = { width: 390, height: 844 };
 
@@ -41,6 +41,7 @@ test('groups the tree by location and opens a nested item', async ({ page, reque
   await page.mouse.move(600, 400);
   await expect(page.getByRole('heading', { name: 'Hierarchy', level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Inventory' })).toBeVisible();
+  await revealHierarchyGroup(page, shown);
 
   // The location is a virtual row that counts every item of its branches; its contents appear once it is expanded.
   const locationRow = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: `Expand ${shown}`, exact: true }) });
@@ -67,7 +68,12 @@ test('groups the tree by location and opens a nested item', async ({ page, reque
   await page.getByRole('button', { name: 'Collapse all' }).click();
   await expect(page.getByRole('link', { name: camera.name, exact: true })).toBeHidden();
   await expect(page.getByRole('link', { name: box.name, exact: true })).toBeHidden();
-  // Expand all opens the locations and their groups as well as the containers.
+  /*
+    Expand all opens the locations and their groups as well as the containers. The suite's shared
+    database is larger than one Expand all opens, so it runs on this location, found by its name.
+  */
+  await page.getByLabel('Search hierarchy').fill(shown);
+  await expect(page.getByRole('link', { name: box.name, exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Expand all' }).click();
   await expect(page.getByRole('button', { name: `Collapse ${shown}`, exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: loose.name, exact: true })).toBeVisible();
@@ -116,6 +122,7 @@ test('search reveals every match with its location and full container path', asy
 
   // Clearing the search returns to the collapsed browsing state.
   await page.getByLabel('Search hierarchy').fill('');
+  await revealHierarchyGroup(page, location);
   await expect(page.getByRole('button', { name: `Expand ${location}`, exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: box.name, exact: true })).toBeHidden();
   await expect(page.getByRole('link', { name: lens.name, exact: true })).toBeHidden();
@@ -137,6 +144,7 @@ test('the graph view groups by location, expands branches, highlights a search, 
   await expect(page).toHaveURL('/hierarchy?view=graph');
   const graph = page.getByRole('region', { name: 'Storage graph' });
   await expect(graph).toBeVisible();
+  await revealHierarchyGroup(graph, location);
 
   // The virtual root and the collapsed location are nodes; the location counts all five items.
   await expect(graph.getByText('Inventory', { exact: true })).toBeVisible();
@@ -202,6 +210,7 @@ test('a graph node is selected by a click and opens the item on a double-click',
 
   await page.goto('/hierarchy?view=graph');
   await page.mouse.move(600, 400);
+  await revealHierarchyGroup(page.getByRole('region', { name: 'Storage graph' }), location);
   // A location node is not an item, so double-clicking it opens nothing.
   const locationNode = page.locator('.vue-flow__node').filter({ has: page.locator('.hierarchy-node-location', { hasText: location }) });
   await locationNode.locator('.meta-text').dblclick();
@@ -229,6 +238,8 @@ test('groups by category in the tree and the graph and keeps the location groupi
   await page.getByText('Category', { exact: true }).click();
   await expect(page).toHaveURL('/hierarchy?group=category');
   await expect(page.getByRole('radio', { name: 'Tree' })).toBeChecked();
+  await revealHierarchyGroup(page, photography.name);
+  await revealHierarchyGroup(page, containers.name);
 
   // A category is a virtual row counting its items; the cross-category box is not one of them.
   const categoryRow = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: `Expand ${photography.name}`, exact: true }) });
@@ -277,6 +288,68 @@ test('groups by category in the tree and the graph and keeps the location groupi
   for (const item of [box, camera, lens]) await expect(page.getByRole('link', { name: item.name, exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: `Collapse ${location}`, exact: true })).toBeVisible();
   expect(writes).toEqual([]);
+});
+
+test('a large branch shows one page at a time and a search says how many matches it has shown', async ({ page, request }) => {
+  const category = await createCategory(request, unique('Paged'));
+  const location = unique('Paged Hall');
+  const crate = await createItem(request, { name: unique('Paged Crate'), category_id: category.id, location });
+  const token = unique('pagedpart');
+  for (let index = 0; index < 55; index++) {
+    await createItem(request, { name: `${token} ${String(index).padStart(2, '0')}`, category_id: category.id, parent_item_id: crate.id });
+  }
+  const requests = [];
+  page.on('request', entry => { if (entry.url().includes('/api/items/hierarchy')) requests.push(new URL(entry.url()).pathname); });
+  const writes = recordWrites(page);
+
+  await page.goto('/hierarchy');
+  await page.mouse.move(600, 400);
+  await revealHierarchyGroup(page, location);
+  await page.getByRole('button', { name: `Expand ${location}`, exact: true }).click();
+  await page.getByRole('button', { name: `Expand ${crate.name}` }).click();
+  // The first 50 contents are shown with a Show more row for the other five.
+  await expect(page.getByRole('link', { name: `${token} 49`, exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: `${token} 50`, exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show 5 more of 5' }).click();
+  await expect(page.getByRole('link', { name: `${token} 54`, exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show 5 more of 5' })).toHaveCount(0);
+
+  // A server search shows a page of matches, says so, and loads the rest on request.
+  await page.getByLabel('Search hierarchy').fill(token);
+  await expect(page.getByText('Showing 50 of 55 matches')).toBeVisible();
+  await expect(page.locator('.hierarchy-match')).toHaveCount(50);
+  await page.getByRole('button', { name: 'Load more matches' }).click();
+  await expect(page.getByText('55 matches', { exact: true })).toBeVisible();
+  await expect(page.locator('.hierarchy-match')).toHaveCount(55);
+
+  // The page never asks for the whole-inventory endpoint.
+  expect(requests.length).toBeGreaterThan(0);
+  expect(requests.filter(path => path === '/api/items/hierarchy')).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
+test('Expand all in the graph stops within the node limit and says so', async ({ page, request }) => {
+  const category = await createCategory(request, unique('Budget'));
+  const location = unique('Budget Barn');
+  const crates = [];
+  for (let crate = 0; crate < 3; crate++) crates.push(await createItem(request, { name: unique(`Budget Crate ${crate}`), category_id: category.id, location }));
+  for (const crate of crates) {
+    for (let index = 0; index < 170; index++) await createItem(request, { name: unique('Budget part'), category_id: category.id, parent_item_id: crate.id });
+  }
+
+  await page.goto('/hierarchy?view=graph');
+  await page.mouse.move(600, 400);
+  await page.getByLabel('Search hierarchy').fill(location);
+  const graph = page.getByRole('region', { name: 'Storage graph' });
+  await expect(graph.getByRole('link', { name: crates[0].name, exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Expand all' }).click();
+  // Each step redraws a graph of hundreds of nodes, so the whole run takes a while on a slow machine.
+  await expect(page.locator('.hierarchy-partial')).toContainText('500', { timeout: 60000 });
+  // The graph keeps what it drew and stays within the limit.
+  await expect(graph.getByRole('link', { name: crates[0].name, exact: true })).toBeVisible();
+  expect(await graph.locator('.vue-flow__node').count()).toBeLessThanOrEqual(500);
+  await page.getByRole('button', { name: 'Collapse all' }).click();
+  await expect(page.locator('.hierarchy-partial')).toHaveCount(0);
 });
 
 test('an unknown grouping or view in the address falls back to Location and Tree', async ({ page, request }) => {

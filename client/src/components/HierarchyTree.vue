@@ -1,20 +1,22 @@
 <script setup>
 import { IconBox, IconChevronRight, IconInbox, IconMapPin, IconMapPinOff, IconPackage, IconTags } from '@tabler/icons-vue';
 import { itemMeta, rowName } from '../hierarchyTree.js';
+import { PAGE_SIZE } from '../hierarchySource.js';
 import { photoUrl } from '../api.js';
 
 /*
   The read-only Tree view of the Hierarchy page: one flat list of the visible rows indented by depth.
-  The page owns the projection and the expansion, which the Graph view shares; the rows are the same
-  for both groupings, so nothing here knows the Location or Category rules.
+  The page owns the data and the expansion, which the Graph view shares; the rows are the same for
+  both groupings, so nothing here knows the Location or Category rules. A branch still loading, one
+  that failed (Retry), and one with more children than loaded (Show more) end in a status row.
 */
 defineProps({
   // The visibleRows() of the page's expansion.
   rows: { type: Array, required: true },
-  // The searchTree() result, or null while nothing is searched.
+  // The page's search result, or null while nothing is searched.
   search: { type: Object, default: null }
 });
-defineEmits(['toggle', 'expand-all', 'collapse-all']);
+defineEmits(['toggle', 'load-more', 'retry', 'expand-all', 'collapse-all']);
 </script>
 
 <template>
@@ -52,14 +54,49 @@ defineEmits(['toggle', 'expand-all', 'collapse-all']);
         :key="row.key"
         class="list-group-item hierarchy-row"
         :class="{
+          'hierarchy-row-loading': row.type === 'loading',
           'hierarchy-row-location': row.type === 'location',
           'hierarchy-row-category': row.type === 'category',
           'item-retired': row.item?.lifecycle_status === 'retired'
         }"
         :style="{ '--hierarchy-depth': row.depth }"
       >
+        <template v-if="row.type === 'loading' || row.type === 'error' || row.type === 'more'">
+          <span
+            class="hierarchy-toggle"
+            aria-hidden="true"
+          />
+          <span
+            v-if="row.type === 'loading'"
+            class="text-secondary d-flex align-items-center gap-2"
+          >
+            <span
+              class="spinner-border spinner-border-sm"
+              aria-hidden="true"
+            />
+            {{ $t('hierarchy.branchLoading') }}
+          </span>
+          <template v-else-if="row.type === 'error'">
+            <span class="text-danger">{{ row.error }}</span>
+            <button
+              type="button"
+              class="btn btn-sm ms-auto"
+              @click="$emit('retry', row.branchKey)"
+            >
+              {{ $t('common.retry') }}
+            </button>
+          </template>
+          <button
+            v-else
+            type="button"
+            class="btn btn-sm btn-ghost-primary"
+            @click="$emit('load-more', row.branchKey)"
+          >
+            {{ $t('hierarchy.loadMore', { shown: Math.min(row.remaining, PAGE_SIZE), count: row.remaining }, row.remaining) }}
+          </button>
+        </template>
         <button
-          v-if="row.childCount"
+          v-else-if="row.childCount"
           type="button"
           class="btn btn-ghost-secondary btn-icon btn-sm hierarchy-toggle"
           :aria-expanded="row.expanded"
@@ -99,7 +136,7 @@ defineEmits(['toggle', 'expand-all', 'collapse-all']);
           <span class="hierarchy-label fw-medium">{{ $t('hierarchy.uncontained') }}</span>
           <span class="badge bg-secondary-lt ms-auto">{{ $t('items.count', row.childCount) }}</span>
         </template>
-        <template v-else>
+        <template v-else-if="row.type === 'item'">
           <span class="item-thumb hierarchy-thumb">
             <img
               v-if="row.item.thumbnail_id"
@@ -118,7 +155,7 @@ defineEmits(['toggle', 'expand-all', 'collapse-all']);
             <RouterLink
               :to="`/items/${row.item.id}`"
               class="item-card-link"
-              :class="{ 'hierarchy-match': search?.matches.has(row.item.id) }"
+              :class="{ 'hierarchy-match': search?.matches.has(row.key) }"
             >{{ row.item.name }}</RouterLink>
             <span class="meta-text d-block">{{ itemMeta(row, $t) }}</span>
           </span>
