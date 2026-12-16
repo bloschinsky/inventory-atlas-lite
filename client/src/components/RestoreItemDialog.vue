@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api, jsonOptions } from '../api.js';
 import { placementText } from '../itemColumns.js';
+import LocationAutocomplete from './LocationAutocomplete.vue';
 
 /*
   Restore to inventory: the retired item, with everything stored in it, becomes active again. It is
@@ -135,12 +136,10 @@ onBeforeUnmount(() => {
               class="form-label"
               for="restore-location"
             >{{ $t('items.fields.location') }}</label>
-            <input
-              id="restore-location"
+            <LocationAutocomplete
               v-model="location"
-              type="text"
-              class="form-control"
-            >
+              input-id="restore-location"
+            />
             <small class="form-hint">{{ $t('lifecycle.restore.locationHelp') }}</small>
             <label
               class="form-label mt-3"

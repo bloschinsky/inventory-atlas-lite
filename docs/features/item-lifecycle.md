@@ -90,7 +90,8 @@ stranded inside a retired container, and retired items never move with an active
   nothing and explains how to move the contents. An item on loan shows *Mark it as returned before
   retiring it* instead of the form, and a retired item offers no **Transfer**. **Restore to inventory** opens `RestoreItemDialog.vue`
   with the last location and container for reference and the choice of **On its own, at a location**
-  (prefilled with the saved location) or **Inside an active container**. A retired container offers no
+  (prefilled with the saved location, which suggests the locations in use; see
+  [Location autocomplete](location-autocomplete.md)) or **Inside an active container**. A retired container offers no
   **Audit contents**.
 - **Hierarchy:** a third switch, **Inventory**, kept in the address as `?lifecycle=all|retired`, in
   both groupings and both views. Because a container and its contents share one status, every view

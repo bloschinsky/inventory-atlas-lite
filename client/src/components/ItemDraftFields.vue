@@ -5,6 +5,7 @@ import ColorPicker from './ColorPicker.vue';
 import ConditionGradeBadge from './ConditionGradeBadge.vue';
 import ConditionHelpDialog from './ConditionHelpDialog.vue';
 import FieldAutocomplete from './FieldAutocomplete.vue';
+import LocationAutocomplete from './LocationAutocomplete.vue';
 import TranslateFieldButton from './TranslateFieldButton.vue';
 import TranslateFieldDialog from './TranslateFieldDialog.vue';
 import { CONDITION_GRADES_BEST_FIRST } from '../conditionGrades.js';
@@ -210,10 +211,9 @@ async function applyTranslation(text) {
           @click="openTranslation('location', $t('items.fields.location'), 'item-location')"
         />
       </div>
-      <FieldAutocomplete
+      <LocationAutocomplete
         v-model="form.location"
         input-id="item-location"
-        source="/api/items/location-suggestions"
         :placeholder="$t('itemForm.locationPlaceholder')"
       />
     </div><div class="col-md-6 mb-3">
