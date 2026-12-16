@@ -69,7 +69,9 @@ function projection(view, expanded, search, limit) {
     }
     const total = complete ? childTotal(node) : children.length;
     const open = expanded.has(key) && total > 0;
-    const row = { key, type: node.type, node, group: own, depth, parent, childCount: total, expanded: open, within: full };
+    // A match, or a node on the path to one, is part of the search result itself.
+    const required = Boolean(search) && (search.matches.has(key) || search.children.has(key));
+    const row = { key, type: node.type, node, group: own, depth, parent, childCount: total, expanded: open, within: full, required };
     if (node.type === 'item') Object.assign(row, { item: node, contentCount: node.content_count, storedIn: node.stored_in });
     else if (node.type !== 'uncontained') row.itemCount = node.item_count;
     if (!add(row) || !open) return;
@@ -87,19 +89,51 @@ function projection(view, expanded, search, limit) {
   complete ends in one status row, the group level as well once its first page is shown, so a failed
   or further page of groups always keeps its Retry or Show more. With a `search` result only the
   matches and their paths are listed (see walk above). At most `limit` rows are returned; the array's
-  `truncated` property says whether open rows were left out.
+  `truncated` property says whether open rows were left out. With a search, the matches and their
+  paths come first: the rows a limit leaves out are the other contents of matches, never a match,
+  unless the matches and their paths alone pass the limit; `shownMatches` then says how many of the
+  loaded matches are shown.
 */
 export function visibleRows(view, expanded, search = null, { limit = Infinity } = {}) {
-  const { rows, walk, status, isTruncated } = projection(view, expanded, search, limit);
   if (search) {
+    // The whole result is walked (it holds only cached rows and the result's paths), then cut.
+    const { rows, walk } = projection(view, expanded, search, Infinity);
     for (const key of search.children.get(ROOT) ?? []) walk(key, ROOT, 0, null, false);
-  } else {
-    const root = view.branch(ROOT);
-    for (const key of root?.keys ?? []) walk(key, ROOT, 0, null, false);
-    if (root?.keys.length && !isTruncated()) status(ROOT, root, root.total, 0);
+    return withinLimit(rows, search, limit);
   }
+  const { rows, walk, status, isTruncated } = projection(view, expanded, search, limit);
+  const root = view.branch(ROOT);
+  for (const key of root?.keys ?? []) walk(key, ROOT, 0, null, false);
+  if (root?.keys.length && !isTruncated()) status(ROOT, root, root.total, 0);
   // Not enumerable, so the rows still compare and spread as a plain list.
   return Object.defineProperty(rows, 'truncated', { value: isTruncated() });
+}
+
+/*
+  The search rows that fit `limit`: every match and path row first (in tree order, the first ones if
+  they alone pass the limit), then the other rows in tree order while room is left. A path row's
+  parent is a path row, and the other rows kept are the first ones in tree order, so every row kept
+  still has its parent: the result is a whole tree in the same order.
+*/
+function withinLimit(rows, search, limit) {
+  const matchesIn = list => list.reduce((count, row) => count + (row.required && search.matches.has(row.key) ? 1 : 0), 0);
+  const total = matchesIn(rows);
+  let kept = rows;
+  if (rows.length > limit) {
+    const keep = new Set(rows.filter(row => row.required).slice(0, limit));
+    let room = limit - keep.size;
+    for (const row of rows) {
+      if (room <= 0) break;
+      if (!row.required) { keep.add(row); room -= 1; }
+    }
+    kept = rows.filter(row => keep.has(row));
+  }
+  const shown = kept === rows ? total : matchesIn(kept);
+  return Object.defineProperties(kept, {
+    truncated: { value: kept.length < rows.length },
+    shownMatches: { value: shown },
+    hiddenMatches: { value: total - shown }
+  });
 }
 
 /*

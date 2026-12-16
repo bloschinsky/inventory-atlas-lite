@@ -30,8 +30,11 @@ export function useHierarchyExpansion(view, search, { rowLimit = () => TREE_ROW_
   const expanded = computed(() => expansion().value);
   const progress = reactive({ running: false, partial: false });
   const rows = computed(() => visibleRows(view.value, expansion().value, search.value, { limit: rowLimit() }));
-  // True when open rows are left out because the view shows its most rows.
+  // True when open rows are left out because the view shows its most rows; with a search, how many
+  // of its loaded matches are shown and how many did not fit (only when its paths alone pass the limit).
   const truncated = computed(() => rows.value.truncated);
+  const shownMatches = computed(() => rows.value.shownMatches ?? 0);
+  const hiddenMatches = computed(() => rows.value.hiddenMatches ?? 0);
 
   // A new search opens its paths; a further page of the same search adds its paths to what is open.
   let shownScope = null;
@@ -45,17 +48,22 @@ export function useHierarchyExpansion(view, search, { rowLimit = () => TREE_ROW_
   /*
     The root (the group summary, also behind the page's total and loading state) and every open branch
     without its first page load as soon as they show, during a search as well. Then the cache is kept
-    within its budget, around the branches on screen; not while Expand all works on branches it has
-    not shown yet.
+    within its budget around the rows shown, whenever they change and whenever a load settles, a
+    load whose rows are not shown included; not while Expand all works on branches it has not shown
+    yet.
   */
-  watch([rows, () => view.value.branch(ROOT)?.status, () => progress.running], () => {
+  watch([rows, () => view.value.branch(ROOT)?.status, () => progress.running, () => view.value.size()], () => {
     const context = view.value;
     if (!context.branch(ROOT)) context.load(ROOT);
     for (const row of rows.value) if (row.type === 'loading' && !row.requested) context.load(row.branchKey);
     if (!progress.running) {
-      const keep = new Set([ROOT]);
-      for (const row of rows.value) if (row.expanded) keep.add(row.key);
-      context.trim(keep);
+      const open = new Set([ROOT]);
+      const visible = new Set();
+      for (const row of rows.value) {
+        visible.add(row.key);
+        if (row.expanded) open.add(row.key);
+      }
+      context.trim({ open, visible });
     }
   }, { immediate: true });
 
@@ -147,5 +155,5 @@ export function useHierarchyExpansion(view, search, { rowLimit = () => TREE_ROW_
   // How many rows opening the closed `row` would add, cached branches below it included.
   const growthOf = row => openingGrowth(view.value, expansion().value, search.value, row);
 
-  return { rows, expanded, truncated, toggle, expandAll, collapseAll, stop, progress, growthOf };
+  return { rows, expanded, truncated, shownMatches, hiddenMatches, toggle, expandAll, collapseAll, stop, progress, growthOf };
 }

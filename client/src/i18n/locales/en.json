@@ -687,6 +687,7 @@
     "graphTruncated": "The graph draws at most {limit} nodes, so the rest of the open branches is left out. Collapse some branches, search, or use the Tree view.",
     "treeTruncated": "The tree shows at most {limit} rows, so the rest of the open branches is left out. Collapse some branches or search.",
     "searchLimit": "Narrow the search to see the other matches.",
+    "searchMatchesCut": "Only {shown} of the {count} loaded matches fit in this view, with their paths. Narrow the search to see the others.",
     "searchMoreFailed": "More matches could not be loaded: {error}",
     "searching": "Searching…",
     "searchComplete": "{count} match | {count} matches",

@@ -9,7 +9,7 @@ import * as reference from './hierarchyReference.js';
 import { ROOT, itemMeta, rowName, rowsWithPending, visibleRows } from '../client/src/hierarchyTree.js';
 import { MAX_CACHED_NODES, PAGE_SIZE, addSearchPage, createHierarchyContext, emptySearch } from '../client/src/hierarchySource.js';
 import { fitViewport, graphBounds, GRAPH_NODE_LIMIT, layoutGraph, NODE_HEIGHT, NODE_WIDTH } from '../client/src/hierarchyGraph.js';
-import { useHierarchyExpansion } from '../client/src/useHierarchyExpansion.js';
+import { TREE_ROW_LIMIT, useHierarchyExpansion } from '../client/src/useHierarchyExpansion.js';
 import { categoryKey, compareNocase, itemKey, locationKey, parseNodeKey, uncontainedKey } from '../shared/hierarchyKeys.js';
 import { fillHierarchy } from '../scripts/hierarchy-benchmark.mjs';
 
@@ -1199,4 +1199,114 @@ test('the item list of a category pages through exactly the items the category s
       assert.equal(new Set(seen).size, seen.length);
     }
   }
+});
+
+/*
+  Follow-up review (#121): the row limit never hides a returned match behind other rows, and the
+  cache stays within its budget however wide and deep the open branches are.
+*/
+const fitsAsTree = rows => {
+  const shown = new Set(rows.map(row => row.key));
+  return rows.every(row => row.parent === ROOT || shown.has(row.parent));
+};
+
+test('a warm cache never crowds a match out of the graph: matches and their paths come first', async () => {
+  const { db, hierarchyService } = build();
+  seed(db, [...Array.from({ length: 550 }, (_, index) => ({ ...node(index + 1, `A Part ${String(index).padStart(3, '0')}`), category_id: 1 })),
+    { ...node(600, 'Z Camera'), category_id: 1 }, { ...node(601, 'Mug'), category_id: 2 }], { Camera: 1, Kitchen: 2 });
+  const limit = ref(TREE_ROW_LIMIT);
+  const client = await open(hierarchyService, 'category', { rowLimit: () => limit.value });
+  // The Tree reads 550 items of Camera through Show more, then closes it.
+  await client.toggle('category:1');
+  while (client.context.branch('category:1').keys.length < 550) { await client.context.load('category:1', { more: true }); await settle(); }
+  await client.toggle('category:1');
+  // The Graph, then a search that returns both matches.
+  limit.value = GRAPH_NODE_LIMIT - 1;
+  const result = await client.find('camera');
+  assert.deepEqual([...result.matches], ['category:1', I(600)]);
+  assert.equal(result.hasMore, false);
+  const rows = client.rows.value;
+  assert.deepEqual(showsEvery(rows, result.matches), []);
+  assert.equal(rows.length, GRAPH_NODE_LIMIT - 1);
+  assert.equal(rows.truncated, true);
+  assert.deepEqual([rows.shownMatches, rows.hiddenMatches], [2, 0]);
+  assert.ok(fitsAsTree(rows));
+  assert.equal(layoutGraph(rows).nodes.length, GRAPH_NODE_LIMIT);
+  // The other contents fill the room left, in tree order: the first parts, then the match.
+  assert.deepEqual(names(rows).slice(0, 3), ['#Camera', 'A Part 000', 'A Part 001']);
+  assert.equal(names(rows).at(-1), 'Z Camera');
+});
+
+test('a cold search whose matching groups would fill the graph still shows every other match', async () => {
+  const { db, hierarchyService } = build();
+  const categories = { Zeta: 100 };
+  const items = [{ ...node(5000, 'Camera strap'), category_id: 100 }];
+  for (let group = 0; group < 12; group++) {
+    categories[`Camera ${String(group).padStart(2, '0')}`] = group + 1;
+    for (let index = 0; index < 60; index++) items.push({ ...node(group * 100 + index + 1, `Part ${group}.${index}`), category_id: group + 1 });
+  }
+  seed(db, items, categories);
+  const client = await open(hierarchyService, 'category', { rowLimit: () => GRAPH_NODE_LIMIT - 1 });
+  const result = await client.find('camera');
+  assert.equal(result.matches.size, 13);
+  const rows = client.rows.value;
+  // Twelve open groups of 50 loaded items each would pass the limit; the strap and its group still show.
+  assert.equal(rows.truncated, true);
+  assert.ok(rows.length <= GRAPH_NODE_LIMIT - 1);
+  assert.deepEqual(showsEvery(rows, result.matches), []);
+  assert.ok(names(rows).includes('#Zeta'));
+  assert.ok(fitsAsTree(rows));
+
+  // When the matches and their paths alone pass the limit, the rows say how many are shown.
+  const tight = await open(hierarchyService, 'category', { rowLimit: () => 6 });
+  await tight.find('camera');
+  const few = tight.rows.value;
+  assert.equal(few.length, 6);
+  assert.deepEqual([few.shownMatches, few.hiddenMatches], [6, 7]);
+  assert.ok(fitsAsTree(few));
+});
+
+test('the cache stays within its budget while nested wide branches are paged, and paging stays coherent', async () => {
+  const { db, hierarchyService } = build();
+  const LAYERS = 4;
+  const WIDTH = 2900;
+  const layerId = layer => layer * 10000;
+  const items = [];
+  for (let layer = 1; layer <= LAYERS; layer++) {
+    items.push(node(layerId(layer), `0 Layer ${layer}`, layer === 1 ? null : layerId(layer - 1), layer === 1 ? 'Hall' : null));
+    const parts = layer === LAYERS ? WIDTH : WIDTH - 1;
+    for (let index = 0; index < parts; index++) items.push(node(layerId(layer) + index + 1, `Part ${layer}.${String(index).padStart(4, '0')}`, layerId(layer)));
+  }
+  seed(db, items);
+  const client = await open(hierarchyService);
+  const sizes = [];
+  const moreOf = key => client.rows.value.find(row => row.type === 'more' && row.branchKey === key);
+  await client.toggle('location:hall');
+  for (let layer = 1; layer <= LAYERS; layer++) {
+    const key = I(layerId(layer));
+    await client.toggle(key);
+    // Page the layer through its visible Show more row, as a user would.
+    while (moreOf(key)) {
+      await client.context.load(key, { more: true });
+      await settle();
+      assert.ok(client.context.size() <= MAX_CACHED_NODES, `layer ${layer}: ${client.context.size()}`);
+      assert.ok(fitsAsTree(client.rows.value));
+      assert.ok(client.rows.value.every(row => row.type !== 'item' || client.context.node(row.key)));
+    }
+    sizes.push(client.context.size());
+  }
+  assert.ok(Math.max(...sizes) <= MAX_CACHED_NODES, sizes.join(', '));
+  // The deepest layer is complete on screen; the outer ones were cut back to what was shown.
+  assert.equal(client.context.branch(I(layerId(LAYERS))).keys.length, WIDTH);
+  assert.ok(client.context.branch(I(layerId(1))).keys.length < WIDTH);
+
+  // Closing the inner layers brings the outer layer's Show more back, and paging it continues where
+  // the kept part ends: no gap, no repeat, every child once.
+  await client.toggle(I(layerId(2)));
+  const outer = I(layerId(1));
+  while (moreOf(outer)) { await client.context.load(outer, { more: true }); await settle(); }
+  const keys = client.context.branch(outer).keys;
+  assert.equal(keys.length, WIDTH);
+  assert.equal(new Set(keys).size, WIDTH);
+  assert.ok(client.context.size() <= MAX_CACHED_NODES);
 });

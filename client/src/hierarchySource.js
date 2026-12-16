@@ -18,9 +18,12 @@ export const PAGE_SIZE = 50;
 export const BRANCH_BATCH = 25;
 const MAX_CONTEXTS = 4;
 /*
-  The most nodes one projection's cache keeps. Past it, trim() drops every branch that is not open on
-  screen (a reopened one loads again from its first page), so manual browsing never retains the whole
-  inventory: the cache stays near the rows the page shows, which are themselves bounded.
+  The most nodes one projection's cache keeps once its loads have settled. Past it, trim() keeps only
+  what the rows show: a branch that is not open on screen is dropped, and an open branch keeps only
+  the loaded children shown before the first one the row limit leaves out (its next page then starts
+  there). What stays is at most the rows shown (TREE_ROW_LIMIT, below this budget) plus the first
+  page of groups, so the cache is bounded however wide or deep the browsing goes; only the pages of
+  requests still in flight can briefly add to it, one page each.
 */
 export const MAX_CACHED_NODES = 5000;
 // The most matches a search loads; past it, the page asks for a narrower search instead of Load more.
@@ -139,14 +142,25 @@ export function createHierarchyContext({ group, lifecycle, request }) {
   }
 
   /*
-    Keeps the cache within MAX_CACHED_NODES: once past it, every branch outside `keep` (the open
-    branches on screen; ROOT always stays) that is not loading is dropped, whole, with the nodes no
-    kept branch lists any more. An open branch keeps all of its pages, so paging stays consistent.
-    Answers whether anything was dropped.
+    Keeps the cache within MAX_CACHED_NODES once past it: `open` are the open branches on screen and
+    `visible` the keys of the rows shown. A branch that is not open is dropped; an open one keeps the
+    longest first part of its loaded children that is shown, so a page boundary is never left with a
+    gap and its next page starts right after it (an open branch with none shown is dropped and loads
+    again). The groups keep at least their first page, so the page and a search never lose them. A
+    branch with a request in flight is left whole. Answers whether anything was dropped.
   */
-  function trim(keep) {
+  function trim({ open, visible }) {
     if (nodes.size <= MAX_CACHED_NODES) return false;
-    for (const key of [...branches.keys()]) if (key !== ROOT && !keep.has(key) && !pending.has(key)) branches.delete(key);
+    for (const [key, branch] of [...branches]) {
+      if (pending.has(key)) continue;
+      if (key !== ROOT && !open.has(key)) { branches.delete(key); continue; }
+      let shown = 0;
+      while (shown < branch.keys.length && visible.has(branch.keys[shown])) shown += 1;
+      if (key === ROOT) shown = Math.max(shown, Math.min(PAGE_SIZE, branch.keys.length));
+      if (shown === branch.keys.length) continue;
+      if (shown === 0) branches.delete(key);
+      else branch.keys = branch.keys.slice(0, shown);
+    }
     const listed = new Set();
     for (const branch of branches.values()) for (const key of branch.keys) listed.add(key);
     for (const key of [...nodes.keys()]) if (!listed.has(key)) nodes.delete(key);

@@ -163,7 +163,7 @@ reads them. One invalid key refuses the whole request, and one node that is gone
   the first page of a matching group or container. The Hierarchy page lists such a parent's loaded
   pages and then the path children they do not hold yet, and keeps its next-page offset at the
   number of loaded children, so a later page that brings the match again never repeats or counts it
-  twice. A result belongs to the `group`, `lifecycle`, `snapshot`, and `q` it was read with; a
+  twice. Under a row limit the page keeps matches and their paths first. A result belongs to the `group`, `lifecycle`, `snapshot`, and `q` it was read with; a
   client should drop it when any of them changes rather than show it under another view.
 
 ## Keys

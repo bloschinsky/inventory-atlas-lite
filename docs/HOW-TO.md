@@ -1152,7 +1152,9 @@ the new container. There is no undo, and **Move to…** cannot take items out to
    - The graph draws at most 500 items at once. A branch or **Show more** that would pass that stays
      closed and the graph asks you to collapse some branches, search, or use the tree instead;
      **Expand all** stops before the limit. If a search or open branches still hold more, the graph
-     shows the first 500 and says so. The tree likewise shows at most 3,000 rows.
+     shows the first 500 and says so. The tree likewise shows at most 3,000 rows. A search always
+     shows its matches and their containers first; if even they do not fit, the page says how many
+     of them are shown, so type more of the name.
 8. Choose **Category** under **Group by** to see what you own of each kind instead of where it is;
    **Location** switches back. **Group by** and **View** are separate, so both **Tree** and **Graph**
    work with either grouping, and **Back** from an item returns to the same combination.

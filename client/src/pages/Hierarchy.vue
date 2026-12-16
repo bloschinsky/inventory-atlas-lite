@@ -112,7 +112,7 @@ const searchCapped = computed(() => Boolean(shownSearch.value?.hasMore && shownS
 
 // The most rows each view shows; the Graph's root node is the one more.
 const rowLimit = () => (view.value === 'graph' ? GRAPH_NODE_LIMIT - 1 : TREE_ROW_LIMIT);
-const { rows, truncated, toggle, expandAll, collapseAll, stop, progress, growthOf } = useHierarchyExpansion(source, shownSearch, { rowLimit });
+const { rows, truncated, shownMatches, hiddenMatches, toggle, expandAll, collapseAll, stop, progress, growthOf } = useHierarchyExpansion(source, shownSearch, { rowLimit });
 
 /*
   The Graph draws at most GRAPH_NODE_LIMIT nodes. Opening a branch, loading a page, or retrying one
@@ -311,8 +311,16 @@ onBeforeUnmount(() => { clearTimeout(timer); controller?.abort(); stop(); });
   >
     {{ graphNotice }}
   </div>
+  <!-- A search always shows its matches first; this says so when even they do not all fit. -->
   <div
-    v-if="truncated"
+    v-if="shownSearch && hiddenMatches"
+    class="alert alert-warning hierarchy-truncated"
+    role="status"
+  >
+    {{ $t('hierarchy.searchMatchesCut', { shown: shownMatches, count: shownMatches + hiddenMatches }) }}
+  </div>
+  <div
+    v-else-if="truncated"
     class="alert alert-warning hierarchy-truncated"
     role="status"
   >

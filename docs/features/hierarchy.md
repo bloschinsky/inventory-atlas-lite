@@ -46,7 +46,10 @@ Category: Inventory → Category → category-root items → same-category neste
   50 groups it ends in **Show more**, and a failed further page keeps the groups shown and ends in
   **Retry**. The Tree shows at most 3,000 rows and the Graph 500 nodes; when open branches hold
   more, the rows past the limit are left out (and not loaded) with a notice to collapse branches or
-  search. **Expand all** opens groups and branches level by
+  search. During a search the limit never hides a match: the matches and their paths are kept
+  first, and the other contents of matching groups and containers fill the room that is left; only
+  if the matches and their paths alone pass the limit does the page say *Only N of M loaded matches
+  fit in this view* and ask for a narrower search. **Expand all** opens groups and branches level by
   level and loads their pages, many branches to a request, while the page announces *Expanding
   branches…* with a **Stop** button. It stops early rather than make the page unresponsive — after
   2,000 rows or 250 requests in the Tree, or before the Graph would pass 500 nodes — and then says
@@ -58,9 +61,11 @@ Category: Inventory → Category → category-root items → same-category neste
 - The page shows a loading state, an error with **Retry**, an empty-inventory state with **Add item**,
   and the no-matches state. The heading counts the items of the view.
 - Loaded pages are cached per grouping and lifecycle while the page is open, so switching back and
-  forth does not load them again. Each cache keeps at most 5,000 nodes: past that, every branch that
-  is not open on screen is dropped and loads again from its first page when it is reopened, while an
-  open branch keeps all of its pages. Any change made in the application, a restore, a demo reset, or a
+  forth does not load them again. Each cache keeps at most 5,000 nodes once its requests have
+  answered: past that it keeps only what the rows show. A branch that is not open on screen is
+  dropped and loads again when it is reopened; an open branch keeps the children shown before the
+  first one the row limit leaves out, and its **Show more** continues from there when it shows
+  again. The first page of groups always stays. Any change made in the application, a restore, a demo reset, or a
   sign-out clears the cache; a change made elsewhere is noticed when the page opens or a later
   answer comes from newer data, and the opened branches then load again.
 - **Search hierarchy** runs on the server 250 ms after typing stops; a newer query cancels the older
@@ -174,7 +179,7 @@ Category: Inventory → Category → category-root items → same-category neste
   branches left open below it, and each loading branch with the most its answer can add. **Expand
   all** counts its steps the same way and stops before the limit. Whatever still grows past it
   (search paths, pages answering together) is cut at the limit with a notice, so the graph is never
-  replaced by a warning.
+  replaced by a warning; a search keeps its matches and their paths within the limit first.
 - The graph is read-only: nodes cannot be dragged, connected, or deleted, and nothing is written.
 
 ### Item lifecycle
@@ -197,12 +202,17 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
   `test/hierarchyReference.js`, the oracle the server projections are tested against.
 - `client/src/hierarchySource.js` is the client store shared by the Tree and the Graph. One context
   per grouping and lifecycle (the four most recent are kept) caches the nodes and the loaded pages of
-  each branch, at most `MAX_CACHED_NODES` (5,000) nodes: `trim()` then drops every branch that is
-  not open on screen, whole, with the nodes no kept branch lists, with its status (`loading`, `ready`, or `error`) and total. A branch has at most one
+  each branch, with its status (`loading`, `ready`, or `error`) and total. A branch has at most one
   request in flight, so repeated opens share it. Every answer's `snapshot` is compared with the
   cached one: from different data, or a `404` for a listed node, the cache is cleared and a new
   generation starts, so answers of an older generation are dropped. `loadMany()` opens many
-  branches with one `branches` request per 25 of them. `client/src/api.js` reports
+  branches with one `branches` request per 25 of them. Past `MAX_CACHED_NODES` (5,000) nodes,
+  `trim({ open, visible })` keeps only what the rows show: branches not open on screen are dropped,
+  an open branch keeps the longest first part of its loaded children that is shown (so its next page
+  starts right after it, with no gap), the groups keep at least their first page, and a branch with a
+  request in flight is left whole. The expansion calls it whenever the rows change or a load settles,
+  so the cache holds at most the rows shown plus the first page of groups (and, briefly, pages still
+  in flight). `client/src/api.js` reports
   every successful write, a demo reset, and a sign-out through `onDataChanged()`, which clears every
   context. `search()` reads one page of matches with an abort signal, and `addSearchPage()` merges
   the pages into one result: matches, the expanded path, and each path node's children in display
@@ -259,7 +269,10 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
   from a cold cache showing every match behind more than a page of earlier siblings in both
   groupings; the graph limit counting a cached multi-page branch, rows cut at the view's limit, and
   **Expand all** leaving such a branch closed; a failed further page of groups ending in **Retry**;
-  the cache dropping closed branches past its node budget; per-grouping expansion shared by the Tree
+  the cache dropping closed branches past its node budget; a warm cache and crowding matching groups
+  never hiding a match under the graph limit, and the count of shown matches when they alone pass
+  it; nested wide branches paged with the cache within its budget after every page and coherent
+  paging afterwards; per-grouping expansion shared by the Tree
   and the Graph; parity with the previous projection on a synthetic
   inventory for both groupings, three lifecycles, and searches; and HTTP access for an Admin, a
   Viewer, and a read token.

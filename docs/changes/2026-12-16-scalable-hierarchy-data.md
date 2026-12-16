@@ -133,11 +133,11 @@ again after the fixes (first rows 607 ms, search 872 ms, Expand all 3,267 ms wit
 | --- | --- |
 | One page of a branch, of groups, or of search matches | 50 (the API allows 200) |
 | Branches in one `branches` request | 25 |
-| Rows the Tree shows | 3,000; open rows past it are left out, not loaded, and a notice says so |
+| Rows the Tree shows | 3,000; open rows past it are left out, not loaded, and a notice says so; a search keeps its matches and paths first |
 | Nodes the Graph draws | 500 with the root; the same cut and notice |
 | **Expand all** | 2,000 rows or 250 requests in the Tree, 499 rows in the Graph, four requests at a time |
 | Matches one search loads | 500; past it the page asks for a narrower search |
-| Nodes one cache keeps | 5,000; past it, every branch not open on screen is dropped |
+| Nodes one cache keeps | 5,000 once its loads have settled; past it the cache keeps only what the rows show (at most 3,000 rows plus the first page of groups), plus at most one page per request in flight |
 | Caches kept | 4 (grouping × lifecycle), least recently used dropped |
 
 ## Review follow-up
@@ -163,12 +163,31 @@ this branch.
 - **A failed further page of groups lost its controls.** The group level now ends in its loading,
   **Retry**, or **Show more** row whenever groups are shown, like any branch.
 - **The cache grew with browsing.** Each context keeps at most 5,000 nodes: past that, every branch
-  that is not open on screen is dropped whole (an open branch keeps all of its pages), together with
-  nodes no kept branch lists, and loads again when reopened. A search loads at most 500 matches, and
+  that is not open on screen is dropped, together with nodes no kept branch lists, and loads again
+  when reopened (open branches are bounded too since the second review, below). A search loads at most 500 matches, and
   the views show at most 3,000 rows (Tree) and 500 nodes (Graph).
 - **#118 contract.** A test pages through `GET /api/items?categoryId=…&lifecycle=…&pageSize=…` for
   every category in every lifecycle view and checks that it lists exactly the members, nested ones
   included, that `groups?group=category&empty=include` counts.
+
+### Second review
+
+- **The row limit could still hide a match.** With 550 cached items before the match of an opened
+  category, the Graph's cut showed only the first 498 of them. `visibleRows()` now walks a search
+  result whole and keeps every match and path row first, then fills the room left with the other
+  rows in tree order, which keeps the rows a whole tree. If the matches and their paths alone pass
+  the limit, the rows carry `shownMatches` and `hiddenMatches` and the page says *Only N of the M
+  loaded matches fit in this view*.
+- **The cache budget was not a bound.** An open branch kept all of its pages, so paging nested wide
+  branches grew the cache without limit while the rows stayed at 3,000. `trim()` now also cuts each
+  open branch back to the longest first part of its children that is shown, so the cache holds at
+  most the rows shown plus the first page of groups. Its next page starts right after that part:
+  no gap, no repeat. The expansion trims whenever the rows change or a load settles, including a load
+  whose rows are not shown.
+- Tests: the warm-cache Tree → Graph case; a cold search whose matching groups would fill the graph;
+  matches and paths alone passing the limit; and four nested layers of 2,900 children paged through
+  their **Show more** rows with the cache at most 5,000 nodes after every page, then the outer layer
+  paged to the end with every child once.
 
 ## Verification
 
@@ -176,7 +195,7 @@ this branch.
 - `npm test`: 507 tests, 504 passed, 1 skipped, 2 failed. The two failures are the `test/landing.test.js` guide
   tests that fail on this Windows checkout because of CRLF line endings, as on `master`. With both
   guides converted to LF, `test/landing.test.js` passed 20/20.
-- `test/hierarchy.test.js` (38 tests) covers keys and their validation; item fields against the item
+- `test/hierarchy.test.js` (41 tests) covers keys and their validation; item fields against the item
   list; the Location and Category rules through the real client store, expansion, and layout; pages,
   stable order with equal names, and **Show more**; batches of branches; every refused parameter;
   search pages without repeats; lifecycle views and empty categories; a fixed statement count with
@@ -207,3 +226,6 @@ this branch.
   a search result dropped at once when the grouping changes while the new search is delayed and
   replaced by an error with **Retry** when the new lifecycle view's search fails, and a failed
   further page of groups keeping the first page with **Retry**.
+- After the second review: `npm run lint` passed; `npm test` 515 tests, 512 passed, 1 skipped, and
+  the same 2 CRLF landing guide failures; the hierarchy, bulk move, lifecycle, and demo e2e specs:
+  38 passed, 0 failed.
