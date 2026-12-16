@@ -1125,13 +1125,19 @@ the new container. There is no undo, and **Move to…** cannot take items out to
    something — followed by that location's own **Uncontained items** group for every top-level item
    there that holds nothing. The group shows how many items it has.
 4. Press the arrow in front of a row to open or close it. Item rows show the photo, name, category,
-   displayed location, and how many items are directly inside. **Expand all** and **Collapse all**
-   open or close every location, group, and branch at once.
+   displayed location, and how many items are directly inside. A branch shows its first 50 items;
+   press **Show N more of M** at its end for the next ones. If a branch cannot be loaded, its row says
+   so with **Retry**. **Expand all** opens the locations, groups, and branches level by level, and
+   **Stop** ends it; in a large inventory it stops early and says that some branches stayed
+   collapsed, so open those one at a time or search. **Collapse all** closes everything.
 5. Click an item name to open that item's page. Locations are only groups, not records.
 6. Type into **Search hierarchy** to find items or locations by name. Each matching item is shown
    inside its location and containers, which open automatically, for example
    `KP Garage → Box A → Camera Bag → Nikon F80`. A matching location opens to show its containers
-   and group. Clear the search to get back to the branches you had open.
+   and group. The line above the tree says how many matches there are; when there are many it says
+   *Showing 50 of N matches*, and **Load more matches** adds the next ones, up to 500; beyond that,
+   type more of the name to narrow the search. Clear the search to get back to the branches you had
+   open.
 7. Choose **Graph** next to the search to see the same hierarchy as a diagram that grows from
    **Inventory** on the left, through the locations, to the contents on the right; **Tree** switches
    back. Locations have a blue border and a pin, containers a coloured left edge, and arrows point
@@ -1143,8 +1149,12 @@ the new container. There is no undo, and **Move to…** cannot take items out to
    - Click a name, or double-click an item node, to open that item's page. **Back** returns to the
      graph.
    - A search highlights the matching items and locations and zooms to them and their containers.
-   - The graph draws at most 500 items at once. If more are open, it asks you to collapse some
-     branches, search, or use the tree instead.
+   - The graph draws at most 500 items at once. A branch or **Show more** that would pass that stays
+     closed and the graph asks you to collapse some branches, search, or use the tree instead;
+     **Expand all** stops before the limit. If a search or open branches still hold more, the graph
+     shows the first 500 and says so. The tree likewise shows at most 3,000 rows. A search always
+     shows its matches and their containers first; if even they do not fit, the page says how many
+     of them are shown, so type more of the name.
 8. Choose **Category** under **Group by** to see what you own of each kind instead of where it is;
    **Location** switches back. **Group by** and **View** are separate, so both **Tree** and **Graph**
    work with either grouping, and **Back** from an item returns to the same combination.
@@ -1655,7 +1665,7 @@ backup, and keep the copies on a different machine than the server.
   on **Items** only places items inside a container; it cannot move them to the top level and has no
   undo. The graph
   draws at most 500 visible items at once and is easiest to use on a larger screen; the tree is the
-  default view.
+  default view. **Expand all** opens at most about 2,000 rows of the tree at once.
 - **Replace field value** replaces one exact value of one field at a time. There is no substring or
   pattern replacement and no undo.
 - A category used by any item cannot be deleted, and an item containing other items cannot be

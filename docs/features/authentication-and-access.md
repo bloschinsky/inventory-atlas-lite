@@ -147,7 +147,11 @@ has no entry or an entry names no route. "own" means the person's own account or
 | PUT | `/api/database/metadata/content-language` | `settings:manage` | yes | — | — | Configuration and its secrets. |
 | GET | `/api/items` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Read only. |
 | GET | `/api/items/columns` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Read only. |
-| GET | `/api/items/hierarchy` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Read only. |
+| GET | `/api/items/hierarchy` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Read only; the legacy flat forest, no longer used by the Hierarchy page. |
+| GET | `/api/items/hierarchy/groups` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Read only; the paged [inventory browsing API](inventory-browsing-api.md). |
+| GET | `/api/items/hierarchy/children` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Read only; the paged [inventory browsing API](inventory-browsing-api.md). |
+| GET | `/api/items/hierarchy/branches` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Read only; the paged [inventory browsing API](inventory-browsing-api.md). |
+| GET | `/api/items/hierarchy/search` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Read only; the paged [inventory browsing API](inventory-browsing-api.md). |
 | GET | `/api/items/parent-candidates` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Read only. |
 | GET | `/api/items/transferred-to-suggestions` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Read only. |
 | GET | `/api/items/location-suggestions` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Read only. |

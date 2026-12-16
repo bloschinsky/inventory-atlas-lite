@@ -191,7 +191,9 @@ test('a viewer browses the inventory and is refused every change, export, settin
       assert.equal(JSON.stringify(viewerUser).includes(VIEWER.password), false);
       const viewer = await signIn(base, VIEWER);
 
-      for (const url of ['/api/items', `/api/items/${item.id}`, `/api/items/${item.id}/history`, '/api/items/hierarchy', '/api/categories',
+      for (const url of ['/api/items', `/api/items/${item.id}`, `/api/items/${item.id}/history`, '/api/items/hierarchy', '/api/items/hierarchy/groups',
+        `/api/items/hierarchy/children?node=item:${item.id}`, '/api/items/hierarchy/search?q=drill',
+        `/api/items/hierarchy/branches?node=item:${item.id}&node=item:${item.id}`, '/api/categories',
         `/api/categories/${category.id}/fields`, '/api/dashboard', '/api/checklists', '/api/item-templates', '/api/capabilities', '/api/database/metadata',
         `/api/photos/${photo.id}`, '/api/auth/sessions']) {
         assert.equal((await viewer(`${base}${url}`)).status, 200, `GET ${url}`);

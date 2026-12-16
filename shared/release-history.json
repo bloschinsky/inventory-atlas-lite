@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.79.0",
+    "date": "2026-12-16",
+    "changes": [
+      "The Hierarchy opens quickly however large the inventory is: it loads only the locations or categories first and then each branch when you open it, instead of every item at once. A branch shows its first 50 items, and Show more at its end adds the next ones; a branch that cannot be loaded says so with Retry while the rest stays usable.",
+      "Search hierarchy now searches on the server and finds matches in branches you have not opened, with their full path as before. The line above the tree says how many matches there are, and when there are many it says how many are shown and offers Load more matches, so a partial result is never presented as complete.",
+      "Expand all opens branches level by level with a Stop button and stops early in a large inventory, saying that some branches stayed collapsed, so the page stays responsive; in the Graph it stops before the 500-node limit, and a branch that would pass the limit stays closed instead of blanking the graph. A small inventory still opens completely.",
+      "The Hierarchy refreshes after any change you make, a restore, or a sign-out, and when it notices that the data changed elsewhere. Viewers and API tokens with read access can use the same paged browsing endpoints; the previous whole-inventory endpoint still works."
+    ]
+  },
+  {
     "version": "0.78.1",
     "date": "2026-12-16",
     "changes": [

@@ -20,7 +20,8 @@ structurally nested, such as a PC and its components.
 The page adds no location, category-tree, or container entity and no schema change:
 `items.parent_item_id` stays the only source of containment, `items.category_id` the only category,
 and the text `items.location` the only stored location. Both groupings and both views read the same
-data through one client model.
+pages of the [inventory browsing API](inventory-browsing-api.md) through one client model, so the
+page loads only the levels that are opened, whatever the size of the inventory.
 
 The two hierarchies are:
 
@@ -38,13 +39,44 @@ Category: Inventory → Category → category-root items → same-category neste
   the same grouping and view. Unknown values fall back to Location and Tree.
 - The hierarchy is headed by **Inventory**, a virtual root that exists only in the interface.
 - The intro text, the search placeholder, and the no-matches text describe the selected grouping.
-- Branches start collapsed. Expanding is per node, at any depth; **Expand all** opens every group and
-  branch, and **Collapse all** closes them. The opened nodes are shared by the two views of one
+- Branches start collapsed. Expanding is per node, at any depth, and loads that node's first 50
+  children; a branch with more ends in a **Show N more of M** row that loads the next page in place.
+  A branch that is loading shows a spinner row, and one that failed shows the error with **Retry**,
+  while the rest of the hierarchy stays usable. The group level works the same way: past the first
+  50 groups it ends in **Show more**, and a failed further page keeps the groups shown and ends in
+  **Retry**. The Tree shows at most 3,000 rows and the Graph 500 nodes; when open branches hold
+  more, the rows past the limit are left out (and not loaded) with a notice to collapse branches or
+  search. During a search the limit never hides a match: the matches and their paths are kept
+  first, and the other contents of matching groups and containers fill the room that is left; only
+  if the matches and their paths alone pass the limit does the page say *Only N of M loaded matches
+  fit in this view* and ask for a narrower search. **Expand all** opens groups and branches level by
+  level and loads their pages, many branches to a request, while the page announces *Expanding
+  branches…* with a **Stop** button. It stops early rather than make the page unresponsive — after
+  2,000 rows or 250 requests in the Tree, or before the Graph would pass 500 nodes — and then says
+  that some branches stayed collapsed; a small inventory still opens completely. **Collapse all**
+  closes everything and cancels a running **Expand all**. The opened nodes are shared by the two views of one
   grouping, so switching Tree ↔ Graph keeps them. Each grouping keeps its own opened nodes, so
   Location → Category → Location restores both. They are kept while the page stays open but not
   across a reload.
 - The page shows a loading state, an error with **Retry**, an empty-inventory state with **Add item**,
-  and the no-matches state.
+  and the no-matches state. The heading counts the items of the view.
+- Loaded pages are cached per grouping and lifecycle while the page is open, so switching back and
+  forth does not load them again. Each cache keeps at most 5,000 nodes once its requests have
+  answered: past that it keeps only what the rows show. A branch that is not open on screen is
+  dropped and loads again when it is reopened; an open branch keeps the children shown before the
+  first one the row limit leaves out, and its **Show more** continues from there when it shows
+  again. The first page of groups always stays. Any change made in the application, a restore, a demo reset, or a
+  sign-out clears the cache; a change made elsewhere is noticed when the page opens or a later
+  answer comes from newer data, and the opened branches then load again.
+- **Search hierarchy** runs on the server 250 ms after typing stops; a newer query cancels the older
+  one. The status line says *Searching…*, then the number of matches. When there are more than the
+  first 50 it says *Showing 50 of N matches* and offers **Load more matches**, so a partial result is
+  never presented as complete. A search loads at most 500 matches; past that it asks for a narrower
+  search. A match is shown inside its path even when it lies beyond the loaded pages of a matching
+  container or group, after the page already loaded, and it is not counted again in **Show more**.
+  A result is only ever shown for the grouping, lifecycle view, data, and text it was read for: any
+  of them changing drops it at once, a failed new search shows an error with **Retry**, and a failed
+  **Load more matches** keeps the matches shown and offers **Retry** beside them.
 
 ### Location grouping
 
@@ -66,7 +98,7 @@ Category: Inventory → Category → category-root items → same-category neste
   item — come first, sorted by name. **Uncontained items** — top-level items that hold nothing — are
   gathered in that location's own virtual group, with its item count, so loose items never flood the
   level. A location without loose items has no group. There is no global Uncontained items group.
-- **Search hierarchy** matches item names and location names, ignoring case. An item match is shown
+- **Search hierarchy** matches item names and location names, ignoring letter case. An item match is shown
   together with its location and its whole container path, which are expanded automatically; matches
   among loose items open their location's group. A matching container keeps its contents available,
   collapsed. A matching location is highlighted and opened one level, with all of its branches
@@ -140,60 +172,67 @@ Category: Inventory → Category → category-root items → same-category neste
 - The pane is a region named *Storage graph* in Location grouping and *Category graph* in Category
   grouping. Its height follows the window (`clamp(22rem, 65vh, 44rem)`) and the page never scrolls
   sideways; on a phone the graph fits smaller and stays pannable, and the controls stay above it.
-- More than 500 visible nodes show a warning asking to collapse branches, search, or use the Tree,
-  instead of drawing the graph and freezing the browser. Group nodes count toward it.
+- The graph never draws more than 500 nodes, group nodes included. Opening a branch, **Show more**,
+  or **Retry** that could pass the limit is refused with a notice asking to collapse branches,
+  search, or use the Tree, and the graph already drawn stays as it is. The check counts what the
+  rows would really be: a branch already read in the Tree opens with every cached page and the
+  branches left open below it, and each loading branch with the most its answer can add. **Expand
+  all** counts its steps the same way and stops before the limit. Whatever still grows past it
+  (search paths, pages answering together) is cut at the limit with a notice, so the graph is never
+  replaced by a warning; a search keeps its matches and their paths within the limit first.
 - The graph is read-only: nodes cannot be dragged, connected, or deleted, and nothing is written.
 
 ### Item lifecycle
 
 The page loads the active items by default. A third switch, **Inventory** (Active | All | Retired), is
-kept in the address as `?lifecycle=all|retired` and sent to `GET /api/items/hierarchy?lifecycle=…`;
-it works with both groupings and both views. A container and its contents always share one lifecycle
+kept in the address as `?lifecycle=all|retired`; it works with both groupings and both views and is
+sent as `lifecycle` to every browsing request. A container and its contents always share one lifecycle
 status, so every view is a complete forest. Retired items carry `lifecycle_status` and say **Retired**
 first in their secondary line. See [Item lifecycle](item-lifecycle.md).
 
 ## Implementation overview
 
-- `GET /api/items/hierarchy` answers `{ items: [...] }`, one flat node per item with `id`, `uuid`,
-  `name`, `parent_id`, `category_id`, `category_name`, `thumbnail_id` (the [cover photo](item-photo-order.md) or `null`),
-  `effective_location`, and `children_count` (direct physical contents). Nodes are never nested in
-  the response, so any projection derives its own structure from `parent_id`. The route is
-  registered before `/api/items/:id`. Neither grouping needs more: the direct container's name is read
-  from the same response, so the endpoint is unchanged and there is no request per category or item.
-- `ItemRepository.listHierarchy()` reads every node in one statement. It reuses `ROOTS_CTE` for the
-  root that provides the effective location, a grouped join for the child count, and the shared
-  indexed cover-photo lookup, so there is no query per item or per location and no photo data is read.
-  `ItemService.hierarchy()` maps the root location with the same rule as the items list.
-- `client/src/hierarchyTree.js` holds the pure hierarchy rules. Both projections are built by one
-  internal `project()` that keeps a `parent_id` link only when the projection's rule allows it, groups
-  every remaining root item, and returns the same normalized tree: `mode`, `byId`, the projection's
-  `children` and `parentOf`, `groups` (each with its `type`, `key`, `name`, root `branches`, root
-  `leaves` and `leavesKey` for Uncontained items, and total `itemCount`), and `groupOf` for every item
-  reachable from a root.
-  - `buildLocationTree()` keeps every link and groups the roots by
-    `normalizeLocation(effective_location)` (trimmed and lower-cased; empty means no location), with
-    leaf roots gathered in the location's Uncontained items. It names each location by its most used
-    spelling, sorts named locations by name, and puts No location last.
-  - `buildCategoryTree()` keeps a link only when the parent has the same `category_id`, groups the
-    roots by `category_id`, and sorts the categories by name, then id. Its groups have no
-    Uncontained items.
-  - Virtual keys are strings and item keys are numbers, so they never collide: `inventory` (`ROOT`),
-    `location:<normalized>` (`locationKey()`), `uncontained:<normalized>` (`uncontainedKey()`), and
-    `category:<id>` (`categoryKey()`). A named location's normalized text is never empty, so
-    `location:` and `uncontained:` are the reserved keys of No location.
-  - `searchTree()`, `expandableKeys()`, and `visibleRows()` work on either tree without knowing its
-    grouping. Search returns the matches (item ids and group keys), the visible items, and the path to
-    expand, following the projection's `parentOf`. `visibleRows()` walks only expanded nodes, so
-    collapsed descendants are never rendered, and gives each row its `type` (`location`, `category`,
-    `uncontained`, or `item`), group, depth, parent row key, and visible `childCount`; item rows also
-    carry `contentCount` (children in the projection) and `storedIn` (the direct physical container
-    when it is not the parent row). `rowName()` and `itemMeta()` give both views the same accessible
-    names and secondary lines. A damaged cyclic chain cannot loop the ancestor walk.
+- The server answers every level through the [inventory browsing API](inventory-browsing-api.md):
+  `GET /api/items/hierarchy/groups`, `/children`, `/branches`, and `/search`, implemented by
+  `server/src/services/hierarchyService.js` over `server/src/repositories/hierarchyRepository.js`.
+  It owns the projection rules, counts, ordering, keys (`shared/hierarchyKeys.js`), and search paths,
+  and every answer is one bounded page. The demo runs the same service in the browser.
+- The previous `GET /api/items/hierarchy` (every item as one flat list) is unchanged for
+  compatibility, but the page no longer requests it. The client projection it fed is kept as
+  `test/hierarchyReference.js`, the oracle the server projections are tested against.
+- `client/src/hierarchySource.js` is the client store shared by the Tree and the Graph. One context
+  per grouping and lifecycle (the four most recent are kept) caches the nodes and the loaded pages of
+  each branch, with its status (`loading`, `ready`, or `error`) and total. A branch has at most one
+  request in flight, so repeated opens share it. Every answer's `snapshot` is compared with the
+  cached one: from different data, or a `404` for a listed node, the cache is cleared and a new
+  generation starts, so answers of an older generation are dropped. `loadMany()` opens many
+  branches with one `branches` request per 25 of them. Past `MAX_CACHED_NODES` (5,000) nodes,
+  `trim({ open, visible })` keeps only what the rows show: branches not open on screen are dropped,
+  an open branch keeps the longest first part of its loaded children that is shown (so its next page
+  starts right after it, with no gap), the groups keep at least their first page, and a branch with a
+  request in flight is left whole. The expansion calls it whenever the rows change or a load settles,
+  so the cache holds at most the rows shown plus the first page of groups (and, briefly, pages still
+  in flight). `client/src/api.js` reports
+  every successful write, a demo reset, and a sign-out through `onDataChanged()`, which clears every
+  context. `search()` reads one page of matches with an abort signal, and `addSearchPage()` merges
+  the pages into one result: matches, the expanded path, and each path node's children in display
+  order, without repeats.
+- `client/src/hierarchyTree.js` turns a context and an expansion set into rows with
+  `visibleRows()`: it walks only expanded nodes and adds status rows — `loading` for a branch
+  without its first page, `error` with its message, and `more` with the remaining count. During a
+  search a path node lists only the children leading to matches, while a match lists all of its
+  contents. Each row has its `type` (`location`, `category`, `uncontained`, `item`, or a status),
+  key, group, depth, parent key, and `childCount`; item rows carry `contentCount` and `storedIn`.
+  `rowName()` and `itemMeta()` give both views the same accessible names and secondary lines.
 - `client/src/useHierarchyExpansion.js` keeps one browsing expansion set per grouping and one search
-  set, and exposes the visible rows with toggle, expand-all, and collapse-all actions.
-  `client/src/pages/Hierarchy.vue` loads the nodes once and owns the two address-backed switches, the
-  projection, the search, and the expansion, and passes the same rows to either view.
-- `client/src/components/HierarchyTree.vue` renders the rows as one flat list indented by depth.
+  set, loads every opened branch that has no page yet, and runs the budgeted **Expand all**
+  (breadth first in row order, up to four requests at a time with closed branches 25 to a request,
+  `progress.running` and `progress.partial`). It works on its own copy of the opened set and shows
+  it once a second and at the end, so the views do not redraw every row after every step.
+- `client/src/pages/Hierarchy.vue` owns the address-backed switches, the debounced search with its
+  cancellation and status line, the graph limit guard, and the page states, and passes the same rows
+  to either view. `client/src/components/HierarchyTree.vue` renders the rows as one flat list
+  indented by depth, with the spinner, **Retry**, and **Show more** rows.
 - `client/src/hierarchyGraph.js` is the library-independent layout: `layoutGraph(rows)` adds the
   virtual root and returns positioned nodes and one parent -> child edge per row. Every leaf takes the
   next line in tree order and a parent is centred between its first and last child, so equal rows give
@@ -205,34 +244,39 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
   Vue node slots, and SVG edges without a WebGL or 3D stack. It is used only as the renderer:
   dragging, connecting, deleting, and double-click zoom are disabled, the layout is recomputed only
   when the visible rows change, and no dagre or force layout is involved. Each node has exactly one
-  incoming edge, so an edge is identified by its target. The component is loaded with
-  `defineAsyncComponent`, so the library is downloaded only when the Graph view opens. The zoom and
-  fit controls are the page's own localized buttons rather than the Vue Flow controls package.
-- Neither view component implements a grouping rule; they render the normalized rows and receive only
-  the grouping name for the graph region's label.
+  incoming edge, so an edge is identified by its target. Status rows are drawn as small nodes with
+  the spinner, **Retry**, or **Show more**. The component is loaded with `defineAsyncComponent`, so
+  the library is downloaded only when the Graph view opens. The zoom and fit controls are the page's
+  own localized buttons rather than the Vue Flow controls package.
+- Neither view component implements a grouping rule; they render the rows and receive only the
+  grouping name for the graph region's label.
 
 ## Verification
 
-- `test/hierarchy.test.js` covers the endpoint shape, the first photo, child counts, the effective
-  location matching the items list, a single statement over 30 nesting levels with nothing written
-  and the grouping built from that one response, and real endpoint data grouped by the top-level
-  location with spaced legacy text and saved nested locations left untouched. The Location rules
-  cover the empty tree; named locations as virtual root-level nodes with per-location groups, reserved
-  keys, and no global group; normalization, the deterministic display name, blank and null locations
-  under No location, and unmodified items; branches kept whole under the top-level location with
-  descendant counts and 200-level nesting; row names; search with the location and ancestor path; and
-  search by location name. The Category rules cover one id-keyed node per category with its count,
-  same-name categories, direct same-category nesting at several depths, cross-category parents
-  becoming roots and never entering another category, no nesting across an intermediate
-  cross-category parent, every item exactly once, projection child counts versus the physical
-  `children_count`, location and *Stored inside* metadata, item and category search with
-  same-category paths, the same query in both groupings, real endpoint data with nothing written, and
-  separate per-grouping expansion with a search recomputed on switching. The graph layout covers
-  location nodes under the root, edges matching `parent_id` at every level, category-projection edges
-  and deterministic layout, collapse and expansion with a deterministic re-layout, no overlapping
-  nodes, a search revealing a nested match or a location and the fitted viewport, and the node limit
-  for a large location and a large category.
-- `test/e2e.test.js` reads the endpoint over HTTP in the nesting acceptance test.
+- `test/hierarchy.test.js` drives the service and the real client store, expansion, and layout over
+  an in-memory database. It covers the legacy endpoint; item fields against the item list; the
+  Location rules (virtual locations with containers first and a per-location Uncontained items group,
+  normalization and the deterministic display name including Cyrillic, branches kept whole at 200
+  levels, row names, search with the location and ancestor path through branches never loaded, and
+  search by location name); the Category rules (id-keyed nodes and counts, direct same-category
+  nesting, cross-category parents as roots, every item once, projection counts versus
+  `children_count`, *Stored inside* metadata, and searches with same-category paths); pages,
+  stable order with equal names, and **Show more**; batches of branches; every refused parameter; search pages without
+  repeats; lifecycle views and empty categories; a fixed statement count with nothing written; the
+  client's shared requests, stale answers after a cache clear or a new snapshot, a vanished branch,
+  **Retry**, and cancelled requests; the **Expand all** node and request budgets and its batched requests; damaged cycles; the
+  graph layout, collapse, search fitting, and one page per branch below the node limit; a search
+  from a cold cache showing every match behind more than a page of earlier siblings in both
+  groupings; the graph limit counting a cached multi-page branch, rows cut at the view's limit, and
+  **Expand all** leaving such a branch closed; a failed further page of groups ending in **Retry**;
+  the cache dropping closed branches past its node budget; a warm cache and crowding matching groups
+  never hiding a match under the graph limit, and the count of shown matches when they alone pass
+  it; nested wide branches paged with the cache within its budget after every page and coherent
+  paging afterwards; per-grouping expansion shared by the Tree
+  and the Graph; parity with the previous projection on a synthetic
+  inventory for both groupings, three lifecycles, and searches; and HTTP access for an Admin, a
+  Viewer, and a read token.
+- `test/e2e.test.js` reads the legacy endpoint over HTTP in the nesting acceptance test.
 - `test/e2e/hierarchy.spec.js` covers the Location tree (navigation, a location row with its count,
   two spellings in one location, no global group, expanding a location and opening a nested item, the
   location's own Uncontained items group, **Expand all**/**Collapse all**, no write requests, search
@@ -240,13 +284,15 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
   ten-level chain on a phone), the Location graph (the root and location nodes with their count,
   collapse and expansion, expansion kept when switching to the Tree, search highlighting, the zoom and
   fit controls, opening an item and returning with **Back**, double-clicks, a phone without sideways
-  scrolling), and the Category grouping: switching to Category Tree, a category row counting only its
-  items, expanding the category and a same-category nested item, *Stored inside* metadata for a
-  cross-category container, the container shown only under its own category, opening an item and
-  returning to the grouping with **Back**, Category Graph with its count, an item search in the graph
-  without the cross-category container, switching back to Location with the physical path intact, no
-  write requests, and the fallback of unknown address values. `test/e2e/bulk-move.spec.js` reads a
-  moved subtree under its new location.
+  scrolling), the Category grouping in both views, paging (**Show more** in a 55-item crate, *Showing
+  50 of 55 matches* with **Load more matches**, and no request to the legacy endpoint), **Expand all**
+  in the graph stopping below 500 nodes with its notice, a search result dropped at once when the
+  grouping changes while the new search is delayed and replaced by an error with **Retry** when the
+  new lifecycle view's search fails, a failed further page of groups keeping the first page with
+  **Retry**, and the fallback of unknown address values.
+  Tests that look for their own group page through the groups with **Show more**, because the shared
+  test database has more than one page of locations. `test/e2e/bulk-move.spec.js` reads a moved
+  subtree under its new location, and `test/e2e/lifecycle.spec.js` searches each lifecycle view.
 
 ## Notes and limitations
 
@@ -258,18 +304,21 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
 - Locations are flat free text: there are no nested locations, addresses, or location records.
 - Category grouping shows only direct same-category containment. It has no secondary storage links,
   relation types (*part of*, *installed in*), tags, or multiple categories per item.
-- Only item names and location or category names are searched; the broader **Items** search is not
-  used.
 - Items are not moved, reordered, or edited from either view; use **Stored inside** in the item form,
   or **Move to…** on the **Items** list for several items at once (see
   [Nested items](nested-items.md#bulk-move)). Both views read the result on their next load, and a
   bulk move keeps selected subtrees intact, so descendants stay below the same moved roots, follow the
   location of their new outermost container, and search paths follow the new containers.
 - Graph node positions are computed, never saved, and there is no minimap.
-- The graph draws at most 500 visible nodes at once; wide or fully expanded inventories are better
-  read in the Tree, which has no limit.
+- The graph draws at most 500 nodes at once; wide or fully expanded inventories are better read in
+  the Tree. **Expand all** opens at most 2,000 rows in the Tree; beyond that, open branches one at a
+  time or search.
 - Rows that belong to a damaged cycle, which the API cannot create, are not shown and are not matched
   by a search, because no root item leads to them. Nothing is repaired automatically.
-- All nodes are loaded in one request; branches are not loaded lazily.
+- Pages are offset-based and ordered by name and id: if items are added or renamed between two
+  pages of one branch, the next answer comes from a newer snapshot and the page reloads the opened
+  branches rather than mixing the two states.
+- Search matches item names and location or category names, not serial numbers, notes, or custom
+  fields; use the **Items** search for those.
 - Containment itself is described in [Nested items](nested-items.md), and the displayed location in
   [Effective location inheritance](effective-location-inheritance.md).

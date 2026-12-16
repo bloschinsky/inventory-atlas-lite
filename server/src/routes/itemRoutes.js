@@ -2,13 +2,19 @@ import { Router } from 'express';
 import { httpError } from '../httpError.js';
 import { BATCH_REQUEST_FIELD } from '../../../shared/batchPhotos.js';
 
-export const createItemRoutes = ({ itemService, bulkReplaceService, itemTransferService, itemLifecycleService, batchItemUpload }) => {
+export const createItemRoutes = ({ itemService, hierarchyService, bulkReplaceService, itemTransferService, itemLifecycleService, batchItemUpload }) => {
   const router = Router();
 
   router.get('/api/items', (req, res) => res.json(itemService.list(req.query)));
   // Registered before /api/items/:id so the literal paths are not read as item identifiers.
   router.get('/api/items/columns', (req, res) => res.json(itemService.columns()));
+  // The legacy flat list of every node, kept for existing callers; the Hierarchy page reads the paged routes below.
   router.get('/api/items/hierarchy', (req, res) => res.json(itemService.hierarchy(req.query)));
+  // The shared browsing API: group summaries, one page of a node's children, and a search with paths.
+  router.get('/api/items/hierarchy/groups', (req, res) => res.json(hierarchyService.groups(req.query)));
+  router.get('/api/items/hierarchy/children', (req, res) => res.json(hierarchyService.children(req.query)));
+  router.get('/api/items/hierarchy/branches', (req, res) => res.json(hierarchyService.branches(req.query)));
+  router.get('/api/items/hierarchy/search', (req, res) => res.json(hierarchyService.search(req.query)));
   router.get('/api/items/parent-candidates', (req, res) => res.json(itemService.parentCandidates(req.query)));
   router.get('/api/items/transferred-to-suggestions', (req, res) => res.json(itemService.transferredToSuggestions(req.query)));
   router.get('/api/items/location-suggestions', (req, res) => res.json(itemService.locationSuggestions(req.query)));

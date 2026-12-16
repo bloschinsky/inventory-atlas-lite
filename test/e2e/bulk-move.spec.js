@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures.js';
-import { createCategory, createItem, detail, unique } from './helpers.js';
+import { createCategory, createItem, detail, revealHierarchyGroup, unique } from './helpers.js';
 
 const SEARCH = 'Search name, description, serial number, transferred to, specific location or text fields…';
 
@@ -69,6 +69,7 @@ test('moves a selected container and its selected content while preserving their
   // The Hierarchy tree shows Box B > Box A > Camera under Box B's location after its normal load.
   await page.goto('/hierarchy');
   await page.mouse.move(600, 400);
+  await revealHierarchyGroup(page, home);
   await page.getByRole('button', { name: `Expand ${home}`, exact: true }).click();
   await page.getByRole('button', { name: `Expand ${boxB.name}` }).click();
   await page.getByRole('button', { name: `Expand ${boxA.name}` }).click();

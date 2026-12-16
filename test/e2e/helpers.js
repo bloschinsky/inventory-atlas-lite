@@ -43,3 +43,19 @@ export async function setAiEnabled(request, enabled) {
   expect(response.ok(), `PUT /api/settings/ai returned ${response.status()}`).toBeTruthy();
   expect((await response.json()).enabled, 'the saved AI state did not match the requested one').toBe(enabled);
 }
+
+/*
+  The Hierarchy loads its groups one bounded page at a time, and the suite's shared database holds
+  many locations and categories, so a test's own group may be on a later page. Loads the next group
+  page (the last Show more of the tree or graph) until the group's toggle is shown. `scope` is the
+  page or the graph region.
+*/
+export async function revealHierarchyGroup(scope, name) {
+  const toggle = scope.getByRole('button', { name: new RegExp(`^(Expand|Collapse) ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) });
+  await expect(scope.locator('.hierarchy-row, .hierarchy-node').first()).toBeVisible();
+  await expect(async () => {
+    if (await toggle.count()) return;
+    await scope.getByRole('button', { name: /^Show (1|\d+) more/ }).last().click({ timeout: 2000 });
+    await expect(toggle).toHaveCount(1, { timeout: 2000 });
+  }).toPass();
+}
