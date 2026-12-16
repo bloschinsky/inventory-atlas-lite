@@ -352,6 +352,62 @@ test('Expand all in the graph stops within the node limit and says so', async ({
   await expect(page.locator('.hierarchy-partial')).toHaveCount(0);
 });
 
+test('a search result is only shown for its own grouping and lifecycle view, and a failed replacement offers Retry', async ({ page, request }) => {
+  const category = await createCategory(request, unique('Scoped'));
+  const token = unique('scopedlamp');
+  await createItem(request, { name: `${token} one`, category_id: category.id, location: unique('Scoped Hall') });
+  await page.goto('/hierarchy');
+  await page.mouse.move(600, 400);
+  await page.getByLabel('Search hierarchy').fill(token);
+  await expect(page.locator('.hierarchy-match')).toHaveCount(1);
+
+  // The search of the new grouping answers late: the old result is gone at once, never shown under it.
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/items/hierarchy/search?**', async route => { await gate; await route.continue(); });
+  await page.getByText('Category', { exact: true }).click();
+  await expect(page).toHaveURL(/group=category/);
+  await expect(page.locator('.hierarchy-match')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Load more matches' })).toHaveCount(0);
+  release();
+  await expect(page.locator('.hierarchy-match')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: `Collapse ${category.name}`, exact: true })).toBeVisible();
+  await page.unroute('**/api/items/hierarchy/search?**');
+
+  // A failed search of another lifecycle view shows an error with Retry instead of the old matches.
+  let fail = true;
+  await page.route('**/api/items/hierarchy/search?**', route => (fail ? route.fulfill({ status: 503, body: '' }) : route.continue()));
+  await page.locator('label[for="hierarchy-lifecycle-all"]').click();
+  const failed = page.getByRole('alert').filter({ has: page.getByRole('button', { name: 'Retry' }) });
+  await expect(failed).toBeVisible();
+  await expect(page.locator('.hierarchy-match')).toHaveCount(0);
+  fail = false;
+  await failed.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.locator('.hierarchy-match')).toHaveCount(1);
+});
+
+test('a failed further page of groups keeps the groups shown and offers Retry', async ({ page, request }) => {
+  const category = await createCategory(request, unique('Many rooms'));
+  // More groups than one page, whatever else the shared database holds.
+  for (let index = 0; index < 51; index++) await createItem(request, { name: unique('Room item'), category_id: category.id, location: unique('Room') });
+  let fail = true;
+  await page.route(/\/api\/items\/hierarchy\/groups\?.*offset=50/, route => (fail ? route.fulfill({ status: 503, body: '' }) : route.continue()));
+  await page.goto('/hierarchy');
+  await page.mouse.move(600, 400);
+  const tree = page.locator('[data-tour="hierarchy-tree"]');
+  const groups = page.getByRole('button', { name: /^Expand (?!all$)/ });
+  await expect(groups).toHaveCount(50);
+  await page.getByRole('button', { name: /^Show \d+ more of \d+$/ }).click();
+  // The first page stays, and the failed one ends the list with Retry.
+  await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
+  await expect(groups).toHaveCount(50);
+  fail = false;
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+  expect(await groups.count()).toBeGreaterThan(50);
+  await expect(tree).toBeVisible();
+});
+
 test('an unknown grouping or view in the address falls back to Location and Tree', async ({ page, request }) => {
   const category = await createCategory(request, unique('Fallback'));
   await createItem(request, { name: unique('Fallback item'), category_id: category.id });

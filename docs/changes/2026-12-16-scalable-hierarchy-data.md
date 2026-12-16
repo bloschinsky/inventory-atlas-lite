@@ -99,6 +99,12 @@ download, and its Expand all produced 50,182 rows.
 
 | Items | Step | Baseline | After |
 | ---: | --- | --- | --- |
+| 100 | First rows | 366 ms, 1 request, 27 KB, 4.6 MB heap | 461 ms, 1 request, 1.3 KB, 4.6 MB heap |
+| 100 | Search | 44 ms, 13 rows | 345 ms (incl. 250 ms debounce), 1 request, 13 rows |
+| 100 | Expand all | 120 ms, 117 rows, 6.5 MB heap, 1,671 DOM nodes | 244 ms, 13 requests, 117 rows (complete), 6.7 MB heap, 1,672 DOM nodes |
+| 500 | First rows | 374 ms, 1 request, 136 KB, 4.9 MB heap | 546 ms, 1 request, 2.7 KB, 4.6 MB heap |
+| 500 | Search | 137 ms, 123 rows, 7.0 MB heap | 850 ms (incl. 250 ms debounce), 7 requests, 123 rows, 7.0 MB heap |
+| 500 | Expand all | 364 ms, 541 rows, 11.1 MB heap, 7,035 DOM nodes | 826 ms, 54 requests, 541 rows (complete), 11.2 MB heap, 7,036 DOM nodes |
 | 1,000 | First rows | 399 ms, 1 request, 274 KB, 5.3 MB heap | 369 ms, 1 request, 3.8 KB, 4.7 MB heap |
 | 1,000 | Search | 228 ms, 244 rows, 8.6 MB heap | 531 ms (incl. 250 ms debounce), 167 rows, 60 KB, 7.2 MB heap |
 | 1,000 | Expand all | 485 ms, 1,062 rows, 16.4 MB heap, 13,643 DOM nodes | 1,097 ms, 70 requests, 1,062 rows (complete), 16.1 MB heap, 13,644 DOM nodes |
@@ -113,7 +119,56 @@ Opening the largest location took 101–351 ms before and 78–159 ms after. The
 the change include the 250 ms debounce. A small inventory still opens completely with Expand all
 (1,000 items here), but it costs more requests and time than the single download did. A larger one
 stops at the 2,000-row budget and says so, instead of freezing the page. The baseline search showed
-every match at once. Now the first 50 are shown with the total, and the rest load on request.
+every match at once. Now the first 50 are shown with the total, and the rest load on request. At
+100 and 500 items the paged page is slower than the single download (by 0.1–0.7 s), because it
+asks the server for what the browser used to compute; from 10,000 items it is faster, and its
+memory no longer grows with the inventory. The 100 and 500 rows were measured after the review
+fixes below, their baseline on `master` with the same script. The 50,000-item page was measured
+again after the fixes (first rows 607 ms, search 872 ms, Expand all 3,267 ms with 36 requests,
+2,000 rows, partial, 26.4 MB heap), within run-to-run noise of the first measurement.
+
+### Bounds
+
+| What | Bound |
+| --- | --- |
+| One page of a branch, of groups, or of search matches | 50 (the API allows 200) |
+| Branches in one `branches` request | 25 |
+| Rows the Tree shows | 3,000; open rows past it are left out, not loaded, and a notice says so |
+| Nodes the Graph draws | 500 with the root; the same cut and notice |
+| **Expand all** | 2,000 rows or 250 requests in the Tree, 499 rows in the Graph, four requests at a time |
+| Matches one search loads | 500; past it the page asks for a narrower search |
+| Nodes one cache keeps | 5,000; past it, every branch not open on screen is dropped |
+| Caches kept | 4 (grouping × lifecycle), least recently used dropped |
+
+## Review follow-up
+
+The pull request review found three correctness problems and two missing bounds; all are fixed in
+this branch.
+
+- **A match beyond a loaded page was not shown.** Below a matching group or container the rows
+  listed only the loaded pages, so a match the search returned but the first page did not hold
+  stayed hidden. `visibleRows()` now lists the loaded pages and then the path children they do not
+  hold yet; **Show more** counts those as shown and its next page still starts at the loaded count,
+  so a page that brings the match again never repeats it.
+- **The Graph limit missed cached pages.** The guard assumed one page per opened branch. It now
+  counts the rows the opening would really show (`openingGrowth()`: every cached page and open
+  descendant) plus the most each loading branch can add (`pendingGrowth()`), for opening, **Show
+  more**, **Retry**, and each **Expand all** step. Whatever still grows past it is cut at the limit
+  by `visibleRows(..., { limit })` with a notice, and nothing past it loads, so the graph is never
+  replaced by a warning. The *graph too large* message is gone.
+- **A search result outlived its view.** It was matched to the query text only. It is now scoped to
+  the context, its data revision, and the query; any change drops it at once, **Load more matches**
+  works only on the shown result, a failed new search shows an error with **Retry**, and a failed
+  further page keeps the matches shown and offers **Retry** beside them.
+- **A failed further page of groups lost its controls.** The group level now ends in its loading,
+  **Retry**, or **Show more** row whenever groups are shown, like any branch.
+- **The cache grew with browsing.** Each context keeps at most 5,000 nodes: past that, every branch
+  that is not open on screen is dropped whole (an open branch keeps all of its pages), together with
+  nodes no kept branch lists, and loads again when reopened. A search loads at most 500 matches, and
+  the views show at most 3,000 rows (Tree) and 500 nodes (Graph).
+- **#118 contract.** A test pages through `GET /api/items?categoryId=…&lifecycle=…&pageSize=…` for
+  every category in every lifecycle view and checks that it lists exactly the members, nested ones
+  included, that `groups?group=category&empty=include` counts.
 
 ## Verification
 
@@ -121,14 +176,17 @@ every match at once. Now the first 50 are shown with the total, and the rest loa
 - `npm test`: 507 tests, 504 passed, 1 skipped, 2 failed. The two failures are the `test/landing.test.js` guide
   tests that fail on this Windows checkout because of CRLF line endings, as on `master`. With both
   guides converted to LF, `test/landing.test.js` passed 20/20.
-- `test/hierarchy.test.js` (33 tests) covers keys and their validation; item fields against the item
+- `test/hierarchy.test.js` (38 tests) covers keys and their validation; item fields against the item
   list; the Location and Category rules through the real client store, expansion, and layout; pages,
   stable order with equal names, and **Show more**; batches of branches; every refused parameter;
   search pages without repeats; lifecycle views and empty categories; a fixed statement count with
   nothing written at two inventory sizes; shared requests, stale answers, a vanished branch, **Retry**,
   and cancelled requests; the Expand all budgets and batches; damaged cycles; the graph limit; and
   parity with the previous whole-inventory projection on a 700-item synthetic inventory for both
-  groupings, all three lifecycles, and five searches. Over HTTP it covers an Admin, a Viewer, a
+  groupings, all three lifecycles, and five searches. The review added a search from a cold cache
+  with every match behind more than a page of earlier siblings in both groupings, the graph limit
+  over a cached nine-page branch with rows cut at the view's limit, a failed further page of groups
+  with **Retry**, the cache budget, and the #118 item list contract. Over HTTP it covers an Admin, a Viewer, a
   read token, and signed-out requests. `test/auth.test.js` reads the new routes as a Viewer.
 - `npm run build` and `npm run demo:build`: passed.
 - `APP_VERSION=0.79.0 npm run test:e2e --workers=1` (with `E2E_API_PORT=3800
@@ -143,3 +201,9 @@ every match at once. Now the first 50 are shown with the total, and the rest loa
   locations.
 - `node scripts/hierarchy-benchmark.mjs --http` and `--browser` (after `npm run build`) produced the
   numbers above.
+- After the review fixes: `npm run lint` passed; `npm test` 512 tests, 509 passed, 1 skipped, and
+  the same 2 CRLF landing guide failures; the hierarchy, bulk move, lifecycle, fluid workspace, demo,
+  and tour e2e specs with the settings above: 59 passed, 0 failed, including two new hierarchy tests:
+  a search result dropped at once when the grouping changes while the new search is delayed and
+  replaced by an error with **Retry** when the new lifecycle view's search fails, and a failed
+  further page of groups keeping the first page with **Retry**.

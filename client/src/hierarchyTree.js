@@ -1,4 +1,5 @@
 import { ROOT } from '../../shared/hierarchyKeys.js';
+import { PAGE_SIZE } from './hierarchySource.js';
 
 /*
   The rows of the Hierarchy page, shared by the Tree and Graph views. The server owns both projections
@@ -15,54 +16,117 @@ export { ROOT };
 const childTotal = node => (node.type === 'item' ? node.content_count : node.child_count);
 
 /*
-  The rows currently on screen, in order, with their depth and the key of the row they sit in (ROOT
-  for the group level). `view` is a hierarchySource context; `expanded` the opened keys. Only open
-  branches are walked, so collapsed descendants are never rendered. With a `search` result, a node on
-  the path to a match lists only the children leading to matches, while a match and everything below
-  it (and a matching group) list their loaded children in full, as when browsing.
+  The rows of a projection, walked from a node down through its open branches; see visibleRows().
+  Walking stops once `limit` rows are listed, and `truncated` then says that some open rows were left
+  out. Rows come in tree order (a parent before its children), so any first part of them is still a
+  whole tree.
 */
-export function visibleRows(view, expanded, search = null) {
+function projection(view, expanded, search, limit) {
   const rows = [];
+  let truncated = false;
   const nodeOf = key => search?.nodes.get(key) ?? view.node(key);
+  const add = row => {
+    if (rows.length >= limit) { truncated = true; return false; }
+    rows.push(row);
+    return true;
+  };
 
-  // The status row of an open branch that is not complete, if any.
-  const status = (key, branch, total, depth) => {
+  // The status row of an open branch that is not complete, if any. `extra` are its unloaded children
+  // already shown as the path to a match, which the next pages may bring again but never count twice.
+  const status = (key, branch, total, depth, extra = 0) => {
+    const base = { branchKey: key, parent: key, depth, total, loaded: (branch?.keys.length ?? 0) + extra };
     if (!branch || branch.status === 'idle' || branch.status === 'loading') {
-      rows.push({ key: `${key}#loading`, type: 'loading', branchKey: key, parent: key, depth, requested: branch?.status === 'loading' });
+      add({ ...base, key: `${key}#loading`, type: 'loading', requested: branch?.status === 'loading' });
     } else if (branch.status === 'error') {
-      rows.push({ key: `${key}#error`, type: 'error', branchKey: key, parent: key, depth, error: branch.error });
-    } else if (branch.keys.length < total) {
-      rows.push({ key: `${key}#more`, type: 'more', branchKey: key, parent: key, depth, remaining: total - branch.keys.length });
+      add({ ...base, key: `${key}#error`, type: 'error', error: branch.error });
+    } else if (base.loaded < total) {
+      add({ ...base, key: `${key}#more`, type: 'more', remaining: total - base.loaded });
     }
   };
 
+  /*
+    `full` is true below a search match, where every child is listed as when browsing. With a search,
+    a node on the path to a match lists only the children leading to matches; a match (or a node
+    below one) lists its loaded pages and then any further children on the path to a match that
+    those pages do not hold yet, so every match of the result shows without loading unrelated pages.
+  */
   const walk = (key, parent, depth, group, full) => {
+    if (truncated) return;
     const node = nodeOf(key);
     if (!node) return;
     const own = node.type === 'location' || node.type === 'category' ? node : group;
-    // Below a match (or a matching group) every child is shown, exactly as when browsing.
     const complete = !search || full || search.matches.has(key);
     const branch = complete ? view.branch(key) : null;
-    const children = complete ? branch?.keys ?? [] : search.children.get(key) ?? [];
+    const path = search?.children.get(key) ?? [];
+    let children = path;
+    let extra = 0;
+    if (complete) {
+      const loaded = branch?.keys ?? [];
+      const listed = new Set(loaded);
+      const beyond = path.filter(child => !listed.has(child));
+      children = beyond.length ? [...loaded, ...beyond] : loaded;
+      extra = beyond.length;
+    }
     const total = complete ? childTotal(node) : children.length;
     const open = expanded.has(key) && total > 0;
-    const row = { key, type: node.type, node, group: own, depth, parent, childCount: total, expanded: open };
+    const row = { key, type: node.type, node, group: own, depth, parent, childCount: total, expanded: open, within: full };
     if (node.type === 'item') Object.assign(row, { item: node, contentCount: node.content_count, storedIn: node.stored_in });
     else if (node.type !== 'uncontained') row.itemCount = node.item_count;
-    rows.push(row);
-    if (!open) return;
+    if (!add(row) || !open) return;
     for (const child of children) walk(child, key, depth + 1, own, complete && Boolean(search));
-    if (complete) status(key, branch, total, depth + 1);
+    if (complete) status(key, branch, total, depth + 1, extra);
   };
 
+  return { rows, walk, status, isTruncated: () => truncated };
+}
+
+/*
+  The rows currently on screen, in order, with their depth and the key of the row they sit in (ROOT
+  for the group level). `view` is a hierarchySource context; `expanded` the opened keys. Only open
+  branches are walked, so collapsed descendants are never rendered. A branch that is open but not
+  complete ends in one status row, the group level as well once its first page is shown, so a failed
+  or further page of groups always keeps its Retry or Show more. With a `search` result only the
+  matches and their paths are listed (see walk above). At most `limit` rows are returned; the array's
+  `truncated` property says whether open rows were left out.
+*/
+export function visibleRows(view, expanded, search = null, { limit = Infinity } = {}) {
+  const { rows, walk, status, isTruncated } = projection(view, expanded, search, limit);
   if (search) {
     for (const key of search.children.get(ROOT) ?? []) walk(key, ROOT, 0, null, false);
-    return rows;
+  } else {
+    const root = view.branch(ROOT);
+    for (const key of root?.keys ?? []) walk(key, ROOT, 0, null, false);
+    if (root?.keys.length && !isTruncated()) status(ROOT, root, root.total, 0);
   }
-  const root = view.branch(ROOT);
-  for (const key of root?.keys ?? []) walk(key, ROOT, 0, null, false);
-  if (root?.status === 'ready') status(ROOT, root, root.total, 0);
-  return rows;
+  // Not enumerable, so the rows still compare and spread as a plain list.
+  return Object.defineProperty(rows, 'truncated', { value: isTruncated() });
+}
+
+/*
+  How many rows a status row may still add once its branch answers: a loading or failed branch its
+  first page and a Show more row, a further page its next page. Cached contents are counted exactly
+  by the rows themselves; this bounds only what is not loaded yet.
+*/
+export function pendingGrowth(row) {
+  const left = row.total - row.loaded;
+  if (row.type === 'more') return Math.min(left, PAGE_SIZE);
+  if (row.type !== 'loading' && row.type !== 'error') return 0;
+  return Math.min(left, PAGE_SIZE) + (left > PAGE_SIZE ? 1 : 0) - 1;
+}
+
+// The rows shown now plus what their loading branches may still add.
+export const rowsWithPending = rows => rows.length + rows.reduce((sum, row) => sum + (row.type === 'loading' ? pendingGrowth(row) : 0), 0);
+
+/*
+  How many rows opening the closed `row` adds below it, counted on the cached data with every open
+  branch below it (a cached branch with several pages, and descendants left open, count in full),
+  plus what its loading branches may still add. Used to refuse or bound an opening before it is made.
+*/
+export function openingGrowth(view, expanded, search, row) {
+  const opened = new Set(expanded).add(row.key);
+  const { rows, walk } = projection(view, opened, search, Infinity);
+  walk(row.key, row.parent, row.depth, row.group, row.within);
+  return rowsWithPending(rows) - 1;
 }
 
 // The name a row is announced by, for its expand/collapse button; `t` is the vue-i18n translate function.

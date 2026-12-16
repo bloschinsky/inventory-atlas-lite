@@ -1,6 +1,6 @@
 import { computed, reactive, ref, watch } from 'vue';
-import { ROOT, visibleRows } from './hierarchyTree.js';
-import { BRANCH_BATCH, PAGE_SIZE } from './hierarchySource.js';
+import { ROOT, openingGrowth, pendingGrowth, visibleRows } from './hierarchyTree.js';
+import { BRANCH_BATCH } from './hierarchySource.js';
 
 // Expand all stops before showing more rows than this in the Tree, or after this many requests.
 export const TREE_EXPAND_BUDGET = 2000;
@@ -9,40 +9,54 @@ const CONCURRENCY = 4;
 // How often a running Expand all shows what it has opened so far.
 const PUBLISH_MS = 1000;
 
-// How many rows opening a row (or loading its next page) adds at most: one page and a status row.
-const growth = row => (row.type === 'more' ? Math.min(row.remaining, PAGE_SIZE) + 1
-  : Math.min(row.childCount, PAGE_SIZE) + (row.childCount > PAGE_SIZE ? 1 : 0));
+// The most rows the Tree shows at once; the Graph has its own, smaller limit (see the page).
+export const TREE_ROW_LIMIT = 3000;
 
 /*
   The opened branches of the Hierarchy page, shared by the Tree and Graph views so switching views
   keeps them. Each grouping keeps its own browsing set, because the same item can sit at a different
   place in each projection, so switching Location -> Category -> Location restores both. A search
   keeps a separate set, so clearing it returns to the branches the user had opened before it.
-  `view` and `search` are refs of the page (a hierarchySource context and a search result or null).
+  `view` and `search` are refs of the page (a hierarchySource context and a search result or null);
+  `rowLimit()` the most rows the current view shows, whatever is open.
 
-  Every open branch that is not loaded yet is requested here, and only those: nothing is prefetched.
+  Every open branch that is not loaded yet is requested here, and only those that show within the row
+  limit: nothing is prefetched, and nothing past the limit is loaded.
 */
-export function useHierarchyExpansion(view, search) {
+export function useHierarchyExpansion(view, search, { rowLimit = () => TREE_ROW_LIMIT } = {}) {
   const browseExpanded = { location: ref(new Set()), category: ref(new Set()) };
   const searchExpanded = ref(new Set());
   const expansion = () => (search.value ? searchExpanded : browseExpanded[view.value.group]);
-  const rows = computed(() => visibleRows(view.value, expansion().value, search.value));
+  const expanded = computed(() => expansion().value);
+  const progress = reactive({ running: false, partial: false });
+  const rows = computed(() => visibleRows(view.value, expansion().value, search.value, { limit: rowLimit() }));
+  // True when open rows are left out because the view shows its most rows.
+  const truncated = computed(() => rows.value.truncated);
 
   // A new search opens its paths; a further page of the same search adds its paths to what is open.
-  let shownQuery = null;
+  let shownScope = null;
   watch(search, value => {
-    if (!value) { shownQuery = null; return; }
-    const kept = value.query === shownQuery ? searchExpanded.value : [];
+    if (!value) { shownScope = null; return; }
+    const kept = value.scope === shownScope ? searchExpanded.value : [];
     searchExpanded.value = new Set([...kept, ...value.expanded]);
-    shownQuery = value.query;
+    shownScope = value.scope;
   });
 
-  // The root (the group summary, also behind the page's total and loading state) and every open branch
-  // without its first page load as soon as they show, during a search as well.
-  watch([rows, () => view.value.branch(ROOT)?.status], () => {
+  /*
+    The root (the group summary, also behind the page's total and loading state) and every open branch
+    without its first page load as soon as they show, during a search as well. Then the cache is kept
+    within its budget, around the branches on screen; not while Expand all works on branches it has
+    not shown yet.
+  */
+  watch([rows, () => view.value.branch(ROOT)?.status, () => progress.running], () => {
     const context = view.value;
     if (!context.branch(ROOT)) context.load(ROOT);
     for (const row of rows.value) if (row.type === 'loading' && !row.requested) context.load(row.branchKey);
+    if (!progress.running) {
+      const keep = new Set([ROOT]);
+      for (const row of rows.value) if (row.expanded) keep.add(row.key);
+      context.trim(keep);
+    }
   }, { immediate: true });
 
   // Sets are replaced rather than mutated, so the computed rows always follow.
@@ -56,13 +70,14 @@ export function useHierarchyExpansion(view, search) {
   /*
     Expand all within a budget: open every branch and load every page, breadth first in row order,
     a few requests at a time (closed branches BRANCH_BATCH to a request), until nothing is left (a
-    small inventory opens completely, as before) or the next step would pass `budget` rows or
-    `requestBudget` requests. It works on its own copy of the opened set and shows it every
-    PUBLISH_MS and at the end, so the views do not redraw every row after every step. The result says
-    whether it stopped early, so the page can say that some branches stayed closed. Collapse all, a
-    new Expand all, a new search, or `stop()` cancels a running one.
+    small inventory opens completely, as before) or the next step could pass `budget` rows or
+    `requestBudget` requests. A step is counted on the cached data (a cached branch opens with all
+    of its loaded pages and the branches left open below it) plus the most its loads can add. It
+    works on its own copy of the opened set and shows it every PUBLISH_MS and at the end, so the
+    views do not redraw every row after every step. The result says whether it stopped early, so the
+    page can say that some branches stayed closed. Collapse all, a new Expand all, a new search, or
+    `stop()` cancels a running one.
   */
-  const progress = reactive({ running: false, partial: false });
   let run = 0;
   async function expandAll({ budget = TREE_EXPAND_BUDGET, requestBudget = EXPAND_REQUEST_BUDGET } = {}) {
     const token = ++run;
@@ -79,15 +94,17 @@ export function useHierarchyExpansion(view, search) {
       shown = Date.now();
     };
     const current = () => (token === run && view.value === context && expansion() === target && search.value === searched
-      ? visibleRows(context, opening, search.value) : null);
+      ? visibleRows(context, opening, searched, { limit: budget + 1 }) : null);
     try {
       for (;;) {
         const visible = current();
         if (!visible) return;
+        if (visible.truncated) { partial = true; break; }
         if (Date.now() - shown >= PUBLISH_MS) publish();
-        // Branches that are still loading, or failed to start, load first.
+        // Branches that are still loading, or failed to start, load first, if what they bring fits.
         const waiting = visible.filter(row => row.type === 'loading');
         if (waiting.length) {
+          if (visible.length + waiting.reduce((sum, row) => sum + pendingGrowth(row), 0) > budget) { partial = true; break; }
           // Only a branch nobody has requested yet costs a request; the others are already on their way.
           const fresh = waiting.filter(row => !row.requested).length;
           if (requests + fresh > requestBudget) { partial = true; break; }
@@ -104,8 +121,9 @@ export function useHierarchyExpansion(view, search) {
           if (row.type !== 'more' && !(row.childCount > 0 && !row.expanded)) continue;
           const next = row.type === 'more' ? cost(opened.length, pages.length + 1) : cost(opened.length + 1, pages.length);
           if (next > CONCURRENCY) break;
-          if (size + growth(row) > budget || requests + next > requestBudget) { partial = true; break; }
-          size += growth(row);
+          const growth = row.type === 'more' ? pendingGrowth(row) : openingGrowth(context, opening, searched, row);
+          if (size + growth > budget || requests + next > requestBudget) { partial = true; break; }
+          size += growth;
           (row.type === 'more' ? pages : opened).push(row);
         }
         if (!opened.length && !pages.length) {
@@ -126,5 +144,8 @@ export function useHierarchyExpansion(view, search) {
   const stop = () => { run += 1; progress.running = false; };
   const collapseAll = () => { stop(); progress.partial = false; setExpanded(new Set()); };
 
-  return { rows, toggle, expandAll, collapseAll, stop, progress };
+  // How many rows opening the closed `row` would add, cached branches below it included.
+  const growthOf = row => openingGrowth(view.value, expansion().value, search.value, row);
+
+  return { rows, expanded, truncated, toggle, expandAll, collapseAll, stop, progress, growthOf };
 }

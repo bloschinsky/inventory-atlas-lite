@@ -42,7 +42,11 @@ Category: Inventory → Category → category-root items → same-category neste
 - Branches start collapsed. Expanding is per node, at any depth, and loads that node's first 50
   children; a branch with more ends in a **Show N more of M** row that loads the next page in place.
   A branch that is loading shows a spinner row, and one that failed shows the error with **Retry**,
-  while the rest of the hierarchy stays usable. **Expand all** opens groups and branches level by
+  while the rest of the hierarchy stays usable. The group level works the same way: past the first
+  50 groups it ends in **Show more**, and a failed further page keeps the groups shown and ends in
+  **Retry**. The Tree shows at most 3,000 rows and the Graph 500 nodes; when open branches hold
+  more, the rows past the limit are left out (and not loaded) with a notice to collapse branches or
+  search. **Expand all** opens groups and branches level by
   level and loads their pages, many branches to a request, while the page announces *Expanding
   branches…* with a **Stop** button. It stops early rather than make the page unresponsive — after
   2,000 rows or 250 requests in the Tree, or before the Graph would pass 500 nodes — and then says
@@ -54,13 +58,20 @@ Category: Inventory → Category → category-root items → same-category neste
 - The page shows a loading state, an error with **Retry**, an empty-inventory state with **Add item**,
   and the no-matches state. The heading counts the items of the view.
 - Loaded pages are cached per grouping and lifecycle while the page is open, so switching back and
-  forth does not load them again. Any change made in the application, a restore, a demo reset, or a
+  forth does not load them again. Each cache keeps at most 5,000 nodes: past that, every branch that
+  is not open on screen is dropped and loads again from its first page when it is reopened, while an
+  open branch keeps all of its pages. Any change made in the application, a restore, a demo reset, or a
   sign-out clears the cache; a change made elsewhere is noticed when the page opens or a later
   answer comes from newer data, and the opened branches then load again.
 - **Search hierarchy** runs on the server 250 ms after typing stops; a newer query cancels the older
   one. The status line says *Searching…*, then the number of matches. When there are more than the
   first 50 it says *Showing 50 of N matches* and offers **Load more matches**, so a partial result is
-  never presented as complete.
+  never presented as complete. A search loads at most 500 matches; past that it asks for a narrower
+  search. A match is shown inside its path even when it lies beyond the loaded pages of a matching
+  container or group, after the page already loaded, and it is not counted again in **Show more**.
+  A result is only ever shown for the grouping, lifecycle view, data, and text it was read for: any
+  of them changing drops it at once, a failed new search shows an error with **Retry**, and a failed
+  **Load more matches** keeps the matches shown and offers **Retry** beside them.
 
 ### Location grouping
 
@@ -156,9 +167,14 @@ Category: Inventory → Category → category-root items → same-category neste
 - The pane is a region named *Storage graph* in Location grouping and *Category graph* in Category
   grouping. Its height follows the window (`clamp(22rem, 65vh, 44rem)`) and the page never scrolls
   sideways; on a phone the graph fits smaller and stays pannable, and the controls stay above it.
-- The graph never draws more than 500 nodes, group nodes included. Opening a branch, or **Show
-  more**, that would pass the limit is refused with a notice asking to collapse branches, search, or
-  use the Tree, and the graph already drawn stays as it is; **Expand all** stops before the limit.
+- The graph never draws more than 500 nodes, group nodes included. Opening a branch, **Show more**,
+  or **Retry** that could pass the limit is refused with a notice asking to collapse branches,
+  search, or use the Tree, and the graph already drawn stays as it is. The check counts what the
+  rows would really be: a branch already read in the Tree opens with every cached page and the
+  branches left open below it, and each loading branch with the most its answer can add. **Expand
+  all** counts its steps the same way and stops before the limit. Whatever still grows past it
+  (search paths, pages answering together) is cut at the limit with a notice, so the graph is never
+  replaced by a warning.
 - The graph is read-only: nodes cannot be dragged, connected, or deleted, and nothing is written.
 
 ### Item lifecycle
@@ -181,7 +197,8 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
   `test/hierarchyReference.js`, the oracle the server projections are tested against.
 - `client/src/hierarchySource.js` is the client store shared by the Tree and the Graph. One context
   per grouping and lifecycle (the four most recent are kept) caches the nodes and the loaded pages of
-  each branch, with its status (`loading`, `ready`, or `error`) and total. A branch has at most one
+  each branch, at most `MAX_CACHED_NODES` (5,000) nodes: `trim()` then drops every branch that is
+  not open on screen, whole, with the nodes no kept branch lists, with its status (`loading`, `ready`, or `error`) and total. A branch has at most one
   request in flight, so repeated opens share it. Every answer's `snapshot` is compared with the
   cached one: from different data, or a `404` for a listed node, the cache is cleared and a new
   generation starts, so answers of an older generation are dropped. `loadMany()` opens many
@@ -238,8 +255,12 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
   repeats; lifecycle views and empty categories; a fixed statement count with nothing written; the
   client's shared requests, stale answers after a cache clear or a new snapshot, a vanished branch,
   **Retry**, and cancelled requests; the **Expand all** node and request budgets and its batched requests; damaged cycles; the
-  graph layout, collapse, search fitting, and one page per branch below the node limit; per-grouping
-  expansion shared by the Tree and the Graph; parity with the previous projection on a synthetic
+  graph layout, collapse, search fitting, and one page per branch below the node limit; a search
+  from a cold cache showing every match behind more than a page of earlier siblings in both
+  groupings; the graph limit counting a cached multi-page branch, rows cut at the view's limit, and
+  **Expand all** leaving such a branch closed; a failed further page of groups ending in **Retry**;
+  the cache dropping closed branches past its node budget; per-grouping expansion shared by the Tree
+  and the Graph; parity with the previous projection on a synthetic
   inventory for both groupings, three lifecycles, and searches; and HTTP access for an Admin, a
   Viewer, and a read token.
 - `test/e2e.test.js` reads the legacy endpoint over HTTP in the nesting acceptance test.
@@ -252,7 +273,10 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
   fit controls, opening an item and returning with **Back**, double-clicks, a phone without sideways
   scrolling), the Category grouping in both views, paging (**Show more** in a 55-item crate, *Showing
   50 of 55 matches* with **Load more matches**, and no request to the legacy endpoint), **Expand all**
-  in the graph stopping below 500 nodes with its notice, and the fallback of unknown address values.
+  in the graph stopping below 500 nodes with its notice, a search result dropped at once when the
+  grouping changes while the new search is delayed and replaced by an error with **Retry** when the
+  new lifecycle view's search fails, a failed further page of groups keeping the first page with
+  **Retry**, and the fallback of unknown address values.
   Tests that look for their own group page through the groups with **Show more**, because the shared
   test database has more than one page of locations. `test/e2e/bulk-move.spec.js` reads a moved
   subtree under its new location, and `test/e2e/lifecycle.spec.js` searches each lifecycle view.

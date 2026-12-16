@@ -1135,8 +1135,9 @@ the new container. There is no undo, and **Move to…** cannot take items out to
    inside its location and containers, which open automatically, for example
    `KP Garage → Box A → Camera Bag → Nikon F80`. A matching location opens to show its containers
    and group. The line above the tree says how many matches there are; when there are many it says
-   *Showing 50 of N matches*, and **Load more matches** adds the next ones. Clear the search to get
-   back to the branches you had open.
+   *Showing 50 of N matches*, and **Load more matches** adds the next ones, up to 500; beyond that,
+   type more of the name to narrow the search. Clear the search to get back to the branches you had
+   open.
 7. Choose **Graph** next to the search to see the same hierarchy as a diagram that grows from
    **Inventory** on the left, through the locations, to the contents on the right; **Tree** switches
    back. Locations have a blue border and a pin, containers a coloured left edge, and arrows point
@@ -1150,7 +1151,8 @@ the new container. There is no undo, and **Move to…** cannot take items out to
    - A search highlights the matching items and locations and zooms to them and their containers.
    - The graph draws at most 500 items at once. A branch or **Show more** that would pass that stays
      closed and the graph asks you to collapse some branches, search, or use the tree instead;
-     **Expand all** stops before the limit.
+     **Expand all** stops before the limit. If a search or open branches still hold more, the graph
+     shows the first 500 and says so. The tree likewise shows at most 3,000 rows.
 8. Choose **Category** under **Group by** to see what you own of each kind instead of where it is;
    **Location** switches back. **Group by** and **View** are separate, so both **Tree** and **Graph**
    work with either grouping, and **Back** from an item returns to the same combination.

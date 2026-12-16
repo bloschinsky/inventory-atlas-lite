@@ -6,8 +6,8 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { nextTick, ref, shallowRef } from 'vue';
 import * as reference from './hierarchyReference.js';
-import { ROOT, itemMeta, rowName, visibleRows } from '../client/src/hierarchyTree.js';
-import { PAGE_SIZE, addSearchPage, createHierarchyContext, emptySearch } from '../client/src/hierarchySource.js';
+import { ROOT, itemMeta, rowName, rowsWithPending, visibleRows } from '../client/src/hierarchyTree.js';
+import { MAX_CACHED_NODES, PAGE_SIZE, addSearchPage, createHierarchyContext, emptySearch } from '../client/src/hierarchySource.js';
 import { fitViewport, graphBounds, GRAPH_NODE_LIMIT, layoutGraph, NODE_HEIGHT, NODE_WIDTH } from '../client/src/hierarchyGraph.js';
 import { useHierarchyExpansion } from '../client/src/useHierarchyExpansion.js';
 import { categoryKey, compareNocase, itemKey, locationKey, parseNodeKey, uncontainedKey } from '../shared/hierarchyKeys.js';
@@ -83,11 +83,11 @@ const serve = (service, log = []) => async (url, { signal } = {}) => {
 };
 const settle = async () => { for (let index = 0; index < 30; index++) await new Promise(resolve => setImmediate(resolve)); };
 
-async function open(service, group = 'location', { lifecycle = 'active', log = [] } = {}) {
-  const context = createHierarchyContext({ group, lifecycle, request: serve(service, log) });
+async function open(service, group = 'location', { lifecycle = 'active', log = [], request = serve(service, log), rowLimit } = {}) {
+  const context = createHierarchyContext({ group, lifecycle, request });
   const view = ref(context);
   const search = shallowRef(null);
-  const expansion = useHierarchyExpansion(view, search);
+  const expansion = useHierarchyExpansion(view, search, rowLimit ? { rowLimit } : undefined);
   await settle();
   const find = async text => {
     search.value = addSearchPage(emptySearch(text), await context.search(text));
@@ -1041,5 +1041,162 @@ test('the browsing API is read-only, signed-in, and readable by viewers and read
     for (const url of urls) assert.equal((await bearer(url)).status, 200, url);
   } finally {
     await stopServer(child);
+  }
+});
+
+/*
+  Review regressions (#121): a paged search shows every match from a cold cache, the Graph's limit
+  counts cached pages, a failed further page of groups keeps Retry, and the cache stays bounded.
+*/
+const keysOf = rows => rows.map(row => row.key);
+const showsEvery = (rows, keys) => {
+  const shown = new Set(keysOf(rows));
+  return [...keys].filter(key => !shown.has(key));
+};
+
+test('from a cold cache a search shows every match behind more than a page of earlier siblings, in both projections', async () => {
+  const { db, hierarchyService } = build();
+  // Category: a matching category whose first page is 50 items that do not match, and a match after them.
+  seed(db, [...Array.from({ length: 50 }, (_, index) => ({ ...node(index + 1, `A Part ${String(index).padStart(2, '0')}`), category_id: 1 })),
+    { ...node(51, 'Z Camera'), category_id: 1 }, { ...node(52, 'Mug'), category_id: 2 }], { Camera: 1, Kitchen: 2 });
+  const byCategory = await open(hierarchyService, 'category');
+  const found = await byCategory.find('camera');
+  assert.deepEqual([...found.matches], ['category:1', I(51)]);
+  assert.equal(found.hasMore, false);
+  assert.deepEqual(showsEvery(byCategory.rows.value, found.matches), []);
+  // The match sits after the loaded page, which comes first, and nothing is listed or counted twice.
+  const rows = byCategory.rows.value;
+  assert.deepEqual(names(rows).slice(0, 2), ['#Camera', 'A Part 00']);
+  assert.equal(names(rows).at(-1), 'Z Camera');
+  assert.equal(new Set(keysOf(rows)).size, rows.length);
+  assert.ok(!rows.some(row => row.type === 'more' || row.type === 'loading'));
+  // The Graph draws the same rows, so it shows the match as well.
+  assert.ok(layoutGraph(rows).nodes.some(graphNode => graphNode.key === I(51)));
+
+  // Location: a matching container with 60 contents, one matching beyond its first page.
+  seed(db, [node(1, 'Camera box', null, 'Hall'),
+    ...Array.from({ length: 60 }, (_, index) => node(2 + index, `A Part ${String(index).padStart(2, '0')}`, 1)), node(62, 'Z Camera lens', 1)]);
+  const byLocation = await open(hierarchyService, 'location');
+  const result = await byLocation.find('camera');
+  assert.deepEqual([...result.matches].sort(), [I(1), I(62)].sort());
+  assert.deepEqual(showsEvery(byLocation.rows.value, result.matches), []);
+  // The match counts as shown: the next page holds the other ten contents only.
+  const more = byLocation.rows.value.find(row => row.type === 'more');
+  assert.equal(more.remaining, 10);
+  await byLocation.context.load(I(1), { more: true });
+  await settle();
+  const after = byLocation.rows.value;
+  assert.equal(new Set(keysOf(after)).size, after.length);
+  assert.equal(after.filter(row => row.key === I(62)).length, 1);
+  assert.ok(!after.some(row => row.type === 'more'));
+  assert.equal(after.filter(row => row.type === 'item' && row.parent === I(1)).length, 61);
+});
+
+test('the graph limit counts a cached multi-page branch and its open descendants, and rows never pass the view limit', async () => {
+  const { db, hierarchyService } = build();
+  const categories = { Bulk: 1 };
+  for (let index = 0; index < 51; index++) categories[`Cat ${String(index).padStart(2, '0')}`] = index + 2;
+  seed(db, [...Array.from({ length: 450 }, (_, index) => ({ ...node(index + 1, `Bulk ${index}`), category_id: 1 })),
+    ...Array.from({ length: 51 }, (_, index) => ({ ...node(1000 + index, `Single ${index}`), category_id: index + 2 }))], categories);
+  const GRAPH_ROWS = GRAPH_NODE_LIMIT - 1;
+  // The Tree reads all 450 items of Bulk in nine pages, then closes it.
+  const client = await open(hierarchyService, 'category');
+  await client.toggle('category:1');
+  while (client.rows.value.some(row => row.type === 'more' && row.branchKey === 'category:1')) { await client.context.load('category:1', { more: true }); await settle(); }
+  assert.equal(client.context.branch('category:1').keys.length, 450);
+  await client.toggle('category:1');
+  // 51 groups and a Show more row: reopening Bulk adds every cached item, not one page.
+  const bulk = client.rows.value.find(row => row.key === 'category:1');
+  assert.equal(client.growthOf(bulk), 450);
+  assert.ok(rowsWithPending(client.rows.value) + 1 + client.growthOf(bulk) > GRAPH_NODE_LIMIT, 'the page refuses to open it in the graph');
+
+  // In the Graph the rows stop at the limit whatever opens, and nothing past it loads.
+  const log = [];
+  const graph = await open(hierarchyService, 'category', { log, rowLimit: () => GRAPH_ROWS });
+  await graph.toggle('category:1');
+  while (graph.context.branch('category:1').keys.length < 450) { await graph.context.load('category:1', { more: true }); await settle(); }
+  assert.equal(graph.rows.value.length, GRAPH_ROWS);
+  assert.equal(graph.rows.value.truncated, true);
+  assert.ok(layoutGraph(graph.rows.value).nodes.length <= GRAPH_NODE_LIMIT);
+  // Expand all within the graph budget opens nothing it cannot show.
+  await graph.collapseAll();
+  await graph.toggle('category:2');
+  await graph.expandAll({ budget: GRAPH_ROWS });
+  assert.ok(graph.rows.value.length <= GRAPH_ROWS, String(graph.rows.value.length));
+  assert.equal(graph.progress.partial, true);
+  assert.ok(!graph.rows.value.find(row => row.key === 'category:1').expanded, 'the cached 450 items stay closed');
+});
+
+test('a failed further page of groups keeps the groups shown and a Retry row, and Retry loads it', async () => {
+  const { db, hierarchyService } = build();
+  seed(db, Array.from({ length: 60 }, (_, index) => node(index + 1, `Thing ${index}`, null, `Room ${String(index).padStart(2, '0')}`)));
+  let fail = true;
+  const request = async (url, options) => {
+    if (fail && url.includes('/groups?') && url.includes('offset=50')) throw Object.assign(new Error('Network down'), { code: 'REQUEST_FAILED' });
+    return serve(hierarchyService)(url, options);
+  };
+  const client = await open(hierarchyService, 'location', { request });
+  assert.equal(client.rows.value.at(-1).type, 'more');
+  await client.context.load(ROOT, { more: true });
+  await settle();
+  const rows = client.rows.value;
+  assert.equal(rows.filter(row => row.type === 'location').length, PAGE_SIZE);
+  assert.deepEqual([rows.at(-1).type, rows.at(-1).branchKey, rows.at(-1).error, rows.at(-1).depth], ['error', ROOT, 'Network down', 0]);
+  fail = false;
+  await client.context.load(ROOT, { more: true });
+  await settle();
+  assert.equal(client.rows.value.filter(row => row.type === 'location').length, 60);
+  assert.ok(!client.rows.value.some(row => row.type === 'error' || row.type === 'more'));
+});
+
+test('the cache drops closed branches past its node budget and keeps every open one whole', async () => {
+  const { db, hierarchyService } = build();
+  const boxes = 120;
+  const items = Array.from({ length: boxes }, (_, index) => node(index + 1, `Box ${String(index).padStart(3, '0')}`, null, 'Hall'));
+  for (let box = 1; box <= boxes; box++) {
+    for (let index = 0; index < 50; index++) items.push(node(1000 + box * 100 + index, `Part ${box}.${index}`, box));
+  }
+  seed(db, items);
+  const log = [];
+  const client = await open(hierarchyService, 'location', { log });
+  await client.toggle('location:hall');
+  // Every box is read once, as repeated browsing would: far more nodes than the budget.
+  await client.context.loadMany(Array.from({ length: boxes }, (_, index) => I(index + 1)));
+  assert.ok(client.context.size() > MAX_CACHED_NODES);
+  // The next change of the rows trims the cache around what is open.
+  await client.toggle(I(1));
+  assert.ok(client.context.size() <= MAX_CACHED_NODES, String(client.context.size()));
+  assert.equal(client.context.branch(I(1)).keys.length, 50);
+  assert.equal(client.context.branch('location:hall').keys.length, PAGE_SIZE);
+  assert.equal(client.context.branch(I(2)), null);
+  assert.deepEqual(names(client.rows.value).slice(0, 3), ['@Hall', 'Box 000', 'Part 1.0']);
+  // A dropped branch loads again when it is opened.
+  const before = log.length;
+  await client.toggle(I(2));
+  assert.equal(log.length, before + 1);
+  assert.equal(client.context.branch(I(2)).keys.length, 50);
+});
+
+test('the item list of a category pages through exactly the items the category summary counts (#118)', () => {
+  const { db, itemService, hierarchyService } = build();
+  seed(db, catalog(), CATEGORIES);
+  db.prepare("UPDATE items SET lifecycle_status = 'retired', retired_at = '2026-01-01T00:00:00.000Z' WHERE id IN (SELECT id FROM items WHERE parent_item_id IS NULL ORDER BY id LIMIT 2)").run();
+  for (const lifecycle of ['active', 'retired', 'all']) {
+    const summary = hierarchyService.groups({ group: 'category', empty: 'include', lifecycle, limit: '200' });
+    assert.equal(summary.nodes.length, Object.keys(CATEGORIES).length);
+    for (const category of summary.nodes) {
+      const id = parseNodeKey(category.key).id;
+      const seen = [];
+      for (let page = 1; ; page++) {
+        const body = itemService.list({ categoryId: String(id), lifecycle, pageSize: '2', page: String(page) });
+        assert.equal(body.pagination.total, category.item_count, `${lifecycle} ${category.name}`);
+        seen.push(...body.items.map(entry => entry.id));
+        assert.ok(body.items.every(entry => entry.category_id === id));
+        if (page >= body.pagination.pages) break;
+      }
+      // Every member once, across pages, whether it is stored inside another item or not.
+      assert.equal(seen.length, category.item_count);
+      assert.equal(new Set(seen).size, seen.length);
+    }
   }
 });

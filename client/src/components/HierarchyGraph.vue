@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router';
 import { Handle, MarkerType, Position, VueFlow } from '@vue-flow/core';
 import '@vue-flow/core/dist/style.css';
 import { IconAlertTriangle, IconBox, IconDots, IconFocusCentered, IconInbox, IconMapPin, IconMapPinOff, IconMinus, IconPackage, IconPlus, IconSitemap, IconTags, IconZoomIn, IconZoomOut } from '@tabler/icons-vue';
-import { GRAPH_NODE_LIMIT, fitViewport, graphBounds, layoutGraph } from '../hierarchyGraph.js';
+import { fitViewport, graphBounds, layoutGraph } from '../hierarchyGraph.js';
 import { itemMeta, rowName } from '../hierarchyTree.js';
 import { photoUrl } from '../api.js';
 import { PAGE_SIZE } from '../hierarchySource.js';
@@ -17,7 +17,7 @@ import { PAGE_SIZE } from '../hierarchySource.js';
   more children than loaded ends in a status node with its own action.
 */
 const props = defineProps({
-  // The visibleRows() of the page's expansion.
+  // The visibleRows() of the page's expansion, which the page already keeps below GRAPH_NODE_LIMIT.
   rows: { type: Array, required: true },
   // The page's search result, or null while nothing is searched.
   search: { type: Object, default: null },
@@ -31,9 +31,8 @@ const MIN_ZOOM = 0.1;
 const pane = ref(null);
 let flow = null;
 
-const tooLarge = computed(() => props.rows.length + 1 > GRAPH_NODE_LIMIT);
 // Recomputed only when the visible rows change, never for selection or viewport moves.
-const layout = computed(() => (tooLarge.value ? { nodes: [], edges: [] } : layoutGraph(props.rows)));
+const layout = computed(() => layoutGraph(props.rows));
 const flowNodes = computed(() => layout.value.nodes.map(node => ({
   id: String(node.key), type: 'hierarchy', position: node.position, data: node, draggable: false, connectable: false
 })));
@@ -120,7 +119,6 @@ const openItem = ({ node }) => { if (node.data.item) router.push(`/items/${node.
             class="btn btn-sm btn-icon"
             :title="$t('hierarchy.zoomIn')"
             :aria-label="$t('hierarchy.zoomIn')"
-            :disabled="tooLarge"
             @click="flow?.zoomIn()"
           >
             <IconZoomIn
@@ -133,7 +131,6 @@ const openItem = ({ node }) => { if (node.data.item) router.push(`/items/${node.
             class="btn btn-sm btn-icon"
             :title="$t('hierarchy.zoomOut')"
             :aria-label="$t('hierarchy.zoomOut')"
-            :disabled="tooLarge"
             @click="flow?.zoomOut()"
           >
             <IconZoomOut
@@ -146,7 +143,6 @@ const openItem = ({ node }) => { if (node.data.item) router.push(`/items/${node.
             class="btn btn-sm btn-icon"
             :title="$t('hierarchy.fitView')"
             :aria-label="$t('hierarchy.fitView')"
-            :disabled="tooLarge"
             @click="fit()"
           >
             <IconFocusCentered
@@ -159,18 +155,6 @@ const openItem = ({ node }) => { if (node.data.item) router.push(`/items/${node.
     </div>
 
     <div
-      v-if="tooLarge"
-      class="card-body"
-    >
-      <div
-        class="alert alert-warning mb-0"
-        role="alert"
-      >
-        {{ $t('hierarchy.graphTooLarge', { count: rows.length, limit: GRAPH_NODE_LIMIT }) }}
-      </div>
-    </div>
-    <div
-      v-else
       ref="pane"
       class="hierarchy-graph"
       role="region"

@@ -3,10 +3,10 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, r
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { api, onDataChanged } from '../api.js';
-import { ROOT, rowName } from '../hierarchyTree.js';
-import { PAGE_SIZE, addSearchPage, clearHierarchyCache, emptySearch, hierarchyContext } from '../hierarchySource.js';
+import { ROOT, pendingGrowth, rowName, rowsWithPending } from '../hierarchyTree.js';
+import { SEARCH_MATCH_LIMIT, addSearchPage, clearHierarchyCache, emptySearch, hierarchyContext } from '../hierarchySource.js';
 import { GRAPH_NODE_LIMIT } from '../hierarchyGraph.js';
-import { useHierarchyExpansion } from '../useHierarchyExpansion.js';
+import { TREE_ROW_LIMIT, useHierarchyExpansion } from '../useHierarchyExpansion.js';
 import { LIFECYCLE_FILTERS } from '../../../shared/itemLifecycle.js';
 import PageHeader from '../components/PageHeader.vue';
 import HierarchyTree from '../components/HierarchyTree.vue';
@@ -60,10 +60,14 @@ const subtitle = computed(() => (source.value.state.totalItems === null ? '' : t
 
 /*
   The search runs on the server over the whole view, a short pause after typing; a newer query, a
-  cleared field, or another grouping cancels the one in flight. A result may be incomplete: it says
-  how many matches it shows of how many, and Load more matches adds the next page.
+  cleared field, another grouping or lifecycle view, or cleared data cancels the one in flight and
+  drops the result shown, which is only ever shown for the context, data revision, and query it was
+  read from. A result may be incomplete: it says how many matches it shows of how many, and Load
+  more matches adds the next page, up to SEARCH_MATCH_LIMIT. A failed first page shows an error with
+  Retry; a failed further page keeps the matches already shown and offers Retry beside them.
 */
 const search = shallowRef(null);
+// `status`: idle, loading, more (a further page), ready, error, or moreError.
 const searching = reactive({ text: '', status: 'idle', error: '' });
 let timer = null;
 let controller = null;
@@ -74,44 +78,56 @@ watch(query, value => {
   if (!text) searching.text = '';
   else timer = setTimeout(() => { searching.text = text; }, 250);
 });
+// The result of the current context, data revision, and query; anything else is never shown.
+const current = result => Boolean(result && searching.text && result.query === searching.text
+  && result.scope.context === source.value && result.scope.revision === source.value.state.revision);
 async function runSearch(more = false) {
+  const base = more ? search.value : null;
+  if (more && !current(base)) return;
   controller?.abort();
   const text = searching.text;
+  const context = source.value;
   const mine = ++token;
+  if (!more) search.value = null;
   if (!text) {
     Object.assign(searching, { status: 'idle', error: '' });
-    search.value = null;
     return;
   }
   controller = new AbortController();
   Object.assign(searching, { status: more ? 'more' : 'loading', error: '' });
   try {
-    const base = more && search.value?.query === text ? search.value : emptySearch(text);
-    const body = await source.value.search(text, { offset: more ? base.offset : 0, signal: controller.signal });
+    const body = await context.search(text, { offset: more ? base.offset : 0, signal: controller.signal });
     if (mine !== token || !body) return;
-    search.value = addSearchPage(base, body);
+    search.value = addSearchPage(base ?? emptySearch(text, { context, revision: context.state.revision }), body);
     searching.status = 'ready';
   } catch (e) {
     if (mine !== token) return;
-    Object.assign(searching, { status: 'error', error: e.message });
+    Object.assign(searching, { status: more ? 'moreError' : 'error', error: e.message });
   }
 }
 // Cleared data (another tab or this one changed the inventory) runs the search again on fresh data.
 watch([() => searching.text, source, () => source.value.state.revision], () => runSearch());
-const shownSearch = computed(() => (searching.text && search.value?.query === searching.text ? search.value : null));
+const shownSearch = computed(() => (current(search.value) ? search.value : null));
+const searchCapped = computed(() => Boolean(shownSearch.value?.hasMore && shownSearch.value.loaded >= SEARCH_MATCH_LIMIT));
 
-const { rows, toggle, expandAll, collapseAll, stop, progress } = useHierarchyExpansion(source, shownSearch);
+// The most rows each view shows; the Graph's root node is the one more.
+const rowLimit = () => (view.value === 'graph' ? GRAPH_NODE_LIMIT - 1 : TREE_ROW_LIMIT);
+const { rows, truncated, toggle, expandAll, collapseAll, stop, progress, growthOf } = useHierarchyExpansion(source, shownSearch, { rowLimit });
 
 /*
-  The Graph draws at most GRAPH_NODE_LIMIT nodes. Opening a branch or loading a page that would pass
-  it is refused with a hint, and the graph already drawn stays as it is.
+  The Graph draws at most GRAPH_NODE_LIMIT nodes. Opening a branch, loading a page, or retrying one
+  whose rows could pass it is refused with a hint, and the graph already drawn stays as it is. The
+  rows are counted as they would be: a cached branch with all its loaded pages and open descendants,
+  plus the most every loading branch can still add. Whatever grows past it anyway (search paths,
+  pages answering together) is cut at the limit, with a notice, so the graph is never replaced.
 */
 const graphNotice = ref('');
-const graphRoom = (row, adding) => view.value !== 'graph' || rows.value.length + 1 + adding <= GRAPH_NODE_LIMIT;
+const graphRoom = adding => view.value !== 'graph' || rowsWithPending(rows.value) + 1 + adding <= GRAPH_NODE_LIMIT;
+const statusRow = (key, type) => rows.value.find(candidate => candidate.branchKey === key && candidate.type === type);
 function onToggle(key) {
   graphNotice.value = '';
   const row = rows.value.find(candidate => candidate.key === key);
-  if (row && !row.expanded && !graphRoom(row, Math.min(row.childCount, PAGE_SIZE) + 1)) {
+  if (row && !row.expanded && view.value === 'graph' && !graphRoom(growthOf(row))) {
     graphNotice.value = t('hierarchy.graphBranchTooLarge', { name: rowName(row, t), limit: GRAPH_NODE_LIMIT });
     return;
   }
@@ -119,14 +135,22 @@ function onToggle(key) {
 }
 function onLoadMore(key) {
   graphNotice.value = '';
-  const row = rows.value.find(candidate => candidate.branchKey === key && candidate.type === 'more');
-  if (row && !graphRoom(row, Math.min(row.remaining, PAGE_SIZE))) {
+  const row = statusRow(key, 'more');
+  if (row && !graphRoom(pendingGrowth(row))) {
     graphNotice.value = t('hierarchy.graphPageTooLarge', { limit: GRAPH_NODE_LIMIT });
     return;
   }
   source.value.load(key, { more: true });
 }
-const onRetry = key => source.value.load(key, { more: (source.value.branch(key)?.keys.length ?? 0) > 0 });
+function onRetry(key) {
+  graphNotice.value = '';
+  const row = statusRow(key, 'error');
+  if (row && !graphRoom(pendingGrowth(row))) {
+    graphNotice.value = t('hierarchy.graphPageTooLarge', { limit: GRAPH_NODE_LIMIT });
+    return;
+  }
+  source.value.load(key, { more: (source.value.branch(key)?.keys.length ?? 0) > 0 });
+}
 const onExpandAll = () => { graphNotice.value = ''; expandAll(view.value === 'graph' ? { budget: GRAPH_NODE_LIMIT - 1 } : {}); };
 const onCollapseAll = () => { graphNotice.value = ''; collapseAll(); };
 watch([view, group, lifecycle, () => searching.text], () => { graphNotice.value = ''; stop(); progress.partial = false; });
@@ -227,7 +251,7 @@ onBeforeUnmount(() => { clearTimeout(timer); controller?.abort(); stop(); });
           : $t('hierarchy.searchComplete', { count: shownSearch.total }, shownSearch.total) }}
       </span>
       <button
-        v-if="shownSearch.hasMore"
+        v-if="shownSearch.hasMore && !searchCapped && searching.status !== 'moreError'"
         type="button"
         class="btn btn-sm"
         :disabled="searching.status === 'more'"
@@ -235,6 +259,24 @@ onBeforeUnmount(() => { clearTimeout(timer); controller?.abort(); stop(); });
       >
         {{ $t('hierarchy.searchMore') }}
       </button>
+      <span
+        v-if="searchCapped"
+        class="text-secondary"
+      >{{ $t('hierarchy.searchLimit') }}</span>
+      <span
+        v-if="searching.status === 'moreError'"
+        class="text-danger d-flex align-items-center gap-2"
+        role="alert"
+      >
+        {{ $t('hierarchy.searchMoreFailed', { error: searching.error }) }}
+        <button
+          type="button"
+          class="btn btn-sm"
+          @click="runSearch(true)"
+        >
+          {{ $t('common.retry') }}
+        </button>
+      </span>
     </template>
     <span
       v-if="progress.running"
@@ -268,6 +310,13 @@ onBeforeUnmount(() => { clearTimeout(timer); controller?.abort(); stop(); });
     role="status"
   >
     {{ graphNotice }}
+  </div>
+  <div
+    v-if="truncated"
+    class="alert alert-warning hierarchy-truncated"
+    role="status"
+  >
+    {{ $t(view === 'graph' ? 'hierarchy.graphTruncated' : 'hierarchy.treeTruncated', { limit: view === 'graph' ? GRAPH_NODE_LIMIT : TREE_ROW_LIMIT }) }}
   </div>
 
   <div

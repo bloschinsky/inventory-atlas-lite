@@ -17,6 +17,14 @@ export const PAGE_SIZE = 50;
 // The most branches one request opens together; the server's MAX_BRANCHES.
 export const BRANCH_BATCH = 25;
 const MAX_CONTEXTS = 4;
+/*
+  The most nodes one projection's cache keeps. Past it, trim() drops every branch that is not open on
+  screen (a reopened one loads again from its first page), so manual browsing never retains the whole
+  inventory: the cache stays near the rows the page shows, which are themselves bounded.
+*/
+export const MAX_CACHED_NODES = 5000;
+// The most matches a search loads; past it, the page asks for a narrower search instead of Load more.
+export const SEARCH_MATCH_LIMIT = 500;
 
 const query = params => new URLSearchParams(Object.entries(params).filter(([, value]) => value !== undefined)).toString();
 
@@ -130,6 +138,21 @@ export function createHierarchyContext({ group, lifecycle, request }) {
     return Promise.all([...new Set(loading), ...requests]);
   }
 
+  /*
+    Keeps the cache within MAX_CACHED_NODES: once past it, every branch outside `keep` (the open
+    branches on screen; ROOT always stays) that is not loading is dropped, whole, with the nodes no
+    kept branch lists any more. An open branch keeps all of its pages, so paging stays consistent.
+    Answers whether anything was dropped.
+  */
+  function trim(keep) {
+    if (nodes.size <= MAX_CACHED_NODES) return false;
+    for (const key of [...branches.keys()]) if (key !== ROOT && !keep.has(key) && !pending.has(key)) branches.delete(key);
+    const listed = new Set();
+    for (const branch of branches.values()) for (const key of branch.keys) listed.add(key);
+    for (const key of [...nodes.keys()]) if (!listed.has(key)) nodes.delete(key);
+    return true;
+  }
+
   // Checks that a kept cache still matches the data, with the smallest groups page; a change clears it.
   async function revalidate() {
     if (state.snapshot === null) return;
@@ -163,7 +186,8 @@ export function createHierarchyContext({ group, lifecycle, request }) {
   }
 
   return {
-    group, lifecycle, state, load, loadMany, revalidate, search, invalidate,
+    group, lifecycle, state, load, loadMany, revalidate, search, invalidate, trim,
+    size: () => nodes.size,
     node: key => nodes.get(key),
     branch: key => branches.get(key) ?? null
   };
@@ -173,10 +197,12 @@ export function createHierarchyContext({ group, lifecycle, request }) {
   The search result the rows show: the matches, every node their paths name, and for each node on a
   path the children leading to matches, in the projection's order. `addSearchPage` merges a further
   page without losing or repeating a path. `expanded` is what the result opens: each path, and each
-  matching group one level.
+  matching group one level. `scope` names what the result was read from (the page gives the context
+  and its revision); every page of one search shares it, and a new search always has a new one, so a
+  result is never shown for another projection, lifecycle view, or cleared data.
 */
-export function emptySearch(text) {
-  return { query: text, total: 0, loaded: 0, hasMore: false, matches: new Set(), nodes: new Map(), children: new Map(), expanded: new Set() };
+export function emptySearch(text, scope = {}) {
+  return { query: text, scope, total: 0, loaded: 0, hasMore: false, matches: new Set(), nodes: new Map(), children: new Map(), expanded: new Set() };
 }
 
 const siblingOrder = nodes => (a, b) => {

@@ -159,6 +159,12 @@ reads them. One invalid key refuses the whole request, and one node that is gone
 - `nodes` holds each path node and match once per page, with the fields of `children`, so a client
   can draw the result without another request. Group nodes carry `item_count` and `child_count` for
   the whole group and their `position` among the groups.
+- A client must show every match with its path without loading other pages: a match can lie beyond
+  the first page of a matching group or container. The Hierarchy page lists such a parent's loaded
+  pages and then the path children they do not hold yet, and keeps its next-page offset at the
+  number of loaded children, so a later page that brings the match again never repeats or counts it
+  twice. A result belongs to the `group`, `lifecycle`, `snapshot`, and `q` it was read with; a
+  client should drop it when any of them changes rather than show it under another view.
 
 ## Keys
 
@@ -214,6 +220,7 @@ A client that receives `404` for a node it had listed should treat its cached pa
 | Hierarchy, both groupings and views | `groups`, `children`, `branches`, `search` (this API). |
 | Category summary with counts, empty categories included (#118) | `groups?group=category&empty=include&lifecycle=…` |
 | Items of one category as a tree (#118) | `children?group=category&node=category:<id>` and then `item:<id>` nodes. |
+| All members of one category, flat (#118) | `GET /api/items?categoryId=<id>&lifecycle=…&pageSize=…`; its `pagination.total` equals the category's `item_count` from `groups` for the same lifecycle, and its pages list every member once, nested ones included. |
 | A flat, filtered, sorted item index | `GET /api/items` with its filters, unchanged — this API does not duplicate it. |
 | One item's details or photos | `GET /api/items/:id`, `GET /api/photos/:id`. |
 | The whole flat forest at once (legacy) | `GET /api/items/hierarchy` — kept for compatibility; the Hierarchy page no longer uses it. |
@@ -249,6 +256,7 @@ pagination boundaries with equal names, the Uncontained items group as the last 
 branches equal to their single pages in both groupings, every invalid
 parameter and its code, lifecycle counts and empty categories, search pages without loss or
 repetition, a fixed number of statements per read at two inventory sizes with nothing written,
-damaged cycles, parity of both groupings, three lifecycles, and several searches with the previous
+damaged cycles, the item list of each category paging through exactly the members its summary
+counts in every lifecycle view (#118), parity of both groupings, three lifecycles, and several searches with the previous
 whole-inventory projection on a synthetic inventory, and access over HTTP for an Admin, a Viewer,
 and an `inventory:read` token. `test/auth.test.js` reads the routes as a Viewer.
