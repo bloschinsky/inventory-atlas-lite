@@ -134,7 +134,7 @@ same on every read; a page boundary never repeats or skips an item while the dat
 ```
 
 The first page of several nodes in one request, for opening many branches at once — the
-Hierarchy's **Expand all** opens closed branches 25 to a request. `node` is repeated, 1 to 25 times
+Hierarchy's **Expand all** opens closed branches 25 to a request (fewer when their keys are long). `node` is repeated, 1 to 25 times
 (a repeated key is answered once); `limit` applies to every branch and `offset` is not accepted, so
 further pages come from `children`. Each branch is exactly what `children` answers for its first
 page. The item and location branches are read with one statement each for the whole batch, so the
@@ -238,6 +238,13 @@ location's path. A nested group's key is its whole path, so the Photography grou
 that of the Attic never collide, and neither collides with the top-level `category:<id>`. Keys are
 display identities only: they are never stored, and a location or group key never becomes a value of
 an item.
+
+Length is checked per segment, never for the whole key: a normalized location of up to 1,000
+characters (`MAX_LOCATION_LENGTH`) is accepted however much of it is escaped, and an id has at most
+16 digits. So a location that opens in one grouping opens in all four, alone or nested. A longer
+location is refused alike in every grouping, as before #122. The Hierarchy page starts a new
+`branches` request before its address grows past 8,000 characters, so a batch of long keys always
+fits the server's request-header limit.
 
 ## Errors
 

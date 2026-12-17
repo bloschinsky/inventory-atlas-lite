@@ -249,7 +249,8 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
   request in flight, so repeated opens share it. Every answer's `snapshot` is compared with the
   cached one: from different data, or a `404` for a listed node, the cache is cleared and a new
   generation starts, so answers of an older generation are dropped. `loadMany()` opens many
-  branches with one `branches` request per 25 of them. Past `MAX_CACHED_NODES` (5,000) nodes,
+  branches with one `branches` request per 25 of them, or fewer when their keys are long, so the
+  address of a request stays within `BRANCH_QUERY_LIMIT` (8,000 characters). Past `MAX_CACHED_NODES` (5,000) nodes,
   `trim({ open, visible })` keeps only what the rows show: branches not open on screen are dropped,
   an open branch keeps the longest first part of its loaded children that is shown (so its next page
   starts right after it, with no gap), the groups keep at least their first page, and a branch with a
@@ -262,7 +263,9 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
   order, without repeats.
 - `client/src/hierarchyTree.js` turns a context and an expansion set into rows with
   `visibleRows()`: it walks only expanded nodes and adds status rows — `loading` for a branch
-  without its first page, `error` with its message, and `more` with the remaining count. During a
+  without its first page, `error` with its message, and `more` with the remaining count. A status
+  row is keyed `status:<type>/<branch key>` (`statusKey()`), a namespace no node key can take, so
+  a location spelled like `Garage#more` never shares a Tree row or Graph node with a status row. During a
   search a path node lists only the children leading to matches, while a match lists all of its
   contents. Each row has its `type` (`location`, `category`, `uncontained`, `item`, or a status),
   key, group, depth, parent key, and `childCount`; item rows carry `contentCount` and `storedIn`.

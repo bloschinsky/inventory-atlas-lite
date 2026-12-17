@@ -16,6 +16,12 @@ import { ROOT, compareItems } from '../../shared/hierarchyKeys.js';
 export const PAGE_SIZE = 50;
 // The most branches one request opens together; the server's MAX_BRANCHES.
 export const BRANCH_BATCH = 25;
+/*
+  The longest query of a batch request, in characters of the encoded address. Long location keys
+  start a new request below BRANCH_BATCH, so a batch always fits the server's request-header limit
+  (16 KB in Node.js); one key alone is far below it (see MAX_LOCATION_LENGTH).
+*/
+export const BRANCH_QUERY_LIMIT = 8000;
 // The projections kept at once: one lifecycle view of each of the four groupings.
 const MAX_CONTEXTS = 4;
 /*
@@ -124,20 +130,34 @@ export function createHierarchyContext({ group, lifecycle, request }) {
   }
 
   /*
-    Loads the first page of many branches with one request per BRANCH_BATCH of them, for opening
-    several branches at once. Branches already loaded or loading are not requested again.
+    Loads the first page of many branches with one request per BRANCH_BATCH of them (fewer when their
+    keys are long, see BRANCH_QUERY_LIMIT), for opening several branches at once. Branches already
+    loaded or loading are not requested again.
   */
   function loadMany(keys) {
     const wanted = [...new Set(keys)];
     const loading = wanted.filter(key => pending.has(key)).map(key => pending.get(key));
     const missing = wanted.filter(key => key !== ROOT && !pending.has(key) && entry(key).status !== 'ready');
     const requests = [];
-    for (let index = 0; index < missing.length; index += BRANCH_BATCH) {
-      const batch = missing.slice(index, index + BRANCH_BATCH);
-      const params = new URLSearchParams({ group, lifecycle, limit: String(PAGE_SIZE) });
+    const base = new URLSearchParams({ group, lifecycle, limit: String(PAGE_SIZE) }).toString();
+    let batch = [];
+    let length = base.length;
+    const flush = () => {
+      if (!batch.length) return;
+      const params = new URLSearchParams(base);
       for (const key of batch) params.append('node', key);
-      requests.push(send(batch, `/api/items/hierarchy/branches?${params}`, body => body.branches.map(answer => [answer.node, answer])));
+      const keys = batch;
+      requests.push(send(keys, `/api/items/hierarchy/branches?${params}`, body => body.branches.map(answer => [answer.node, answer])));
+      batch = [];
+      length = base.length;
+    };
+    for (const key of missing) {
+      const size = new URLSearchParams({ node: key }).toString().length + 1;
+      if (batch.length === BRANCH_BATCH || (batch.length && length + size > BRANCH_QUERY_LIMIT)) flush();
+      batch.push(key);
+      length += size;
     }
+    flush();
     if (wanted.includes(ROOT)) requests.push(load(ROOT));
     return Promise.all([...new Set(loading), ...requests]);
   }

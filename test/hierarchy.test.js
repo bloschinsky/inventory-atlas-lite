@@ -6,11 +6,11 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { nextTick, ref, shallowRef } from 'vue';
 import * as reference from './hierarchyReference.js';
-import { ROOT, itemMeta, rowName, rowsWithPending, visibleRows } from '../client/src/hierarchyTree.js';
-import { MAX_CACHED_NODES, PAGE_SIZE, addSearchPage, createHierarchyContext, emptySearch } from '../client/src/hierarchySource.js';
+import { ROOT, itemMeta, rowName, rowsWithPending, statusKey, visibleRows } from '../client/src/hierarchyTree.js';
+import { BRANCH_QUERY_LIMIT, MAX_CACHED_NODES, PAGE_SIZE, addSearchPage, createHierarchyContext, emptySearch } from '../client/src/hierarchySource.js';
 import { fitViewport, graphBounds, GRAPH_NODE_LIMIT, layoutGraph, NODE_HEIGHT, NODE_WIDTH } from '../client/src/hierarchyGraph.js';
 import { TREE_ROW_LIMIT, useHierarchyExpansion } from '../client/src/useHierarchyExpansion.js';
-import { categoryKey, compareNocase, itemKey, locationKey, normalizeLocation, pairKey, parseNodeKey, uncontainedKey } from '../shared/hierarchyKeys.js';
+import { MAX_LOCATION_LENGTH, categoryKey, compareNocase, itemKey, locationKey, normalizeLocation, pairKey, parseNodeKey, uncontainedKey } from '../shared/hierarchyKeys.js';
 import { fillHierarchy } from '../scripts/hierarchy-benchmark.mjs';
 
 // The browsing API and the page's client are exercised without HTTP against an in-memory database.
@@ -1644,4 +1644,82 @@ test('all four groupings keep their own opened branches, and Tree and Graph shar
   await settle();
   assert.deepEqual(names(rows.value), ['#Containers', '#Tools', '@Garage', '#Фото', '#ФОТО']);
   assert.equal(log.length, requests);
+});
+
+/*
+  Row keys name Tree rows and Graph nodes and edges, so the status row of a branch must never take the
+  key of a node. Location text may hold any character, so a location spelled like a status suffix of
+  another branch is a node of its own.
+*/
+test('status rows never share a key with a node, whatever the location text', async () => {
+  const items = [...Array.from({ length: PAGE_SIZE + 1 }, (_, index) => ({ ...node(index + 1, `Part ${index}`, null, 'Garage'), category_id: 3 })),
+    { ...node(100, 'Odd', null, 'Garage#more'), category_id: 3 }, { ...node(101, 'Odder', null, 'garage/uncontained'), category_id: 3 },
+    // Each part holds a piece, so in the Location grouping the parts are containers listed by the location itself.
+    ...Array.from({ length: PAGE_SIZE + 1 }, (_, index) => ({ ...node(index + 201, `Piece ${index}`, index + 1), category_id: 3 }))];
+  for (const [group, outer, branch] of [[CL, 'category:3', pairKey(CL, 'garage', 3)], [LC, locationKey('garage'), pairKey(LC, 'garage', 3)],
+    ['location', null, locationKey('garage')]]) {
+    const { db, hierarchyService } = build();
+    seed(db, items, { Tools: 3 });
+    const client = await open(hierarchyService, group);
+    if (outer) await client.toggle(outer);
+    await client.toggle(branch);
+    const rows = client.rows.value;
+    const more = rows.find(row => row.type === 'more');
+    assert.deepEqual([more.branchKey, more.key, more.remaining], [branch, statusKey('more', branch), 1], group);
+    // The old suffix would have collided where a location ends the key: in Category → Location and Location.
+    if (group !== LC) assert.ok(rows.some(row => row.key === `${branch}#more` && row.type === 'location'), group);
+    assert.equal(new Set(rows.map(row => row.key)).size, rows.length, group);
+    const graph = layoutGraph(rows);
+    assert.equal(new Set(graph.nodes.map(entry => entry.key)).size, graph.nodes.length, group);
+    assert.equal(new Set(graph.edges.map(edge => edge.to)).size, graph.edges.length, group);
+    assert.ok(graph.nodes.every(entry => entry.position), group);
+  }
+  for (const type of ['loading', 'error', 'more']) {
+    for (const key of [ROOT, 'location:garage', pairKey(CL, 'a#b/c', 3), itemKey(7)]) assert.equal(parseNodeKey(statusKey(type, key)), null);
+  }
+});
+
+/*
+  A location's length is limited per key segment, so a location that opens in one grouping opens in
+  every one, alone or nested, however much its text has to be escaped; long keys split a batch.
+*/
+test('long and escaped locations open in every grouping, alone and nested', async () => {
+  const longest = 'a'.repeat(MAX_LOCATION_LENGTH);
+  const escaped = '%/'.repeat(MAX_LOCATION_LENGTH / 2);
+  for (const location of [longest, escaped, 'shelf 1/2 100%']) {
+    assert.deepEqual(parseNodeKey(locationKey(location)), { type: 'location', location });
+    assert.deepEqual(parseNodeKey(uncontainedKey(location)), { type: 'uncontained', location });
+    assert.deepEqual(parseNodeKey(pairKey(LC, location, 3)), { type: 'pair', group: LC, location, id: 3 });
+    assert.deepEqual(parseNodeKey(pairKey(CL, location, 3)), { type: 'pair', group: CL, location, id: 3 });
+  }
+  // Past the limit, a location is refused alike in every grouping; a key too long for two segments is never parsed.
+  const tooLong = 'a'.repeat(MAX_LOCATION_LENGTH + 1);
+  for (const key of [locationKey(tooLong), pairKey(LC, tooLong, 3), pairKey(CL, tooLong, 3), `${locationKey(longest)}/x${'%25'.repeat(5000)}`]) {
+    assert.equal(parseNodeKey(key), null);
+  }
+
+  const locations = [longest, escaped, ...Array.from({ length: 30 }, (_, index) => `${'%'.repeat(MAX_LOCATION_LENGTH - 3)}${index}`)];
+  const items = locations.flatMap((location, index) => [
+    { ...node(index * 2 + 1, `Box ${index}`, null, location), category_id: 3 },
+    { ...node(index * 2 + 2, `Part ${index}`, index * 2 + 1), category_id: 3 }]);
+  const { db, hierarchyService } = build();
+  seed(db, items, { Tools: 3 });
+  for (const group of ['location', LC, CL]) {
+    const log = [];
+    const client = await open(hierarchyService, group, { log });
+    await client.expandAll();
+    const rows = client.rows.value;
+    assert.ok(!rows.some(row => row.type === 'error' || row.type === 'loading' || row.type === 'more'), group);
+    assert.equal(rows.filter(row => row.type === 'item').length, items.length, group);
+    for (const location of [longest, escaped]) {
+      const key = group === 'location' ? locationKey(location) : pairKey(group, location, 3);
+      assert.ok(rows.some(row => row.key === key), group);
+      assert.equal(hierarchyService.children({ group, node: key }).nodes.length, 1, group);
+      assert.equal(hierarchyService.branches({ group, node: [key] }).branches.length, 1, group);
+    }
+    // Long keys split a batch below MAX_BRANCHES, so its address always fits the request-header limit.
+    const batches = log.filter(url => url.startsWith('/api/items/hierarchy/branches?'));
+    assert.ok(batches.length > 1, group);
+    for (const url of batches) assert.ok(url.length - '/api/items/hierarchy/branches?'.length <= BRANCH_QUERY_LIMIT, group);
+  }
 });

@@ -63,6 +63,25 @@ Category → Location: Inventory → Category → Location → category-root ite
   (`groups?group=category&empty=include` and the category item list). Drag & drop (#83) stays
   specific to the physical Location grouping; the two-level groupings are read-only.
 
+### Review fixes
+
+- **Status row keys.** The `loading`, `error`, and `more` rows were keyed by their branch key with a
+  `#loading`, `#error`, or `#more` suffix. Location text may hold `#`, so in Category → Location (and
+  in Location) a location spelled `Garage#more` had the key of the Garage branch's Show more row:
+  two Tree rows and two Graph nodes shared an id. Status rows are now keyed
+  `status:<type>/<branch key>` (`statusKey()` in `client/src/hierarchyTree.js`), a type no node key
+  has and `parseNodeKey()` refuses.
+- **Key length.** `parseNodeKey()` limited the whole key to 1,000 characters, so a location that
+  opened in the Location grouping could give nested keys, one segment longer, that `children` and
+  `branches` refused. The limit is now per segment: a normalized location of up to 1,000 characters
+  (`MAX_LOCATION_LENGTH`), however much of it is escaped, opens in all four groupings, alone or
+  nested; a longer one is refused alike in every grouping. `loadMany()` starts a new `branches`
+  request before its query passes 8,000 characters (`BRANCH_QUERY_LIMIT`), so a batch of long keys
+  stays within the server's 16 KB request-header limit.
+- **Graph item link.** The new end-to-end test opens the item from a Graph node again: a search
+  narrows the graph to the match's path and focuses it, so the click does not depend on the rest of
+  the shared test database; **Back** returns to the grouping and the Graph.
+
 ## Measurements
 
 `node scripts/hierarchy-benchmark.mjs --sizes 500,1000,10000,50000 --http --browser` (after
@@ -120,10 +139,10 @@ level; no step downloads the inventory.
 ## Verification
 
 - `npm run lint`: passed.
-- `npm test`: 523 tests, 520 passed, 1 skipped, and the 2 known `test/landing.test.js` guide
+- `npm test` (after the review fixes): 525 tests, 522 passed, 1 skipped, and the 2 known `test/landing.test.js` guide
   failures of this Windows clone (CRLF checkout); with the two guides converted to LF,
   `node --test test/landing.test.js` passed 20/20, and the guides were converted back.
-  `test/hierarchy.test.js` has 49 tests, 8 of them new: the two-level keys and their validation;
+  `test/hierarchy.test.js` has 51 tests, 10 of them new: the two-level keys and their validation;
   both projections on a fixture with a category spread across two locations, a location with four
   categories, two categories whose names differ only in letter case (*Фото*, *ФОТО*), normalized
   spellings, a nested item with its own saved location, a container of another category between two
@@ -133,7 +152,12 @@ level; no step downloads the inventory.
   pages, and every refused key; a fixed statement count at 60 and 600 items with no forest walk for
   a nested page and nothing written; an independent derivation from the legacy flat endpoint on a
   700-item synthetic inventory in the Active, All, and Retired views with five searches each; and
-  four independent expansion sets shared by the Tree and the Graph without refetching.
+  four independent expansion sets shared by the Tree and the Graph without refetching; status rows
+  keyed apart from a location spelled `Garage#more` or `garage/uncontained` in Category →
+  Location, Location → Category, and Location, with unique Tree rows and Graph nodes and edges; and
+  locations of 1,000 characters, plain and fully escaped, that round-trip as one-level and nested
+  keys, open through `children` and `branches` and Expand all in every grouping, and split a
+  batch so its address stays within 8,000 characters.
   `test/i18n.test.js`, `test/errors.test.js`, `test/auth-policy.test.js`, and `test/release*.test.js`
   passed.
 - `npm run build`: passed. The demo build is part of the e2e run below.
@@ -153,3 +177,9 @@ level; no step downloads the inventory.
   neighbouring node. The test now opens the item from the Tree and checks the graph by its content
   only. `test/e2e/hierarchy.spec.js` and `test/e2e/lifecycle.spec.js` were then run again after a
   fresh `npm run build`: 23 passed, 0 failed.
+- After the review fixes (status row keys, per-segment key length, batches split by length, and the
+  item opened from a Graph node again): a full run, `APP_VERSION=0.80.0 npm run test:e2e`, passed
+  386 of 387. The failure was `a failed further page of groups keeps the groups shown and offers
+  Retry` from #121: it counted the groups once, right after Retry disappeared, while the next page
+  was still loading. It now waits for the count. `test/e2e/hierarchy.spec.js` then passed 15/15,
+  including the new two-level test with its Graph item link and **Back**.

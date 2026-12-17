@@ -16,11 +16,19 @@
 
   The value of a segment escapes `%` and `/`, so any location text is one segment. Keys are never
   stored: they exist only in responses, requests, and the page's expansion state.
+
+  Length is limited per segment, never per key, so a location that can be opened in one grouping can
+  be opened in every grouping, alone or nested: its normalized text may be MAX_LOCATION_LENGTH
+  characters long however it is escaped, and an id has at most 16 digits.
 */
 export const ROOT = 'inventory';
 // The groupings, in the order the Hierarchy page offers them; the first is the default.
 export const GROUPINGS = ['location', 'category', 'location-category', 'category-location'];
 export const UNCONTAINED = 'uncontained';
+// The longest normalized location a key addresses, in UTF-16 code units.
+export const MAX_LOCATION_LENGTH = 1000;
+// Two segments of the longest kind, fully escaped (`%` and `/` take three characters each).
+const MAX_KEY_LENGTH = 2 * ('location:'.length + 3 * MAX_LOCATION_LENGTH) + 1;
 
 // Surrounding spaces and letter case never split one location; an empty result means no location.
 export const normalizeLocation = value => (value ?? '').trim().toLowerCase();
@@ -46,7 +54,8 @@ function parseSegment(segment) {
   const value = segment.slice(colon + 1);
   if (type === 'location') {
     const location = unescapeSegment(value);
-    return normalizeLocation(location) === location && escapeSegment(location) === value ? { type, location } : null;
+    return location.length <= MAX_LOCATION_LENGTH && normalizeLocation(location) === location && escapeSegment(location) === value
+      ? { type, location } : null;
   }
   return (type === 'category' || type === 'item') && POSITIVE_ID.test(value) ? { type, id: Number(value) } : null;
 }
@@ -58,7 +67,7 @@ function parseSegment(segment) {
   already be normalized, so one group has exactly one key.
 */
 export function parseNodeKey(key) {
-  if (typeof key !== 'string' || key.length > 1000) return null;
+  if (typeof key !== 'string' || key.length > MAX_KEY_LENGTH) return null;
   if (key === ROOT) return { type: 'root' };
   const segments = key.split('/');
   if (segments.length > 2) return null;

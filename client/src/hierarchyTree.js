@@ -8,9 +8,19 @@ import { PAGE_SIZE } from './hierarchySource.js';
 
   Every row is a node under the row of its parent: a group (`location` or `category`), a location's
   `uncontained` group, or an `item`. A branch that is open but not complete ends in one status row:
-  `loading`, `error` (with Retry), or `more` (its next page). Keys are the API's typed node keys.
+  `loading`, `error` (with Retry), or `more` (its next page). Keys are the API's typed node keys;
+  a status row has a key of its own, see statusKey().
 */
 export { ROOT };
+
+/*
+  The key of the status row of branch `key`. Row keys identify Tree rows and Graph nodes and edges, so
+  it must never equal a node key: a node key is `inventory` or starts with a `location:`,
+  `category:`, or `item:` segment, and location text may hold any character (a location
+  `Garage#more` is a node of its own), so a suffix on the branch key could collide. The `status:`
+  type is no node type, and parseNodeKey() refuses it.
+*/
+export const statusKey = (type, key) => `status:${type}/${key}`;
 
 // The i18n key part of a grouping (`location-category` -> `locationCategory`).
 export const groupingText = group => group.replace(/-(\w)/g, (_, letter) => letter.toUpperCase());
@@ -39,11 +49,11 @@ function projection(view, expanded, search, limit) {
   const status = (key, branch, total, depth, extra = 0) => {
     const base = { branchKey: key, parent: key, depth, total, loaded: (branch?.keys.length ?? 0) + extra };
     if (!branch || branch.status === 'idle' || branch.status === 'loading') {
-      add({ ...base, key: `${key}#loading`, type: 'loading', requested: branch?.status === 'loading' });
+      add({ ...base, key: statusKey('loading', key), type: 'loading', requested: branch?.status === 'loading' });
     } else if (branch.status === 'error') {
-      add({ ...base, key: `${key}#error`, type: 'error', error: branch.error });
+      add({ ...base, key: statusKey('error', key), type: 'error', error: branch.error });
     } else if (base.loaded < total) {
-      add({ ...base, key: `${key}#more`, type: 'more', remaining: total - base.loaded });
+      add({ ...base, key: statusKey('more', key), type: 'more', remaining: total - base.loaded });
     }
   };
 

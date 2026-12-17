@@ -404,7 +404,8 @@ test('a failed further page of groups keeps the groups shown and offers Retry', 
   fail = false;
   await page.getByRole('button', { name: 'Retry' }).click();
   await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0);
-  expect(await groups.count()).toBeGreaterThan(50);
+  // Retry first shows a loading row, then the next page arrives.
+  await expect.poll(() => groups.count()).toBeGreaterThan(50);
   await expect(tree).toBeVisible();
 });
 
@@ -464,16 +465,21 @@ test('groups by location then category, and by category then location, in the tr
   await expect(graph.locator('.hierarchy-node-category').filter({ hasText: photo.name })).toContainText('3 items');
   await expect(graph.getByRole('link', { name: lens.name, exact: true })).toBeVisible();
 
-  // Back from an item returns to the grouping and the view. In a full test database the fitted graph
-  // is small enough for its nodes to overlap, so the item is opened from the Tree.
-  await page.getByText('Tree', { exact: true }).click();
-  await page.getByRole('link', { name: lens.name, exact: true }).click();
+  // An item opens from a graph node, and Back returns to the grouping and the view. A search narrows the
+  // graph to the match's path and focuses it, so the node is drawn at full size whatever else the
+  // shared test database holds.
+  await page.getByLabel('Search hierarchy').fill(lens.name);
+  await expect(graph.locator('.hierarchy-node-match')).toHaveCount(1);
+  await expect(graph.locator('.hierarchy-node-match')).toContainText(lens.name);
+  await expect(graph.getByRole('link', { name: tripod.name, exact: true })).toHaveCount(0);
+  await graph.getByRole('link', { name: lens.name, exact: true }).click();
   await expect(page).toHaveURL(`/items/${lens.id}`);
+  await expect(page.getByRole('heading', { name: lens.name })).toBeVisible();
   await page.goBack();
-  await expect(page).toHaveURL('/hierarchy?group=location-category');
+  await expect(page).toHaveURL('/hierarchy?group=location-category&view=graph');
   await expect(groupBy).toHaveValue('location-category');
-  await page.mouse.move(600, 400);
-  await page.getByText('Graph', { exact: true }).click();
+  await expect(page.getByRole('radio', { name: 'Graph' })).toBeChecked();
+  await expect(graph).toBeVisible();
 
   // Category → Location: the category spreads over both locations, each a nested location group.
   await groupBy.selectOption('category-location');
