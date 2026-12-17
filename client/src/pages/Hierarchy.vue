@@ -3,7 +3,8 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, r
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { api, onDataChanged } from '../api.js';
-import { ROOT, pendingGrowth, rowName, rowsWithPending } from '../hierarchyTree.js';
+import { ROOT, groupingText, pendingGrowth, rowName, rowsWithPending } from '../hierarchyTree.js';
+import { GROUPINGS } from '../../../shared/hierarchyKeys.js';
 import { SEARCH_MATCH_LIMIT, addSearchPage, clearHierarchyCache, emptySearch, hierarchyContext } from '../hierarchySource.js';
 import { GRAPH_NODE_LIMIT } from '../hierarchyGraph.js';
 import { TREE_ROW_LIMIT, useHierarchyExpansion } from '../useHierarchyExpansion.js';
@@ -16,11 +17,12 @@ const HierarchyGraph = defineAsyncComponent(() => import('../components/Hierarch
 
 /*
   The hierarchy of the inventory, read from the shared browsing API one bounded page at a time and
-  projected by the server either by location (the storage tree of `Stored inside`) or by category.
-  The page owns the grouping, the search, and the opened branches, which the Tree and Graph views
-  both render from one cache, so switching views loads nothing. The grouping and the view are two
-  independent choices kept in the address (`?group=category`, `?view=graph`), so Back from an item
-  returns to them; Location and Tree are the defaults, and unknown values fall back to them. The
+  projected by the server by location (the storage tree of `Stored inside`), by category, or by both
+  levels in either order (Location → Category, Category → Location). The page owns the grouping, the
+  search, and the opened branches, which the Tree and Graph views both render from one cache, so
+  switching views loads nothing. The grouping and the view are two independent choices kept in the
+  address (`?group=category|location-category|category-location`, `?view=graph`), so Back from an
+  item returns to them; Location and Tree are the defaults, and unknown values fall back to them. The
   lifecycle view (`?lifecycle=all|retired`) chooses which items are shown, the active ones by default.
 */
 defineOptions({ name: 'ItemHierarchy' });
@@ -29,7 +31,6 @@ const route = useRoute();
 const router = useRouter();
 const query = ref('');
 
-const GROUPS = ['location', 'category'];
 const VIEWS = ['tree', 'graph'];
 const LIFECYCLES = LIFECYCLE_FILTERS;
 // A choice in the address; the default is left out of it.
@@ -37,15 +38,17 @@ const choice = (name, options) => computed({
   get: () => (options.includes(route.query[name]) ? route.query[name] : options[0]),
   set: value => router.replace({ query: { ...route.query, [name]: value === options[0] ? undefined : value } })
 });
-const group = choice('group', GROUPS);
+const group = choice('group', GROUPINGS);
 const view = choice('view', VIEWS);
 const lifecycle = choice('lifecycle', LIFECYCLES);
+// The i18n key part of the grouping, shared by the intro, the search texts, and the dropdown.
+const groupText = computed(() => groupingText(group.value));
 /*
-  The two independent switches: what the hierarchy means, and how it is drawn. Inside this plain
-  array the template does not unwrap `model`, so it stays the address-backed ref.
+  The independent switches beside the grouping dropdown: how the hierarchy is drawn, and which items
+  it shows. Inside this plain array the template does not unwrap `model`, so it stays the
+  address-backed ref.
 */
 const controls = [
-  { name: 'group', label: 'hierarchy.groupBy', options: GROUPS, model: group, text: 'hierarchy.groups' },
   { name: 'view', label: 'hierarchy.view', options: VIEWS, model: view, text: 'hierarchy.views' },
   { name: 'lifecycle', label: 'lifecycle.filter.label', options: LIFECYCLES, model: lifecycle, text: 'lifecycle.filter' }
 ];
@@ -169,7 +172,7 @@ onBeforeUnmount(() => { clearTimeout(timer); controller?.abort(); stop(); });
   />
 
   <p class="text-secondary">
-    {{ $t(`hierarchy.intro.${group}`) }}
+    {{ $t(`hierarchy.intro.${groupText}`) }}
   </p>
 
   <div
@@ -187,8 +190,29 @@ onBeforeUnmount(() => { clearTimeout(timer); controller?.abort(); stop(); });
           v-model="query"
           type="search"
           class="form-control"
-          :placeholder="$t(`hierarchy.searchPlaceholder.${group}`)"
+          :placeholder="$t(`hierarchy.searchPlaceholder.${groupText}`)"
         >
+      </div>
+      <div
+        data-tour="hierarchy-group"
+      >
+        <label
+          class="form-label"
+          for="hierarchy-group"
+        >{{ $t('hierarchy.groupBy') }}</label>
+        <select
+          id="hierarchy-group"
+          v-model="group"
+          class="form-select"
+        >
+          <option
+            v-for="option in GROUPINGS"
+            :key="option"
+            :value="option"
+          >
+            {{ $t(`hierarchy.groups.${groupingText(option)}`) }}
+          </option>
+        </select>
       </div>
       <div
         v-for="control in controls"
@@ -412,7 +436,7 @@ onBeforeUnmount(() => { clearTimeout(timer); controller?.abort(); stop(); });
         {{ $t('hierarchy.noMatches') }}
       </p>
       <p class="empty-subtitle text-secondary">
-        {{ $t(`hierarchy.noMatchesText.${group}`, { query: shownSearch.query }) }}
+        {{ $t(`hierarchy.noMatchesText.${groupText}`, { query: shownSearch.query }) }}
       </p>
     </div>
   </div>

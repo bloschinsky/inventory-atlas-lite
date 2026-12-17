@@ -1,6 +1,6 @@
 <script setup>
 import { IconBox, IconChevronRight, IconInbox, IconMapPin, IconMapPinOff, IconPackage, IconTags } from '@tabler/icons-vue';
-import { itemMeta, rowName } from '../hierarchyTree.js';
+import { groupLabel, itemMeta, rowName } from '../hierarchyTree.js';
 import { PAGE_SIZE } from '../hierarchySource.js';
 import { photoUrl } from '../api.js';
 
@@ -125,7 +125,7 @@ defineEmits(['toggle', 'load-more', 'retry', 'expand-all', 'collapse-all']);
           <span
             class="hierarchy-label fw-bold"
             :class="{ 'hierarchy-match': search?.matches.has(row.key) }"
-          >{{ rowName(row, $t) }}</span>
+          >{{ groupLabel(row, $t) }}</span>
           <span class="badge bg-azure-lt ms-auto">{{ $t('items.count', row.itemCount) }}</span>
         </template>
         <template v-else-if="row.type === 'uncontained'">

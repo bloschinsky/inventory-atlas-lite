@@ -8,9 +8,22 @@ import { PAGE_SIZE } from './hierarchySource.js';
 
   Every row is a node under the row of its parent: a group (`location` or `category`), a location's
   `uncontained` group, or an `item`. A branch that is open but not complete ends in one status row:
-  `loading`, `error` (with Retry), or `more` (its next page). Keys are the API's typed node keys.
+  `loading`, `error` (with Retry), or `more` (its next page). Keys are the API's typed node keys;
+  a status row has a key of its own, see statusKey().
 */
 export { ROOT };
+
+/*
+  The key of the status row of branch `key`. Row keys identify Tree rows and Graph nodes and edges, so
+  it must never equal a node key: a node key is `inventory` or starts with a `location:`,
+  `category:`, or `item:` segment, and location text may hold any character (a location
+  `Garage#more` is a node of its own), so a suffix on the branch key could collide. The `status:`
+  type is no node type, and parseNodeKey() refuses it.
+*/
+export const statusKey = (type, key) => `status:${type}/${key}`;
+
+// The i18n key part of a grouping (`location-category` -> `locationCategory`).
+export const groupingText = group => group.replace(/-(\w)/g, (_, letter) => letter.toUpperCase());
 
 // What expanding a node lists: the API's count of its children in this projection.
 const childTotal = node => (node.type === 'item' ? node.content_count : node.child_count);
@@ -36,11 +49,11 @@ function projection(view, expanded, search, limit) {
   const status = (key, branch, total, depth, extra = 0) => {
     const base = { branchKey: key, parent: key, depth, total, loaded: (branch?.keys.length ?? 0) + extra };
     if (!branch || branch.status === 'idle' || branch.status === 'loading') {
-      add({ ...base, key: `${key}#loading`, type: 'loading', requested: branch?.status === 'loading' });
+      add({ ...base, key: statusKey('loading', key), type: 'loading', requested: branch?.status === 'loading' });
     } else if (branch.status === 'error') {
-      add({ ...base, key: `${key}#error`, type: 'error', error: branch.error });
+      add({ ...base, key: statusKey('error', key), type: 'error', error: branch.error });
     } else if (base.loaded < total) {
-      add({ ...base, key: `${key}#more`, type: 'more', remaining: total - base.loaded });
+      add({ ...base, key: statusKey('more', key), type: 'more', remaining: total - base.loaded });
     }
   };
 
@@ -54,7 +67,8 @@ function projection(view, expanded, search, limit) {
     if (truncated) return;
     const node = nodeOf(key);
     if (!node) return;
-    const own = node.type === 'location' || node.type === 'category' ? node : group;
+    const isGroup = node.type === 'location' || node.type === 'category';
+    const own = isGroup ? node : group;
     const complete = !search || full || search.matches.has(key);
     const branch = complete ? view.branch(key) : null;
     const path = search?.children.get(key) ?? [];
@@ -74,6 +88,8 @@ function projection(view, expanded, search, limit) {
     const row = { key, type: node.type, node, group: own, depth, parent, childCount: total, expanded: open, within: full, required };
     if (node.type === 'item') Object.assign(row, { item: node, contentCount: node.content_count, storedIn: node.stored_in });
     else if (node.type !== 'uncontained') row.itemCount = node.item_count;
+    // A group nested in another one (Location → Category, Category → Location) is named with it.
+    if (isGroup && group) row.outer = group;
     if (!add(row) || !open) return;
     for (const child of children) walk(child, key, depth + 1, own, complete && Boolean(search));
     if (complete) status(key, branch, total, depth + 1, extra);
@@ -163,21 +179,29 @@ export function openingGrowth(view, expanded, search, row) {
   return rowsWithPending(rows) - 1;
 }
 
-// The name a row is announced by, for its expand/collapse button; `t` is the vue-i18n translate function.
+/*
+  The name a row is announced by, for its expand/collapse button; `t` is the vue-i18n translate
+  function. A nested group names its outer group too, because one category (or location) appears
+  under many locations (or categories): *Photography — Garage*.
+*/
 export function rowName(row, t) {
   if (row.type === 'item') return row.item.name;
   const name = row.group.name ?? t('hierarchy.noLocation');
-  return row.type === 'uncontained' ? t('hierarchy.uncontainedIn', { location: name }) : name;
+  if (row.type === 'uncontained') return t('hierarchy.uncontainedIn', { location: name });
+  return row.outer ? t('hierarchy.groupIn', { name, group: row.outer.name ?? t('hierarchy.noLocation') }) : name;
 }
+
+// The visible name of a group row: its own name only, since it is drawn under its outer group.
+export const groupLabel = (row, t) => row.group.name ?? t('hierarchy.noLocation');
 
 /*
   The secondary line of an item row: Retired for a retired item, the category (redundant under a
-  category, so left out there), the effective location and Specific location, and the physical
-  container the projection does not already show as the parent.
+  category group at either level, so left out there), the effective location and Specific location,
+  and the physical container the projection does not already show as the parent.
 */
 export function itemMeta(row, t) {
   const { item, group, storedIn } = row;
   return [item.lifecycle_status === 'retired' ? t('lifecycle.statuses.retired') : null,
-    group.type === 'category' ? null : item.category_name, item.effective_location, item.effective_location_detail,
+    group.category_id !== undefined ? null : item.category_name, item.effective_location, item.effective_location_detail,
     storedIn ? t('hierarchy.storedIn', { name: storedIn.name }) : null].filter(Boolean).join(' · ');
 }

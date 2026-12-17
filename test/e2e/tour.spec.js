@@ -196,7 +196,7 @@ test('the presentation waits for each scene action across eight chapters and end
   await press(page, act('hierarchy', 'location'));
   await expect(card(page)).toContainText(scene('hierarchy', 'category'), PLAY);
   await expect(page).toHaveURL(/group=category/);
-  await expect(page.getByRole('radio', { name: 'Category' })).toBeChecked();
+  await expect(page.getByLabel('Group by')).toHaveValue('category');
   await press(page, act('hierarchy', 'category'));
   await expect(card(page)).toContainText(scene('hierarchy', 'tree'), PLAY);
   await press(page, act('hierarchy', 'tree'));

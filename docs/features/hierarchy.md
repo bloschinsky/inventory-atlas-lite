@@ -1,4 +1,4 @@
-# Hierarchy (Location and Category, Tree and Graph)
+# Hierarchy (Location, Category, and two-level groupings, Tree and Graph)
 
 ## Summary
 
@@ -6,37 +6,44 @@ The **Hierarchy** page shows the whole inventory as a read-only hierarchy, eithe
 tree or as an interactive graph. Two independent choices control it:
 
 ```text
-Group by: Location | Category   — what the hierarchy means
-View:     Tree | Graph          — how it is drawn
+Group by: Location | Category | Location → Category | Category → Location   — what the hierarchy means
+View:     Tree | Graph                                                       — how it is drawn
 ```
 
-All four combinations work. **Location** is the default grouping: the physical/storage hierarchy of
+All eight combinations work. **Location** is the default grouping: the physical/storage hierarchy of
 effective locations and the existing **Stored inside** links. It answers where things are, what is
 inside a container, where an item sits in the containment chain, which top-level containers each
 location has, and which items are not inside anything. **Category** is a classification projection
 of the same items: it answers what is owned of each kind, and which same-category items are
-structurally nested, such as a PC and its components.
+structurally nested, such as a PC and its components. **Location → Category** and **Category →
+Location** combine both: what kinds of things each place holds, and where the things of each kind
+are, with the same Category rules for the items inside each group.
 
 The page adds no location, category-tree, or container entity and no schema change:
 `items.parent_item_id` stays the only source of containment, `items.category_id` the only category,
-and the text `items.location` the only stored location. Both groupings and both views read the same
+and the text `items.location` the only stored location. All groupings and both views read the same
 pages of the [inventory browsing API](inventory-browsing-api.md) through one client model, so the
 page loads only the levels that are opened, whatever the size of the inventory.
 
-The two hierarchies are:
+The four hierarchies are:
 
 ```text
-Location: Inventory → Location → container branches / Uncontained items → nested contents
-Category: Inventory → Category → category-root items → same-category nested items
+Location:            Inventory → Location → container branches / Uncontained items → nested contents
+Category:            Inventory → Category → category-root items → same-category nested items
+Location → Category: Inventory → Location → Category → category-root items → same-category nested items
+Category → Location: Inventory → Category → Location → category-root items → same-category nested items
 ```
 
 ## User-visible behaviour
 
 - **Hierarchy** is a top-level navigation entry, after **Items**, at `/hierarchy`. Next to the search
-  are two separate switches, **Group by** (**Location | Category**) and **View** (**Tree | Graph**).
-  Both choices live in the address — `?group=category` and `?view=graph`, the defaults are left out
-  (`/hierarchy?group=category&view=graph` is Category Graph) — so **Back** from an item returns to
-  the same grouping and view. Unknown values fall back to Location and Tree.
+  are the **Group by** dropdown (**Location**, **Category**, **Location → Category**, **Category →
+  Location**) and the **View** switch (**Tree | Graph**). Both choices live in the address —
+  `?group=category`, `?group=location-category`, or `?group=category-location`, and `?view=graph`;
+  the defaults are left out (`/hierarchy?group=category&view=graph` is Category Graph) — so **Back**
+  from an item returns to the same grouping and view. Unknown values fall back to Location and Tree.
+  The dropdown is a labelled native select, so it works with the keyboard and screen readers and
+  wraps with the other switches under the search on a phone.
 - The hierarchy is headed by **Inventory**, a virtual root that exists only in the interface.
 - The intro text, the search placeholder, and the no-matches text describe the selected grouping.
 - Branches start collapsed. Expanding is per node, at any depth, and loads that node's first 50
@@ -55,8 +62,8 @@ Category: Inventory → Category → category-root items → same-category neste
   2,000 rows or 250 requests in the Tree, or before the Graph would pass 500 nodes — and then says
   that some branches stayed collapsed; a small inventory still opens completely. **Collapse all**
   closes everything and cancels a running **Expand all**. The opened nodes are shared by the two views of one
-  grouping, so switching Tree ↔ Graph keeps them. Each grouping keeps its own opened nodes, so
-  Location → Category → Location restores both. They are kept while the page stays open but not
+  grouping, so switching Tree ↔ Graph keeps them. Each of the four groupings keeps its own opened
+  nodes, so Location → Category → Location restores both. They are kept while the page stays open but not
   across a reload.
 - The page shows a loading state, an error with **Retry**, an empty-inventory state with **Add item**,
   and the no-matches state. The heading counts the items of the view.
@@ -133,6 +140,37 @@ Category: Inventory → Category → category-root items → same-category neste
   by** during a search recomputes the result for the new grouping.
 - Category grouping is read-only: nothing can be recategorized or reparented from it.
 
+### Location → Category and Category → Location
+
+- Both levels are virtual groups. **Location → Category** lists the locations under **Inventory** and,
+  inside each, the categories that have items there; **Category → Location** lists the categories
+  and, inside each, the locations of its items. Location groups keep the azure pin (or the crossed-out
+  pin of **No location**) and category groups the purple tag at either level.
+- Every item belongs to exactly one nested group: that of its **effective location** — the location of
+  its outermost container, as everywhere else, never the saved text of a nested item — and of its
+  category, by id. Locations are normalized and named exactly as in the Location grouping, by the
+  top-level items of the whole view, so a location has the same name at either level, and **No
+  location** is always the last location. Categories are told apart by id, so two categories whose
+  names differ only in letter case (such as *Фото* and *ФОТО*) are two groups.
+- Inside a nested group the Category rules apply: an item is under its direct container only when
+  both share the category (a container and its contents always share the effective location, so the
+  container is always in the same group); a container of another category is shown as *Stored
+  inside* on the item's line and is never copied or skipped over. There are no **Uncontained items**
+  groups, and no empty groups.
+- Counts are real items only: a nested group counts its items, an outer group the items of all its
+  nested groups. In Category → Location an outer category counts exactly what the Category grouping
+  counts for it, and in Location → Category an outer location exactly what the Location grouping
+  counts.
+- A nested group is announced with its outer group, for example *Expand Photography — Garage*, because
+  one category appears under several locations; its row shows only its own name. Item lines leave the
+  category out, as under a category in the Category grouping.
+- **Search hierarchy** matches item, location, and category names. A matching item is shown through
+  both group levels and its same-category containers; a matching nested group (a category under each
+  location where it has items, or a location under each category) is shown inside its outer group
+  and opened one level.
+- Both are read-only, like the Category grouping. Drag & drop (#83) belongs to the Location grouping
+  only.
+
 ### Tree
 
 - Location and category rows have a tinted background, their icon (a pin, a crossed-out pin for **No
@@ -143,7 +181,8 @@ Category: Inventory → Category → category-root items → same-category neste
   contents in the current grouping. The name links to the regular item page. There is no expansion
   threshold.
 - Toggles are named *Expand/Collapse &lt;name&gt;*; a group's name includes its location, for example
-  *Expand Uncontained items — Garage*.
+  *Expand Uncontained items — Garage*, and a nested group its outer group, for example *Expand
+  Photography — Garage*.
 - On a phone the rows are indented by a smaller step that stops growing after six levels, so deep
   chains never need sideways scrolling, and the switches wrap under the search.
 
@@ -169,8 +208,9 @@ Category: Inventory → Category → category-root items → same-category neste
 - Clicking a node selects it (outlined); clicking an item name, or double-clicking an item node, opens
   the item page. Double-clicking a location, category, or group opens nothing. Matches of the search
   are highlighted in yellow.
-- The pane is a region named *Storage graph* in Location grouping and *Category graph* in Category
-  grouping. Its height follows the window (`clamp(22rem, 65vh, 44rem)`) and the page never scrolls
+- The pane is a region named *Storage graph* in Location grouping, *Category graph* in Category
+  grouping, *Location and category graph* in Location → Category, and *Category and location graph*
+  in Category → Location. Its height follows the window (`clamp(22rem, 65vh, 44rem)`) and the page never scrolls
   sideways; on a phone the graph fits smaller and stays pannable, and the controls stay above it.
 - The graph never draws more than 500 nodes, group nodes included. Opening a branch, **Show more**,
   or **Retry** that could pass the limit is refused with a notice asking to collapse branches,
@@ -185,7 +225,7 @@ Category: Inventory → Category → category-root items → same-category neste
 ### Item lifecycle
 
 The page loads the active items by default. A third switch, **Inventory** (Active | All | Retired), is
-kept in the address as `?lifecycle=all|retired`; it works with both groupings and both views and is
+kept in the address as `?lifecycle=all|retired`; it works with every grouping and both views and is
 sent as `lifecycle` to every browsing request. A container and its contents always share one lifecycle
 status, so every view is a complete forest. Retired items carry `lifecycle_status` and say **Retired**
 first in their secondary line. See [Item lifecycle](item-lifecycle.md).
@@ -195,6 +235,9 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
 - The server answers every level through the [inventory browsing API](inventory-browsing-api.md):
   `GET /api/items/hierarchy/groups`, `/children`, `/branches`, and `/search`, implemented by
   `server/src/services/hierarchyService.js` over `server/src/repositories/hierarchyRepository.js`.
+  The two-level groupings are `group=location-category` and `group=category-location`, with
+  path-scoped keys for their nested groups (`location:<name>/category:<id>`,
+  `category:<id>/location:<name>`).
   It owns the projection rules, counts, ordering, keys (`shared/hierarchyKeys.js`), and search paths,
   and every answer is one bounded page. The demo runs the same service in the browser.
 - The previous `GET /api/items/hierarchy` (every item as one flat list) is unchanged for
@@ -206,7 +249,10 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
   request in flight, so repeated opens share it. Every answer's `snapshot` is compared with the
   cached one: from different data, or a `404` for a listed node, the cache is cleared and a new
   generation starts, so answers of an older generation are dropped. `loadMany()` opens many
-  branches with one `branches` request per 25 of them. Past `MAX_CACHED_NODES` (5,000) nodes,
+  branches with one `branches` request per 25 of them, or fewer when their keys are long, so the
+  address of a request of several keys stays within `BRANCH_QUERY_LIMIT` (8,000 characters); a
+  longer single key is sent alone. `planBatches()` makes that plan for both `loadMany()` and
+  **Expand all**, and `inFlight()` and `idle()` tell how many requests are on their way. Past `MAX_CACHED_NODES` (5,000) nodes,
   `trim({ open, visible })` keeps only what the rows show: branches not open on screen are dropped,
   an open branch keeps the longest first part of its loaded children that is shown (so its next page
   starts right after it, with no gap), the groups keep at least their first page, and a branch with a
@@ -219,17 +265,22 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
   order, without repeats.
 - `client/src/hierarchyTree.js` turns a context and an expansion set into rows with
   `visibleRows()`: it walks only expanded nodes and adds status rows — `loading` for a branch
-  without its first page, `error` with its message, and `more` with the remaining count. During a
+  without its first page, `error` with its message, and `more` with the remaining count. A status
+  row is keyed `status:<type>/<branch key>` (`statusKey()`), a namespace no node key can take, so
+  a location spelled like `Garage#more` never shares a Tree row or Graph node with a status row. During a
   search a path node lists only the children leading to matches, while a match lists all of its
   contents. Each row has its `type` (`location`, `category`, `uncontained`, `item`, or a status),
   key, group, depth, parent key, and `childCount`; item rows carry `contentCount` and `storedIn`.
-  `rowName()` and `itemMeta()` give both views the same accessible names and secondary lines.
-- `client/src/useHierarchyExpansion.js` keeps one browsing expansion set per grouping and one search
-  set, loads every opened branch that has no page yet, and runs the budgeted **Expand all**
-  (breadth first in row order, up to four requests at a time with closed branches 25 to a request,
+  A nested group row carries its outer group as `outer`. `rowName()` and `itemMeta()` give both
+  views the same accessible names and secondary lines, and `groupLabel()` the visible name of a
+  group; `groupingText()` turns a grouping into its translation key part (`locationCategory`).
+- `client/src/useHierarchyExpansion.js` keeps one browsing expansion set per grouping (all four) and
+  one search set, loads every opened branch that has no page yet, and runs the budgeted **Expand all**
+  (breadth first in row order, at most four requests in flight, those already on their way included,
+  each step charged the `branches` requests its plan really sends, however long the keys,
   `progress.running` and `progress.partial`). It works on its own copy of the opened set and shows
   it once a second and at the end, so the views do not redraw every row after every step.
-- `client/src/pages/Hierarchy.vue` owns the address-backed switches, the debounced search with its
+- `client/src/pages/Hierarchy.vue` owns the address-backed Group by dropdown and switches, the debounced search with its
   cancellation and status line, the graph limit guard, and the page states, and passes the same rows
   to either view. `client/src/components/HierarchyTree.vue` renders the rows as one flat list
   indented by depth, with the spinner, **Retry**, and **Show more** rows.
@@ -274,8 +325,14 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
   it; nested wide branches paged with the cache within its budget after every page and coherent
   paging afterwards; per-grouping expansion shared by the Tree
   and the Graph; parity with the previous projection on a synthetic
-  inventory for both groupings, three lifecycles, and searches; and HTTP access for an Admin, a
-  Viewer, and a read token.
+  inventory for both groupings, three lifecycles, and searches; HTTP access for an Admin, a
+  Viewer, and a read token; and the two-level groupings: their keys, both projections on a fixture
+  with a category spread across locations, a location holding several categories, case-variant
+  category names, a nested item with its own saved location, a container of another category
+  between two items of one category, and No location (rows, counts adding up, names, metadata);
+  searches through both levels; paging, batches, and refused keys; a fixed statement count; an
+  independent derivation from the flat endpoint in three lifecycle views with searches; and four
+  independent expansion sets shared by the Tree and the Graph.
 - `test/e2e.test.js` reads the legacy endpoint over HTTP in the nesting acceptance test.
 - `test/e2e/hierarchy.spec.js` covers the Location tree (navigation, a location row with its count,
   two spellings in one location, no global group, expanding a location and opening a nested item, the
@@ -289,18 +346,24 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
   in the graph stopping below 500 nodes with its notice, a search result dropped at once when the
   grouping changes while the new search is delayed and replaced by an error with **Retry** when the
   new lifecycle view's search fails, a failed further page of groups keeping the first page with
-  **Retry**, and the fallback of unknown address values.
+  **Retry**, the fallback of unknown address values, both two-level groupings in the Tree and the
+  Graph (the dropdown's options, nested groups with their counts and names, same-category nesting
+  and *Stored inside* across another category, Tree ↔ Graph keeping the
+  opened branches, **Back** keeping the grouping and the view, a search through both levels and its
+  clearing, the original groupings unchanged, each grouping keeping its own opened branches), the
+  two-level groupings in the Retired and Active views, and the dropdown and a two-level search in
+  both views on a phone without sideways scrolling.
   Tests that look for their own group page through the groups with **Show more**, because the shared
   test database has more than one page of locations. `test/e2e/bulk-move.spec.js` reads a moved
   subtree under its new location, and `test/e2e/lifecycle.spec.js` searches each lifecycle view.
 
 ## Notes and limitations
 
-- Both groupings are read-only. Location nodes cannot be renamed, merged, or dropped onto; to move
+- Every grouping is read-only. Location nodes cannot be renamed, merged, or dropped onto; to move
   something to another location, change its **Location** (or its outermost container's) in the item
   form. Category nodes cannot be renamed or dropped onto; change an item's category in the item form.
-  Drag & drop is specified for Phase 3 and belongs to the Location grouping only; Category grouping
-  stays read-only.
+  Drag & drop is specified for Phase 3 and belongs to the Location grouping only; Category and the
+  two-level groupings stay read-only.
 - Locations are flat free text: there are no nested locations, addresses, or location records.
 - Category grouping shows only direct same-category containment. It has no secondary storage links,
   relation types (*part of*, *installed in*), tags, or multiple categories per item.

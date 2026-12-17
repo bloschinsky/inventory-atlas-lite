@@ -16,6 +16,15 @@ import { ROOT, compareItems } from '../../shared/hierarchyKeys.js';
 export const PAGE_SIZE = 50;
 // The most branches one request opens together; the server's MAX_BRANCHES.
 export const BRANCH_BATCH = 25;
+/*
+  The longest query of a batch request of several keys, in characters of the encoded address. Long
+  location keys start a new request below BRANCH_BATCH, so a batch stays within the server's
+  request-header limit (16 KB in Node.js). A key whose own query is longer is sent alone: the
+  longest one, MAX_LOCATION_LENGTH characters of three UTF-8 bytes each (CJK, for example), takes
+  about 9,100 characters, still well below that limit.
+*/
+export const BRANCH_QUERY_LIMIT = 8000;
+// The projections kept at once: one lifecycle view of each of the four groupings.
 const MAX_CONTEXTS = 4;
 /*
   The most nodes one projection's cache keeps once its loads have settled. Past it, trim() keeps only
@@ -123,23 +132,56 @@ export function createHierarchyContext({ group, lifecycle, request }) {
   }
 
   /*
-    Loads the first page of many branches with one request per BRANCH_BATCH of them, for opening
-    several branches at once. Branches already loaded or loading are not requested again.
+    The plan of the `branches` requests that open branches, shared by loadMany() and Expand all, so
+    what a step is charged is what it sends. Keys are added in order; one already loaded or loading
+    (or the root) costs nothing, any other joins the last request while it holds fewer than
+    BRANCH_BATCH keys and its query stays within BRANCH_QUERY_LIMIT, or starts the next one.
+    `costWith(key)` is how many requests the plan holds once `key` is added; `batches` the keys of
+    each request.
+  */
+  function planBatches() {
+    const base = new URLSearchParams({ group, lifecycle, limit: String(PAGE_SIZE) }).toString();
+    const batches = [];
+    const planned = new Set();
+    let length = base.length;
+    const needed = key => key !== ROOT && !planned.has(key) && !pending.has(key) && branches.get(key)?.status !== 'ready';
+    const size = key => new URLSearchParams({ node: key }).toString().length + 1;
+    const starts = key => !batches.length || batches.at(-1).length === BRANCH_BATCH || length + size(key) > BRANCH_QUERY_LIMIT;
+    return {
+      base,
+      batches,
+      costWith: key => batches.length + (needed(key) && starts(key) ? 1 : 0),
+      add(key) {
+        if (!needed(key)) return;
+        if (starts(key)) { batches.push([]); length = base.length; }
+        batches.at(-1).push(key);
+        planned.add(key);
+        length += size(key);
+      }
+    };
+  }
+
+  /*
+    Loads the first page of many branches, one `branches` request per batch of planBatches(), for
+    opening several branches at once. Branches already loaded or loading are not requested again.
   */
   function loadMany(keys) {
     const wanted = [...new Set(keys)];
     const loading = wanted.filter(key => pending.has(key)).map(key => pending.get(key));
-    const missing = wanted.filter(key => key !== ROOT && !pending.has(key) && entry(key).status !== 'ready');
-    const requests = [];
-    for (let index = 0; index < missing.length; index += BRANCH_BATCH) {
-      const batch = missing.slice(index, index + BRANCH_BATCH);
-      const params = new URLSearchParams({ group, lifecycle, limit: String(PAGE_SIZE) });
+    const plan = planBatches();
+    for (const key of wanted) plan.add(key);
+    const requests = plan.batches.map(batch => {
+      const params = new URLSearchParams(plan.base);
       for (const key of batch) params.append('node', key);
-      requests.push(send(batch, `/api/items/hierarchy/branches?${params}`, body => body.branches.map(answer => [answer.node, answer])));
-    }
+      return send(batch, `/api/items/hierarchy/branches?${params}`, body => body.branches.map(answer => [answer.node, answer]));
+    });
     if (wanted.includes(ROOT)) requests.push(load(ROOT));
     return Promise.all([...new Set(loading), ...requests]);
   }
+
+  // The requests in flight, and a promise settled once all of them are.
+  const inFlight = () => new Set(pending.values()).size;
+  const idle = () => Promise.all(new Set(pending.values()));
 
   /*
     Keeps the cache within MAX_CACHED_NODES once past it: `open` are the open branches on screen and
@@ -200,7 +242,7 @@ export function createHierarchyContext({ group, lifecycle, request }) {
   }
 
   return {
-    group, lifecycle, state, load, loadMany, revalidate, search, invalidate, trim,
+    group, lifecycle, state, load, loadMany, planBatches, inFlight, idle, revalidate, search, invalidate, trim,
     size: () => nodes.size,
     node: key => nodes.get(key),
     branch: key => branches.get(key) ?? null
@@ -211,9 +253,10 @@ export function createHierarchyContext({ group, lifecycle, request }) {
   The search result the rows show: the matches, every node their paths name, and for each node on a
   path the children leading to matches, in the projection's order. `addSearchPage` merges a further
   page without losing or repeating a path. `expanded` is what the result opens: each path, and each
-  matching group one level. `scope` names what the result was read from (the page gives the context
-  and its revision); every page of one search shares it, and a new search always has a new one, so a
-  result is never shown for another projection, lifecycle view, or cleared data.
+  matching group one level, at either level of a two-level grouping. `scope` names what the result
+  was read from (the page gives the context and its revision); every page of one search shares it,
+  and a new search always has a new one, so a result is never shown for another projection,
+  lifecycle view, or cleared data.
 */
 export function emptySearch(text, scope = {}) {
   return { query: text, scope, total: 0, loaded: 0, hasMore: false, matches: new Set(), nodes: new Map(), children: new Map(), expanded: new Set() };
@@ -240,7 +283,8 @@ export function addSearchPage(result, body) {
       touched.add(parent);
     }
     for (const key of match.path) next.expanded.add(key);
-    if (!match.path.length) next.expanded.add(match.key);
+    // A matching group, at either level, opens one level; a matching item stays closed.
+    if (next.nodes.get(match.key)?.type !== 'item') next.expanded.add(match.key);
   }
   for (const parent of touched) next.children.set(parent, [...next.children.get(parent)].sort(siblingOrder(next.nodes)));
   next.total = body.page.total;

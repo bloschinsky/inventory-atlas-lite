@@ -97,8 +97,16 @@ async function expandBranch({ waitForHook, waitFor, click }, name) {
   if (toggle) await click(toggle);
 }
 
-// Picks one option of the Hierarchy switches (Group by, View) through its visible button.
+// Picks one option of the Hierarchy switches: the Group by dropdown, or a View button through its visible label.
 async function switchHierarchy({ waitFor, click }, control, option) {
+  if (control === 'group') {
+    const select = await waitFor(() => document.getElementById('hierarchy-group'), 'hierarchy-group');
+    if (select.value !== option) {
+      select.value = option;
+      select.dispatchEvent(new Event('change'));
+    }
+    return;
+  }
   const label = await waitFor(() => document.querySelector(`label[for="hierarchy-${control}-${option}"]`), `hierarchy-${control}-${option}`);
   if (!document.getElementById(`hierarchy-${control}-${option}`).checked) await click(label);
 }

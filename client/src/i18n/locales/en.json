@@ -641,12 +641,15 @@
     "title": "Hierarchy",
     "intro": {
       "location": "Every item grouped by its location, then by what it is stored inside. In each location, containers are listed first; items that are not inside anything are gathered under Uncontained items.",
-      "category": "Every item grouped by its category. An item stays under its container only when both are in the same category; otherwise it is listed directly under its category, with its location and container shown beside it."
+      "category": "Every item grouped by its category. An item stays under its container only when both are in the same category; otherwise it is listed directly under its category, with its location and container shown beside it.",
+      "locationCategory": "Every item grouped by its location, then by its category. An item stays under its container only when both are in the same category; a container of another category is shown beside it as Stored inside.",
+      "categoryLocation": "Every item grouped by its category, then by its location. An item stays under its container only when both are in the same category; a container of another category is shown beside it as Stored inside."
     },
     "loading": "Loading hierarchy…",
     "root": "Inventory",
     "uncontained": "Uncontained items",
     "uncontainedIn": "Uncontained items — {location}",
+    "groupIn": "{name} — {group}",
     "storedIn": "Stored inside: {name}",
     "noLocation": "No location",
     "expand": "Expand {name}",
@@ -656,12 +659,16 @@
     "search": "Search hierarchy",
     "searchPlaceholder": {
       "location": "Search item and location names…",
-      "category": "Search item and category names…"
+      "category": "Search item and category names…",
+      "locationCategory": "Search item, location, and category names…",
+      "categoryLocation": "Search item, category, and location names…"
     },
     "noMatches": "No matching items",
     "noMatchesText": {
       "location": "No item or location name contains “{query}”.",
-      "category": "No item or category name contains “{query}”."
+      "category": "No item or category name contains “{query}”.",
+      "locationCategory": "No item, location, or category name contains “{query}”.",
+      "categoryLocation": "No item, category, or location name contains “{query}”."
     },
     "emptyTitle": "No items yet",
     "emptyText": "Add items and store them inside each other to build the storage tree.",
@@ -669,7 +676,9 @@
     "groupBy": "Group by",
     "groups": {
       "location": "Location",
-      "category": "Category"
+      "category": "Category",
+      "locationCategory": "Location → Category",
+      "categoryLocation": "Category → Location"
     },
     "views": {
       "tree": "Tree",
@@ -677,7 +686,9 @@
     },
     "graphLabel": {
       "location": "Storage graph",
-      "category": "Category graph"
+      "category": "Category graph",
+      "locationCategory": "Location and category graph",
+      "categoryLocation": "Category and location graph"
     },
     "graphControls": "Graph controls",
     "zoomIn": "Zoom in",

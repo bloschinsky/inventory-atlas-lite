@@ -1,6 +1,6 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { ROOT, openingGrowth, pendingGrowth, visibleRows } from './hierarchyTree.js';
-import { BRANCH_BATCH } from './hierarchySource.js';
+import { GROUPINGS } from '../../shared/hierarchyKeys.js';
 
 // Expand all stops before showing more rows than this in the Tree, or after this many requests.
 export const TREE_EXPAND_BUDGET = 2000;
@@ -14,8 +14,8 @@ export const TREE_ROW_LIMIT = 3000;
 
 /*
   The opened branches of the Hierarchy page, shared by the Tree and Graph views so switching views
-  keeps them. Each grouping keeps its own browsing set, because the same item can sit at a different
-  place in each projection, so switching Location -> Category -> Location restores both. A search
+  keeps them. Each of the four groupings keeps its own browsing set, because the same item can sit at
+  a different place in each projection, so switching Location -> Category -> Location restores both. A search
   keeps a separate set, so clearing it returns to the branches the user had opened before it.
   `view` and `search` are refs of the page (a hierarchySource context and a search result or null);
   `rowLimit()` the most rows the current view shows, whatever is open.
@@ -24,7 +24,7 @@ export const TREE_ROW_LIMIT = 3000;
   limit: nothing is prefetched, and nothing past the limit is loaded.
 */
 export function useHierarchyExpansion(view, search, { rowLimit = () => TREE_ROW_LIMIT } = {}) {
-  const browseExpanded = { location: ref(new Set()), category: ref(new Set()) };
+  const browseExpanded = Object.fromEntries(GROUPINGS.map(group => [group, ref(new Set())]));
   const searchExpanded = ref(new Set());
   const expansion = () => (search.value ? searchExpanded : browseExpanded[view.value.group]);
   const expanded = computed(() => expansion().value);
@@ -77,7 +77,9 @@ export function useHierarchyExpansion(view, search, { rowLimit = () => TREE_ROW_
 
   /*
     Expand all within a budget: open every branch and load every page, breadth first in row order,
-    a few requests at a time (closed branches BRANCH_BATCH to a request), until nothing is left (a
+    at most CONCURRENCY requests in flight, requests already in flight included (closed branches in
+    the batches of the source's planBatches(), so a step is charged the requests it really sends,
+    however long its keys are), until nothing is left (a
     small inventory opens completely, as before) or the next step could pass `budget` rows or
     `requestBudget` requests. A step is counted on the cached data (a cached branch opens with all
     of its loaded pages and the branches left open below it) plus the most its loads can add. It
@@ -109,36 +111,50 @@ export function useHierarchyExpansion(view, search, { rowLimit = () => TREE_ROW_
         if (!visible) return;
         if (visible.truncated) { partial = true; break; }
         if (Date.now() - shown >= PUBLISH_MS) publish();
+        // The requests this step may start: what is already in flight counts against CONCURRENCY.
+        const slots = CONCURRENCY - context.inFlight();
         // Branches that are still loading, or failed to start, load first, if what they bring fits.
         const waiting = visible.filter(row => row.type === 'loading');
         if (waiting.length) {
           if (visible.length + waiting.reduce((sum, row) => sum + pendingGrowth(row), 0) > budget) { partial = true; break; }
           // Only a branch nobody has requested yet costs a request; the others are already on their way.
-          const fresh = waiting.filter(row => !row.requested).length;
-          if (requests + fresh > requestBudget) { partial = true; break; }
-          requests += fresh;
-          await Promise.all(waiting.map(row => context.load(row.branchKey)));
+          const plan = context.planBatches();
+          for (const row of waiting) {
+            if (row.requested) continue;
+            if (plan.costWith(row.branchKey) > Math.min(slots, requestBudget - requests)) break;
+            plan.add(row.branchKey);
+          }
+          const requested = waiting.filter(row => row.requested);
+          if (!plan.batches.length && !requested.length) {
+            if (slots > 0) { partial = true; break; }
+            await context.idle();
+            continue;
+          }
+          requests += plan.batches.length;
+          await Promise.all([...requested.map(row => context.load(row.branchKey)), context.loadMany(plan.batches.flat())]);
           continue;
         }
+        if (slots <= 0) { await context.idle(); continue; }
         // The next closed branches and further pages, in row order, while they fit both budgets.
         let size = visible.length;
         const opened = [];
         const pages = [];
-        const cost = (branches, more) => more + Math.ceil(branches / BRANCH_BATCH);
+        const plan = context.planBatches();
         for (const row of visible) {
           if (row.type !== 'more' && !(row.childCount > 0 && !row.expanded)) continue;
-          const next = row.type === 'more' ? cost(opened.length, pages.length + 1) : cost(opened.length + 1, pages.length);
-          if (next > CONCURRENCY) break;
+          const next = pages.length + (row.type === 'more' ? 1 + plan.batches.length : plan.costWith(row.key));
+          if (next > slots) break;
           const growth = row.type === 'more' ? pendingGrowth(row) : openingGrowth(context, opening, searched, row);
           if (size + growth > budget || requests + next > requestBudget) { partial = true; break; }
           size += growth;
-          (row.type === 'more' ? pages : opened).push(row);
+          if (row.type === 'more') pages.push(row);
+          else { opened.push(row); plan.add(row.key); }
         }
         if (!opened.length && !pages.length) {
           partial = partial || visible.some(row => row.type === 'error');
           break;
         }
-        requests += cost(opened.length, pages.length);
+        requests += pages.length + plan.batches.length;
         for (const row of opened) opening.add(row.key);
         await Promise.all([context.loadMany(opened.map(row => row.key)), ...pages.map(row => context.load(row.branchKey, { more: true }))]);
       }
