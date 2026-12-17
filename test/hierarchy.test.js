@@ -10,7 +10,7 @@ import { ROOT, itemMeta, rowName, rowsWithPending, visibleRows } from '../client
 import { MAX_CACHED_NODES, PAGE_SIZE, addSearchPage, createHierarchyContext, emptySearch } from '../client/src/hierarchySource.js';
 import { fitViewport, graphBounds, GRAPH_NODE_LIMIT, layoutGraph, NODE_HEIGHT, NODE_WIDTH } from '../client/src/hierarchyGraph.js';
 import { TREE_ROW_LIMIT, useHierarchyExpansion } from '../client/src/useHierarchyExpansion.js';
-import { categoryKey, compareNocase, itemKey, locationKey, parseNodeKey, uncontainedKey } from '../shared/hierarchyKeys.js';
+import { categoryKey, compareNocase, itemKey, locationKey, normalizeLocation, pairKey, parseNodeKey, uncontainedKey } from '../shared/hierarchyKeys.js';
 import { fillHierarchy } from '../scripts/hierarchy-benchmark.mjs';
 
 // The browsing API and the page's client are exercised without HTTP against an in-memory database.
@@ -1309,4 +1309,339 @@ test('the cache stays within its budget while nested wide branches are paged, an
   assert.equal(keys.length, WIDTH);
   assert.equal(new Set(keys).size, WIDTH);
   assert.ok(client.context.size() <= MAX_CACHED_NODES);
+});
+
+/*
+  The two-level groupings (#122): Location → Category and Category → Location. The fixture has a
+  category spread across locations, a location holding several categories, two categories whose
+  names differ only in letter case, normalized location spellings, a nested item with its own saved location, an
+  intervening container of another category, same-category nesting, and items without a location.
+*/
+// Фото and ФОТО are two categories: SQLite keeps names unique ignoring ASCII case only, and search folds both alike.
+const PAIR_CATEGORIES = { 'Фото': 1, Containers: 2, Tools: 4, 'ФОТО': 5 };
+const pairCatalog = () => [
+  { ...node(1, 'Box A', null, 'Garage'), category_id: 2 },
+  { ...node(2, 'Nikon F65', 1), category_id: 1 },
+  { ...node(3, 'Nikon 50mm', 2), category_id: 1 },
+  { ...node(4, 'Camera Bag', 2), category_id: 2 },
+  { ...node(5, 'Lens', 4), category_id: 1 },
+  { ...node(6, 'Drill', null, 'Garage '), category_id: 4 },
+  { ...node(7, 'Bit', 6, 'Attic'), category_id: 4 },
+  { ...node(8, 'Tripod', null, 'Attic'), category_id: 1 },
+  { ...node(9, 'Old Flash', null, 'GARAGE'), category_id: 5 },
+  { ...node(10, 'Flash Gun'), category_id: 1 },
+  { ...node(11, 'Spare Bag', null, '   '), category_id: 2 }
+];
+const pairService = () => {
+  const built = build();
+  seed(built.db, pairCatalog(), PAIR_CATEGORIES);
+  return built;
+};
+const GARAGE = locationKey('garage');
+const LC = 'location-category';
+// The translate function of the row names and lines of these tests.
+const pairT = (key, params) => ({ 'hierarchy.noLocation': 'No location', 'hierarchy.groupIn': `${params?.name} — ${params?.group}`,
+  'hierarchy.storedIn': `Stored inside: ${params?.name}` })[key] ?? key;
+const CL = 'category-location';
+
+test('two-level keys nest a category in a location or a location in a category, and are validated', () => {
+  assert.equal(pairKey(LC, 'garage', 1), 'location:garage/category:1');
+  assert.equal(pairKey(CL, 'garage', 1), 'category:1/location:garage');
+  assert.equal(pairKey(LC, '', 3), 'location:/category:3');
+  assert.equal(pairKey(CL, 'a/b', 3), 'category:3/location:a%2Fb');
+  assert.deepEqual(parseNodeKey('location:garage/category:1'), { type: 'pair', group: LC, location: 'garage', id: 1 });
+  assert.deepEqual(parseNodeKey('category:1/location:a%2Fb'), { type: 'pair', group: CL, location: 'a/b', id: 1 });
+  assert.deepEqual(parseNodeKey('category:7/location:'), { type: 'pair', group: CL, location: '', id: 7 });
+  for (const key of ['location:garage/category:x', 'category:1/location:Garage', 'location:a/item:1', 'item:1/location:a',
+    'category:1/category:2', 'location:a/location:b', 'location:a/category:1/item:2', 'category:1/uncontained']) {
+    assert.equal(parseNodeKey(key), null, key);
+  }
+});
+
+test('Location → Category nests each location\'s categories by id, with every item once under its own pair', async () => {
+  const { hierarchyService } = pairService();
+  const client = await open(hierarchyService, LC);
+  assert.deepEqual(names(client.rows.value), ['@Attic', '@Garage', '@-']);
+  assert.deepEqual(client.rows.value.map(row => [row.itemCount, row.childCount]), [[1, 1], [8, 4], [2, 2]]);
+  assert.equal(client.context.state.totalItems, 11);
+  await client.expandAll();
+  const rows = client.rows.value;
+  assert.deepEqual(names(rows), ['@Attic', '#Фото', 'Tripod', '@Garage', '#Containers', 'Box A', 'Camera Bag', '#Tools', 'Drill', 'Bit',
+    '#Фото', 'Lens', 'Nikon F65', 'Nikon 50mm', '#ФОТО', 'Old Flash', '@-', '#Containers', 'Spare Bag', '#Фото', 'Flash Gun']);
+  // Categories named alike stay two groups, keyed by id and path-scoped under their location.
+  assert.deepEqual(rows.filter(row => row.parent === GARAGE).map(row => row.key),
+    ['location:garage/category:2', 'location:garage/category:4', 'location:garage/category:1', 'location:garage/category:5']);
+  assert.deepEqual(rows.filter(row => row.parent === GARAGE).map(row => [row.itemCount, row.childCount]), [[2, 2], [2, 1], [3, 2], [1, 1]]);
+  // Every item appears exactly once, and the group counts add up to the items of the view.
+  const items = rows.filter(row => row.type === 'item').map(row => row.item.id);
+  assert.deepEqual([...items].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  assert.equal(rows.filter(row => row.depth === 0).reduce((sum, row) => sum + row.itemCount, 0), 11);
+  for (const outer of rows.filter(row => row.depth === 0)) {
+    assert.equal(rows.filter(row => row.parent === outer.key).reduce((sum, row) => sum + row.itemCount, 0), outer.itemCount);
+  }
+  // The effective location places a nested item, never its own saved text: Bit is in the Garage.
+  assert.equal(rowByName(rows, 'Bit').parent, I(6));
+  assert.equal(rowByName(rows, 'Bit').item.effective_location, 'Garage ');
+  // Direct same-category nesting stays; a container of another category is metadata only, never inferred past.
+  assert.equal(rowByName(rows, 'Nikon 50mm').parent, I(2));
+  assert.equal(rowByName(rows, 'Lens').parent, 'location:garage/category:1');
+  assert.deepEqual(rowByName(rows, 'Lens').storedIn, { id: 4, uuid: 'u4', name: 'Camera Bag' });
+  assert.deepEqual(rowByName(rows, 'Nikon F65').storedIn, { id: 1, uuid: 'u1', name: 'Box A' });
+  assert.equal(rowByName(rows, 'Nikon F65').contentCount, 1);
+  assert.equal(rowByName(rows, 'Nikon F65').item.children_count, 2);
+  assert.equal(rowByName(rows, 'Box A').childCount, 0);
+  assert.ok(!rows.some(row => row.type === 'uncontained'));
+  // A nested group is announced with its outer group; its own row shows only its name.
+  assert.deepEqual(rows.filter(row => row.type !== 'item').map(row => rowName(row, pairT)), ['Attic', 'Фото — Attic', 'Garage',
+    'Containers — Garage', 'Tools — Garage', 'Фото — Garage', 'ФОТО — Garage', 'No location',
+    'Containers — No location', 'Фото — No location']);
+  // The category is left out of an item's line under a category group, at either level.
+  assert.equal(itemMeta(rowByName(rows, 'Lens'), pairT), 'Garage · Stored inside: Camera Bag');
+});
+
+test('Category → Location nests each category\'s locations, named and ordered as in the Location grouping', async () => {
+  const { hierarchyService } = pairService();
+  const client = await open(hierarchyService, CL);
+  assert.deepEqual(client.rows.value.map(row => row.key), ['category:2', 'category:4', 'category:1', 'category:5']);
+  assert.deepEqual(client.rows.value.map(row => [row.itemCount, row.childCount]), [[3, 2], [2, 1], [5, 3], [1, 1]]);
+  await client.expandAll();
+  const rows = client.rows.value;
+  assert.deepEqual(names(rows), ['#Containers', '@Garage', 'Box A', 'Camera Bag', '@-', 'Spare Bag', '#Tools', '@Garage', 'Drill', 'Bit',
+    '#Фото', '@Attic', 'Tripod', '@Garage', 'Lens', 'Nikon F65', 'Nikon 50mm', '@-', 'Flash Gun', '#ФОТО', '@Garage', 'Old Flash']);
+  assert.deepEqual(rows.filter(row => row.parent === 'category:1').map(row => row.key),
+    ['category:1/location:attic', 'category:1/location:garage', 'category:1/location:']);
+  assert.equal(rowName(rows.find(row => row.key === 'category:1/location:'), pairT), 'No location — Фото');
+  assert.equal(itemMeta(rowByName(rows, 'Lens'), pairT), 'Garage · Stored inside: Camera Bag');
+  // The category groups count exactly what the Category grouping and the category item list count (#118).
+  const category = hierarchyService.groups({ group: 'category' }).nodes;
+  assert.deepEqual(rows.filter(row => row.depth === 0).map(row => [row.key, row.itemCount]), category.map(entry => [entry.key, entry.item_count]));
+  const located = hierarchyService.groups({ group: LC }).nodes;
+  const location = hierarchyService.groups({ group: 'location' }).nodes;
+  assert.deepEqual(located.map(entry => [entry.key, entry.name, entry.item_count]), location.map(entry => [entry.key, entry.name, entry.item_count]));
+});
+
+test('two-level search finds items, locations, and categories at either level with their full paths', async () => {
+  const { hierarchyService } = pairService();
+  const lens = hierarchyService.search({ group: LC, q: 'nikon 50' });
+  assert.deepEqual(lens.matches, [{ key: I(3), path: [GARAGE, 'location:garage/category:1', I(2)] }]);
+  assert.deepEqual(lens.nodes.map(entry => entry.key), [GARAGE, 'location:garage/category:1', I(2), I(3)]);
+  // Across a container of another category the path stops at the pair: no skipped parent is inferred.
+  assert.deepEqual(hierarchyService.search({ group: CL, q: 'lens' }).matches, [{ key: I(5), path: ['category:1', 'category:1/location:garage'] }]);
+  // A category name matches its group under every location, each in context.
+  const photo = hierarchyService.search({ group: LC, q: 'фото' });
+  assert.deepEqual(photo.matches.map(match => [match.key, match.path]), [
+    ['location:attic/category:1', ['location:attic']], ['location:garage/category:1', [GARAGE]],
+    ['location:garage/category:5', [GARAGE]], ['location:/category:1', ['location:']]]);
+  assert.equal(photo.page.total, 4);
+  const garage = hierarchyService.search({ group: CL, q: 'GARAGE' });
+  assert.deepEqual(garage.matches.map(match => match.key),
+    ['category:2/location:garage', 'category:4/location:garage', 'category:1/location:garage', 'category:5/location:garage']);
+  assert.deepEqual(hierarchyService.search({ group: LC, q: 'garage' }).matches, [{ key: GARAGE, path: [] }]);
+  // The No location label is interface text and never matches.
+  assert.equal(hierarchyService.search({ group: CL, q: 'no location' }).page.total, 0);
+
+  // On the page a matching nested group opens one level with its loaded contents; a matching item stays closed.
+  const client = await open(hierarchyService, LC);
+  await client.find('old');
+  assert.deepEqual(names(client.rows.value), ['@Garage', '#ФОТО', 'Old Flash']);
+  await client.find('ФОТО');
+  assert.deepEqual(names(client.rows.value), ['@Attic', '#Фото', 'Tripod', '@Garage', '#Фото', 'Lens', 'Nikon F65',
+    '#ФОТО', 'Old Flash', '@-', '#Фото', 'Flash Gun']);
+  // A lifecycle view searches only its own items.
+  assert.equal(hierarchyService.search({ group: CL, lifecycle: 'retired', q: 'nikon' }).page.total, 0);
+});
+
+test('two-level branches are paged, bounded, batched, and validated like the other groupings', () => {
+  const { db, hierarchyService } = pairService();
+  const insert = db.prepare('INSERT INTO items (uuid, name, category_id, location) VALUES (?, ?, 4, ?)');
+  for (let index = 0; index < 120; index++) insert.run(`w${index}`, index % 2 ? 'Same' : 'Wrench', index % 3 ? 'Garage' : 'garage');
+  for (const [group, node] of [[LC, 'location:garage/category:4'], [CL, 'category:4/location:garage']]) {
+    const seen = [];
+    let total;
+    for (let offset = 0; ; offset += 50) {
+      const body = hierarchyService.children({ group, node, offset: String(offset), limit: '50' });
+      seen.push(...body.nodes.map(entry => entry.id));
+      total = body.page.total;
+      if (!body.page.has_more) break;
+    }
+    assert.equal(total, 121);
+    assert.equal(new Set(seen).size, 121);
+    // A page past the end is empty but still counts the group.
+    assert.deepEqual(hierarchyService.children({ group, node, offset: '500', limit: '10' }).page, { offset: 500, limit: 10, total: 121, has_more: false });
+    const groups = hierarchyService.groups({ group }).nodes;
+    const keys = [...groups.map(entry => entry.key), ...groups.flatMap(entry => hierarchyService.children({ group, node: entry.key }).nodes.map(child => child.key)), I(2), I(6)];
+    const body = hierarchyService.branches({ group, node: keys, limit: '7' });
+    for (const branch of body.branches) {
+      const alone = hierarchyService.children({ group, node: branch.node, limit: '7' });
+      assert.deepEqual(branch.nodes, alone.nodes, branch.node);
+      assert.deepEqual(branch.page, alone.page, branch.node);
+    }
+  }
+  const refused = (group, node, code) => assert.throws(() => hierarchyService.children({ group, node }), { code }, `${group} ${node}`);
+  refused(LC, 'category:1', 'HIERARCHY_NODE_INVALID');
+  refused(LC, 'location:garage/uncontained', 'HIERARCHY_NODE_INVALID');
+  refused(LC, 'category:1/location:garage', 'HIERARCHY_NODE_INVALID');
+  refused(CL, 'location:garage', 'HIERARCHY_NODE_INVALID');
+  refused(CL, 'location:garage/category:1', 'HIERARCHY_NODE_INVALID');
+  refused('category', 'location:garage/category:1', 'HIERARCHY_NODE_INVALID');
+  refused('location', 'category:1/location:garage', 'HIERARCHY_NODE_INVALID');
+  refused(LC, 'location:nowhere', 'HIERARCHY_NODE_NOT_FOUND');
+  refused(LC, 'location:attic/category:2', 'HIERARCHY_NODE_NOT_FOUND');
+  refused(CL, 'category:99', 'HIERARCHY_NODE_NOT_FOUND');
+  refused(CL, 'category:1/location:nowhere', 'HIERARCHY_NODE_NOT_FOUND');
+  assert.throws(() => hierarchyService.branches({ group: LC, node: ['location:garage', 'location:attic/category:2'] }), { code: 'HIERARCHY_NODE_NOT_FOUND' });
+  assert.throws(() => hierarchyService.branches({ group: CL, node: ['category:1', 'location:garage'] }), { code: 'HIERARCHY_NODE_INVALID' });
+  assert.throws(() => hierarchyService.groups({ group: 'location-tools' }), { code: 'HIERARCHY_GROUP_INVALID' });
+  // A lifecycle view lists only its items, and an empty view has no groups.
+  assert.deepEqual(hierarchyService.groups({ group: CL, lifecycle: 'retired' }).nodes, []);
+});
+
+test('two-level reads are a fixed number of statements, and a pair page never walks the whole forest', () => {
+  const statementsOf = (db, work) => {
+    const prepare = db.prepare.bind(db);
+    const seen = [];
+    db.prepare = sql => { seen.push(sql); return prepare(sql); };
+    try { work(); } finally { db.prepare = prepare; }
+    return seen;
+  };
+  const counts = [];
+  for (const size of [60, 600]) {
+    const { db, hierarchyService } = build();
+    fillHierarchy(db, { items: size, seed: 3 });
+    const before = db.prepare('SELECT id, parent_item_id, location, updated_at FROM items ORDER BY id').all();
+    const reads = [];
+    for (const group of [LC, CL]) {
+      const outer = hierarchyService.groups({ group }).nodes;
+      const largest = [...outer].sort((a, b) => b.item_count - a.item_count)[0];
+      const pairs = hierarchyService.children({ group, node: largest.key, limit: '200' }).nodes;
+      const pair = [...pairs].sort((a, b) => b.item_count - a.item_count)[0];
+      reads.push(
+        statementsOf(db, () => hierarchyService.groups({ group })).length,
+        statementsOf(db, () => hierarchyService.children({ group, node: largest.key })).length,
+        statementsOf(db, () => hierarchyService.children({ group, node: pair.key })).length,
+        statementsOf(db, () => hierarchyService.branches({ group, node: [...outer.slice(0, 5), ...pairs.slice(0, 20)].map(entry => entry.key) })).length,
+        statementsOf(db, () => hierarchyService.search({ group, q: 'e', limit: '200' })).length
+      );
+      assert.ok(!statementsOf(db, () => hierarchyService.children({ group, node: pair.key })).some(sql => /WITH RECURSIVE roots/.test(sql)));
+    }
+    counts.push(reads);
+    assert.deepEqual(db.prepare('SELECT id, parent_item_id, location, updated_at FROM items ORDER BY id').all(), before);
+  }
+  assert.deepEqual(counts[0], counts[1]);
+  assert.ok(counts[0].every(count => count <= 7), JSON.stringify(counts[0]));
+});
+
+/*
+  The two-level projections against an independent derivation from the legacy flat endpoint: every
+  reachable item in the group of its effective location and category, under its parent only when
+  both share the category, sorted as the other groupings sort; and every search match shown with
+  exactly its path in the fully opened tree.
+*/
+function expectedPairRows(flat, group) {
+  const names = new Map(reference.buildLocationTree(flat).groups.map(entry => [normalizeLocation(entry.branches[0]?.effective_location ?? entry.leaves[0]?.effective_location), entry.name]));
+  const categoryTree = reference.buildCategoryTree(flat);
+  const sort = list => list.sort((a, b) => (a.name === null) - (b.name === null) || (a.name ?? '').localeCompare(b.name ?? '') || (a.key < b.key ? -1 : 1));
+  const outer = new Map();
+  for (const entry of flat) {
+    if (!categoryTree.groupOf.has(entry.id)) continue;
+    const location = normalizeLocation(entry.effective_location);
+    const locationGroup = { key: locationKey(location), type: 'location', name: names.get(location) ?? null };
+    const categoryGroup = { key: categoryKey(entry.category_id), type: 'category', name: entry.category_name };
+    const [first, second] = group === LC ? [locationGroup, categoryGroup] : [categoryGroup, locationGroup];
+    if (!outer.has(first.key)) outer.set(first.key, { ...first, itemCount: 0, pairs: new Map() });
+    const top = outer.get(first.key);
+    const key = pairKey(group, location, entry.category_id);
+    if (!top.pairs.has(key)) top.pairs.set(key, { ...second, key, itemCount: 0, roots: [] });
+    top.itemCount += 1;
+    top.pairs.get(key).itemCount += 1;
+    if (!categoryTree.parentOf.has(entry.id)) top.pairs.get(key).roots.push(entry);
+  }
+  const rows = [];
+  const walk = (entry, depth, parent, owner) => {
+    const contents = categoryTree.children.get(entry.id) ?? [];
+    const storedIn = entry.parent_id !== null && entry.parent_id !== categoryTree.parentOf.get(entry.id) ? entry.parent_id : null;
+    rows.push({ key: I(entry.id), type: 'item', depth, parent, childCount: contents.length, itemCount: null, contentCount: contents.length,
+      storedIn, group: owner, name: entry.name, location: entry.effective_location });
+    for (const child of contents) walk(child, depth + 1, I(entry.id), owner);
+  };
+  for (const top of sort([...outer.values()])) {
+    const pairs = sort([...top.pairs.values()]);
+    rows.push({ key: top.key, type: top.type, depth: 0, parent: ROOT, childCount: pairs.length, itemCount: top.itemCount, contentCount: null,
+      storedIn: null, group: top.key, name: top.name, location: null });
+    for (const pair of pairs) {
+      rows.push({ key: pair.key, type: pair.type, depth: 1, parent: top.key, childCount: pair.roots.length, itemCount: pair.itemCount,
+        contentCount: null, storedIn: null, group: pair.key, name: pair.name, location: null });
+      for (const root of pair.roots) walk(root, 2, pair.key, pair.key);
+    }
+  }
+  return rows;
+}
+
+test('both two-level projections match an independent derivation, in every lifecycle view and search', async () => {
+  const { db, itemService, hierarchyService } = build();
+  fillHierarchy(db, { items: 700, seed: 11 });
+  for (const lifecycle of ['active', 'all', 'retired']) {
+    const flat = itemService.hierarchy({ lifecycle }).items;
+    for (const group of [LC, CL]) {
+      const expected = expectedPairRows(flat, group);
+      const client = await open(hierarchyService, group, { lifecycle });
+      await client.expandAll();
+      const actual = client.rows.value.map(row => comparable(row, false));
+      assert.equal(actual.length, expected.length, `${group} ${lifecycle}`);
+      assert.deepEqual(actual, expected, `${group} ${lifecycle}`);
+      assert.equal(client.context.state.totalItems, flat.length);
+
+      const parentOf = new Map(expected.map(row => [row.key, row.parent]));
+      for (const text of ['camera', 'КОРОБКА', 'room 1', 'deep level 4', 'category 0']) {
+        const folded = text.toLowerCase();
+        let result = emptySearch(text);
+        for (let offset = 0; offset === 0 || result.hasMore; offset += MAX_PAGE_SIZE) {
+          result = addSearchPage(result, JSON.parse(JSON.stringify(hierarchyService.search({ group, lifecycle, q: text, offset: String(offset), limit: String(MAX_PAGE_SIZE) }))));
+        }
+        const wanted = expected.filter(row => row.name !== null && row.name.toLowerCase().includes(folded)).map(row => row.key);
+        assert.deepEqual(new Set(result.matches), new Set(wanted), `${group} ${lifecycle} ${text}`);
+        // Every match is shown under exactly the path it has in the opened tree.
+        const rows = visibleRows(client.context, result.expanded, result);
+        const shownParent = new Map(rows.map(row => [row.key, row.parent]));
+        for (const key of wanted) {
+          for (let at = key; at !== ROOT; at = parentOf.get(at)) assert.equal(shownParent.get(at), parentOf.get(at), `${group} ${lifecycle} ${text} ${key}`);
+        }
+      }
+    }
+  }
+});
+
+test('all four groupings keep their own opened branches, and Tree and Graph share them', async () => {
+  const { hierarchyService } = pairService();
+  const log = [];
+  const contexts = Object.fromEntries(['location', 'category', LC, CL].map(group =>
+    [group, createHierarchyContext({ group, lifecycle: 'active', request: serve(hierarchyService, log) })]));
+  const view = ref(contexts[LC]);
+  const { rows, toggle } = useHierarchyExpansion(view, shallowRef(null));
+  await settle();
+  toggle(GARAGE);
+  await settle();
+  toggle('location:garage/category:1');
+  await settle();
+  const opened = names(rows.value);
+  assert.deepEqual(opened, ['@Attic', '@Garage', '#Containers', '#Tools', '#Фото', 'Lens', 'Nikon F65', '#ФОТО', '@-']);
+  view.value = contexts[CL];
+  await settle();
+  assert.deepEqual(names(rows.value), ['#Containers', '#Tools', '#Фото', '#ФОТО']);
+  toggle('category:4');
+  await settle();
+  for (const group of ['location', 'category']) {
+    view.value = contexts[group];
+    await settle();
+    assert.ok(rows.value.every(row => row.depth === 0), group);
+  }
+  const requests = log.length;
+  view.value = contexts[LC];
+  await settle();
+  assert.deepEqual(names(rows.value), opened);
+  assert.deepEqual(layoutGraph(rows.value).nodes.slice(1).map(entry => entry.key), rows.value.map(row => row.key));
+  view.value = contexts[CL];
+  await settle();
+  assert.deepEqual(names(rows.value), ['#Containers', '#Tools', '@Garage', '#Фото', '#ФОТО']);
+  assert.equal(log.length, requests);
 });

@@ -234,8 +234,8 @@ test('groups by category in the tree and the graph and keeps the location groupi
 
   await page.goto('/hierarchy');
   await page.mouse.move(600, 400);
-  await expect(page.getByRole('radio', { name: 'Location' })).toBeChecked();
-  await page.getByText('Category', { exact: true }).click();
+  await expect(page.getByLabel('Group by')).toHaveValue('location');
+  await page.getByLabel('Group by').selectOption('category');
   await expect(page).toHaveURL('/hierarchy?group=category');
   await expect(page.getByRole('radio', { name: 'Tree' })).toBeChecked();
   await revealHierarchyGroup(page, photography.name);
@@ -263,7 +263,7 @@ test('groups by category in the tree and the graph and keeps the location groupi
   await expect(page).toHaveURL(`/items/${lens.id}`);
   await page.goBack();
   await expect(page).toHaveURL('/hierarchy?group=category');
-  await expect(page.getByRole('radio', { name: 'Category' })).toBeChecked();
+  await expect(page.getByLabel('Group by')).toHaveValue('category');
 
   // The graph draws the same category projection.
   await page.mouse.move(600, 400);
@@ -280,7 +280,7 @@ test('groups by category in the tree and the graph and keeps the location groupi
   await expect(graph.locator('.hierarchy-node-match')).toContainText(lens.name);
 
   // Location still shows the physical path, with the box as the lens's ancestor.
-  await page.getByText('Location', { exact: true }).click();
+  await page.getByLabel('Group by').selectOption('location');
   await expect(page).toHaveURL('/hierarchy?view=graph');
   await expect(page.getByRole('region', { name: 'Storage graph' }).getByRole('link', { name: box.name, exact: true })).toBeVisible();
   await page.getByText('Tree', { exact: true }).click();
@@ -365,7 +365,7 @@ test('a search result is only shown for its own grouping and lifecycle view, and
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   await page.route('**/api/items/hierarchy/search?**', async route => { await gate; await route.continue(); });
-  await page.getByText('Category', { exact: true }).click();
+  await page.getByLabel('Group by').selectOption('category');
   await expect(page).toHaveURL(/group=category/);
   await expect(page.locator('.hierarchy-match')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Load more matches' })).toHaveCount(0);
@@ -408,11 +408,140 @@ test('a failed further page of groups keeps the groups shown and offers Retry', 
   await expect(tree).toBeVisible();
 });
 
+/*
+  Box [Crates] > Camera [Photography] > Lens [Photography], and Camera > Bag [Crates] > Filter
+  [Photography] in one location; a Tripod [Photography] in another: Photography spreads across two
+  locations, the Garage holds two categories, and the bag sits between two photography items.
+*/
+async function createPairFixture(request) {
+  const crates = await createCategory(request, unique('Pair Crates'));
+  const photo = await createCategory(request, unique('Pair Photo'));
+  const garage = unique('Pair Garage');
+  const attic = unique('Pair Attic');
+  const box = await createItem(request, { name: unique('Pair Box'), category_id: crates.id, location: garage });
+  const [camera, lens] = await createChain(request, photo.id, ['Pair Camera', 'Pair Lens'], box);
+  const bag = await createItem(request, { name: unique('Pair Bag'), category_id: crates.id, parent_item_id: camera.id });
+  const filter = await createItem(request, { name: unique('Pair Filter'), category_id: photo.id, parent_item_id: bag.id });
+  const tripod = await createItem(request, { name: unique('Pair Tripod'), category_id: photo.id, location: attic });
+  return { crates, photo, garage, attic, box, camera, lens, bag, filter, tripod };
+}
+
+test('groups by location then category, and by category then location, in the tree and the graph', async ({ page, request }) => {
+  const { crates, photo, garage, attic, box, camera, lens, bag, filter, tripod } = await createPairFixture(request);
+  const writes = recordWrites(page);
+
+  await page.goto('/hierarchy');
+  await page.mouse.move(600, 400);
+  const groupBy = page.getByLabel('Group by');
+  await expect(groupBy.getByRole('option')).toHaveText(['Location', 'Category', 'Location → Category', 'Category → Location']);
+  await groupBy.selectOption('location-category');
+  await expect(page).toHaveURL('/hierarchy?group=location-category');
+  await revealHierarchyGroup(page, garage);
+  await page.getByRole('button', { name: `Expand ${garage}`, exact: true }).click();
+
+  // The location's categories are nested groups, named with their location, each counting its own items.
+  const photoInGarage = `${photo.name} — ${garage}`;
+  const photoRow = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: `Expand ${photoInGarage}`, exact: true }) });
+  await expect(photoRow).toHaveClass(/hierarchy-row-category/);
+  await expect(photoRow).toContainText('3 items');
+  await expect(page.getByRole('listitem').filter({ has: page.getByRole('button', { name: `Expand ${crates.name} — ${garage}`, exact: true }) }))
+    .toContainText('2 items');
+  await page.getByRole('button', { name: `Expand ${photoInGarage}`, exact: true }).click();
+  // Same-category nesting stays; across the bag of another category the filter is a root with its container as metadata.
+  await expect(rowOf(page, camera.name)).toContainText(`${garage} · Stored inside: ${box.name}`);
+  await expect(rowOf(page, filter.name)).toContainText(`Stored inside: ${bag.name}`);
+  await expect(page.getByRole('link', { name: lens.name, exact: true })).toBeHidden();
+  await page.getByRole('button', { name: `Expand ${camera.name}` }).click();
+  await expect(page.getByRole('link', { name: lens.name, exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: box.name, exact: true })).toBeHidden();
+  await expect(page.getByRole('link', { name: tripod.name, exact: true })).toBeHidden();
+
+  // The graph draws the same rows with the same opened branches: a location node, then its category nodes in purple.
+  await page.mouse.move(600, 400);
+  await page.getByText('Graph', { exact: true }).click();
+  await expect(page).toHaveURL('/hierarchy?group=location-category&view=graph');
+  const graph = page.getByRole('region', { name: 'Location and category graph' });
+  await expect(graph.locator('.hierarchy-node-category').filter({ hasText: photo.name })).toContainText('3 items');
+  await expect(graph.getByRole('link', { name: lens.name, exact: true })).toBeVisible();
+
+  // Back from an item returns to the grouping and the view. In a full test database the fitted graph
+  // is small enough for its nodes to overlap, so the item is opened from the Tree.
+  await page.getByText('Tree', { exact: true }).click();
+  await page.getByRole('link', { name: lens.name, exact: true }).click();
+  await expect(page).toHaveURL(`/items/${lens.id}`);
+  await page.goBack();
+  await expect(page).toHaveURL('/hierarchy?group=location-category');
+  await expect(groupBy).toHaveValue('location-category');
+  await page.mouse.move(600, 400);
+  await page.getByText('Graph', { exact: true }).click();
+
+  // Category → Location: the category spreads over both locations, each a nested location group.
+  await groupBy.selectOption('category-location');
+  await expect(page).toHaveURL('/hierarchy?group=category-location&view=graph');
+  await page.getByText('Tree', { exact: true }).click();
+  await expect(page).toHaveURL('/hierarchy?group=category-location');
+  await revealHierarchyGroup(page, photo.name);
+  await page.getByRole('button', { name: `Expand ${photo.name}`, exact: true }).click();
+  await page.getByRole('button', { name: `Expand ${attic} — ${photo.name}`, exact: true }).click();
+  await expect(page.getByRole('link', { name: tripod.name, exact: true })).toBeVisible();
+  await page.getByText('Graph', { exact: true }).click();
+  const reversed = page.getByRole('region', { name: 'Category and location graph' });
+  await expect(reversed.locator('.hierarchy-node-location').filter({ hasText: attic })).toContainText('1 item');
+  await expect(reversed.locator('.hierarchy-node-location').filter({ hasText: garage })).toContainText('3 items');
+  await expect(reversed.getByRole('link', { name: tripod.name, exact: true })).toBeVisible();
+  await page.getByText('Tree', { exact: true }).click();
+  await expect(page).toHaveURL('/hierarchy?group=category-location');
+
+  // A search shows the match through both virtual levels and its same-category path, nothing else.
+  await page.getByLabel('Search hierarchy').fill(lens.name);
+  await expect(page.locator('.hierarchy-match')).toHaveText(lens.name);
+  for (const name of [camera.name, lens.name]) await expect(page.getByRole('link', { name, exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Collapse ${garage} — ${photo.name}`, exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: box.name, exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: tripod.name, exact: true })).toHaveCount(0);
+  // Clearing it returns to the branches opened before.
+  await page.getByLabel('Search hierarchy').fill('');
+  await expect(page.getByRole('link', { name: tripod.name, exact: true })).toBeVisible();
+
+  // The original groupings are unchanged, and each keeps its own opened branches.
+  await groupBy.selectOption('location');
+  await expect(page).toHaveURL('/hierarchy');
+  await expect(page.getByRole('button', { name: 'Expand Uncontained items', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: tripod.name, exact: true })).toHaveCount(0);
+  await groupBy.selectOption('category-location');
+  await expect(page.getByRole('link', { name: tripod.name, exact: true })).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
+test('the two-level groupings follow the lifecycle view', async ({ page, request }) => {
+  const { photo, garage, attic, box, camera, lens } = await createPairFixture(request);
+  // Retiring the box retires everything inside it; the tripod in the attic stays active.
+  const retired = await request.patch(`/api/items/${box.id}/lifecycle`, { data: { status: 'retired', reason: 'sold', include_contents: true } });
+  expect(retired.ok()).toBeTruthy();
+
+  await page.goto('/hierarchy?group=category-location&lifecycle=retired');
+  await page.mouse.move(600, 400);
+  await revealHierarchyGroup(page, photo.name);
+  await page.getByRole('button', { name: `Expand ${photo.name}`, exact: true }).click();
+  await page.getByRole('button', { name: `Expand ${garage} — ${photo.name}`, exact: true }).click();
+  await expect(rowOf(page, camera.name)).toContainText('Retired');
+  await page.getByRole('button', { name: `Expand ${camera.name}` }).click();
+  await expect(page.getByRole('link', { name: lens.name, exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Expand ${attic} — ${photo.name}`, exact: true })).toHaveCount(0);
+  // The active view keeps only the attic under the category, which stays open: the grouping keeps its opened branches.
+  await page.getByText('Active', { exact: true }).click();
+  await expect(page).toHaveURL('/hierarchy?group=category-location');
+  await revealHierarchyGroup(page, photo.name);
+  await expect(page.getByRole('button', { name: `Collapse ${photo.name}`, exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Expand ${attic} — ${photo.name}`, exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Expand ${garage} — ${photo.name}`, exact: true })).toHaveCount(0);
+});
+
 test('an unknown grouping or view in the address falls back to Location and Tree', async ({ page, request }) => {
   const category = await createCategory(request, unique('Fallback'));
   await createItem(request, { name: unique('Fallback item'), category_id: category.id });
   await page.goto('/hierarchy?group=tags&view=3d');
-  await expect(page.getByRole('radio', { name: 'Location' })).toBeChecked();
+  await expect(page.getByLabel('Group by')).toHaveValue('location');
   await expect(page.getByRole('radio', { name: 'Tree' })).toBeChecked();
 });
 
@@ -432,6 +561,21 @@ test.describe('narrow screens', () => {
 
     await page.getByRole('link', { name: deepest.name, exact: true }).click();
     await expect(page.getByRole('heading', { name: deepest.name })).toBeVisible();
+  });
+
+  test('the Group by dropdown and a two-level search stay usable on a phone', async ({ page, request }) => {
+    const { photo, garage, filter } = await createPairFixture(request);
+    await page.goto('/hierarchy?group=location-category');
+    await expect(page.getByLabel('Group by')).toBeVisible();
+    await page.getByLabel('Search hierarchy').fill(filter.name);
+    await expect(page.getByRole('link', { name: filter.name, exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: `Collapse ${photo.name} — ${garage}`, exact: true })).toBeVisible();
+    const width = await page.locator('body').evaluate(body => body.ownerDocument.documentElement.scrollWidth);
+    expect(width).toBeLessThanOrEqual(phone.width);
+    await page.getByText('Graph', { exact: true }).click();
+    const graph = page.getByRole('region', { name: 'Location and category graph' });
+    await expect(graph.getByRole('link', { name: filter.name, exact: true })).toBeVisible();
+    expect(await page.locator('body').evaluate(body => body.ownerDocument.documentElement.scrollWidth)).toBeLessThanOrEqual(phone.width);
   });
 
   test('the graph stays usable on a phone without sideways page scrolling', async ({ page, request }) => {

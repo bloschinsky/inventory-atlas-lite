@@ -16,6 +16,7 @@ import { ROOT, compareItems } from '../../shared/hierarchyKeys.js';
 export const PAGE_SIZE = 50;
 // The most branches one request opens together; the server's MAX_BRANCHES.
 export const BRANCH_BATCH = 25;
+// The projections kept at once: one lifecycle view of each of the four groupings.
 const MAX_CONTEXTS = 4;
 /*
   The most nodes one projection's cache keeps once its loads have settled. Past it, trim() keeps only
@@ -211,9 +212,10 @@ export function createHierarchyContext({ group, lifecycle, request }) {
   The search result the rows show: the matches, every node their paths name, and for each node on a
   path the children leading to matches, in the projection's order. `addSearchPage` merges a further
   page without losing or repeating a path. `expanded` is what the result opens: each path, and each
-  matching group one level. `scope` names what the result was read from (the page gives the context
-  and its revision); every page of one search shares it, and a new search always has a new one, so a
-  result is never shown for another projection, lifecycle view, or cleared data.
+  matching group one level, at either level of a two-level grouping. `scope` names what the result
+  was read from (the page gives the context and its revision); every page of one search shares it,
+  and a new search always has a new one, so a result is never shown for another projection,
+  lifecycle view, or cleared data.
 */
 export function emptySearch(text, scope = {}) {
   return { query: text, scope, total: 0, loaded: 0, hasMore: false, matches: new Set(), nodes: new Map(), children: new Map(), expanded: new Set() };
@@ -240,7 +242,8 @@ export function addSearchPage(result, body) {
       touched.add(parent);
     }
     for (const key of match.path) next.expanded.add(key);
-    if (!match.path.length) next.expanded.add(match.key);
+    // A matching group, at either level, opens one level; a matching item stays closed.
+    if (next.nodes.get(match.key)?.type !== 'item') next.expanded.add(match.key);
   }
   for (const parent of touched) next.children.set(parent, [...next.children.get(parent)].sort(siblingOrder(next.nodes)));
   next.total = body.page.total;

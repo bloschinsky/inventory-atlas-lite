@@ -8,7 +8,7 @@
   Run it on demand; it is not part of `npm test`:
 
     node scripts/hierarchy-benchmark.mjs                          # 100, 500, 1,000, 10,000, 50,000 items
-    node scripts/hierarchy-benchmark.mjs --sizes 1000,100000 --http
+    node scripts/hierarchy-benchmark.mjs --sizes 1000,100000 --http       # also over HTTP, all four groupings
     npm run build && node scripts/hierarchy-benchmark.mjs --sizes 10000,50000 --browser
 
   Every database is written to a temporary directory and removed afterwards; data/ is never touched.
@@ -214,6 +214,23 @@ function measurePaged(db, service, ids) {
   const rare = run('searchRare', () => service.search({ group: 'location', q: 'deep level 5' }));
   report.searchRare.matches = rare.result.page.total;
   run('searchCategory', () => service.search({ group: 'category', q: 'camera' }));
+  // The two-level groupings (#122): the groups, the largest outer group, its largest nested group and
+  // a further page of it, a batch of group branches, the same-category contents of a container, and searches.
+  for (const [prefix, group] of [['locationCategory', 'location-category'], ['categoryLocation', 'category-location']]) {
+    const outer = run(`${prefix}Groups`, () => service.groups({ group })).result.nodes;
+    const biggest = [...outer].sort((a, b) => b.item_count - a.item_count)[0];
+    const nested = run(`${prefix}LargestOuterChildren`, () => service.children({ group, node: biggest.key, limit: '200' })).result.nodes;
+    const pair = [...nested].sort((a, b) => b.item_count - a.item_count)[0];
+    run(`${prefix}LargestNestedChildren`, () => service.children({ group, node: pair.key }));
+    run(`${prefix}LargestNestedNextPage`, () => service.children({ group, node: pair.key, offset: '50' }));
+    run(`${prefix}BranchesBatch25`, () => service.branches({ group, node: [...outer.slice(0, 5), ...nested.slice(0, 20)].map(node => node.key) }));
+    run(`${prefix}WideCrateChildren`, () => service.children({ group, node: `item:${ids.wide}` }));
+    const found = run(`${prefix}SearchCommon`, () => service.search({ group, q: 'camera' }));
+    report[`${prefix}SearchCommon`].matches = found.result.page.total;
+    const named = run(`${prefix}SearchGroupName`, () => service.search({ group, q: 'category 0' }));
+    report[`${prefix}SearchGroupName`].matches = named.result.page.total;
+    report[`${prefix}LargestNestedChildren`].total = pair.child_count;
+  }
   // The plans of every statement the reads prepare, deduplicated by their text.
   const plans = new Map();
   const capture = work => {
@@ -243,6 +260,13 @@ function measurePaged(db, service, ids) {
   capture(() => service.children({ group: 'category', node: largestCategory.key }));
   capture(() => service.children({ group: 'location', node: `item:${ids.wide}` }));
   capture(() => service.search({ group: 'location', q: 'camera' }));
+  for (const group of ['location-category', 'category-location']) {
+    const outer = service.groups({ group }).nodes;
+    const biggest = [...outer].sort((a, b) => b.item_count - a.item_count)[0];
+    capture(() => service.children({ group, node: biggest.key }));
+    const pair = [...service.children({ group, node: biggest.key, limit: '200' }).nodes].sort((a, b) => b.item_count - a.item_count)[0];
+    capture(() => service.children({ group, node: pair.key }));
+  }
   report.plans = [...plans.entries()].map(([sql, plan]) => ({ sql: sql.replace(/\s+/g, ' ').trim().slice(0, 140), plan }));
   return report;
 }
@@ -272,6 +296,18 @@ async function measureHttp(dataDir, hierarchyAvailable, ids) {
       report.largestLocationChildren = await get(`/api/items/hierarchy/children?${new URLSearchParams({ group: 'location', node: largest.key })}`);
       report.wideCrateChildren = await get(`/api/items/hierarchy/children?group=location&node=item:${ids.wide}`);
       report.searchCommon = await get('/api/items/hierarchy/search?group=location&q=camera');
+      for (const group of ['location-category', 'category-location']) {
+        const outer = (await (await server.fetch(`${server.base}/api/items/hierarchy/groups?group=${group}`)).json()).nodes;
+        const biggest = [...outer].sort((a, b) => b.item_count - a.item_count)[0];
+        const nested = (await (await server.fetch(`${server.base}/api/items/hierarchy/children?${new URLSearchParams({ group, node: biggest.key, limit: '200' })}`)).json()).nodes;
+        const pair = [...nested].sort((a, b) => b.item_count - a.item_count)[0];
+        report[group] = {
+          groups: await get(`/api/items/hierarchy/groups?group=${group}`),
+          largestOuterChildren: await get(`/api/items/hierarchy/children?${new URLSearchParams({ group, node: biggest.key })}`),
+          largestNestedChildren: await get(`/api/items/hierarchy/children?${new URLSearchParams({ group, node: pair.key })}`),
+          searchCommon: await get(`/api/items/hierarchy/search?group=${group}&q=camera`)
+        };
+      }
     }
     return report;
   } finally {
@@ -283,7 +319,7 @@ async function measureHttp(dataDir, hierarchyAvailable, ids) {
   The page in Chromium against the production build: the time until the first group rows show, the
   requests and bytes of the hierarchy reads, the JS heap after each step, and the rows in the DOM.
 */
-async function measureBrowser(dataDir) {
+async function measureBrowser(dataDir, group = 'location') {
   if (!fs.existsSync('dist/index.html')) throw new Error('Run `npm run build` before --browser.');
   const { chromium } = await import('@playwright/test');
   const { startServer, stopServer } = await import('../test/serverProcess.js');
@@ -316,11 +352,11 @@ async function measureBrowser(dataDir) {
     };
     const report = {};
     report.firstView = await step(async () => {
-      await page.goto(`${server.base}/hierarchy`);
+      await page.goto(`${server.base}/hierarchy${group === 'location' ? '' : `?group=${group}`}`);
       await page.locator('.hierarchy-row').first().waitFor();
     });
-    // The largest location is the one with the highest count; its toggle is named after it.
-    const counts = await page.locator('.hierarchy-row-location').evaluateAll(rows => rows.map(row => ({
+    // The largest group is the one with the highest count; its toggle is named after it.
+    const counts = await page.locator(group.startsWith('category') ? '.hierarchy-row-category' : '.hierarchy-row-location').evaluateAll(rows => rows.map(row => ({
       name: row.querySelector('.hierarchy-label')?.textContent.trim(), count: Number(row.querySelector('.badge')?.textContent.replace(/\D/g, ''))
     })));
     const largest = counts.sort((a, b) => b.count - a.count)[0];
@@ -330,6 +366,18 @@ async function measureBrowser(dataDir) {
       await page.waitForFunction(count => document.querySelectorAll('.hierarchy-row').length > count
         && !document.querySelector('.hierarchy-row-loading'), before);
     });
+    // In a two-level grouping, the largest nested group of the opened one as well (its row follows it, depth 1).
+    if (group !== 'location') {
+      report.expandLargestNested = await step(async () => {
+        const before = await page.locator('.hierarchy-row').count();
+        const nested = await page.locator('.hierarchy-row').evaluateAll(rows => rows.filter(row => row.style.getPropertyValue('--hierarchy-depth') === '1')
+          .map(row => ({ label: row.querySelector('button[aria-expanded]')?.getAttribute('aria-label'), count: Number(row.querySelector('.badge')?.textContent.replace(/\D/g, '')) })));
+        const biggest = nested.sort((a, b) => b.count - a.count)[0];
+        await page.getByRole('button', { name: biggest.label, exact: true }).click();
+        await page.waitForFunction(count => document.querySelectorAll('.hierarchy-row').length > count
+          && !document.querySelector('.hierarchy-row-loading'), before);
+      });
+    }
     report.search = await step(async () => {
       await page.locator('#hierarchy-search').fill('camera');
       await page.locator('.hierarchy-match').first().waitFor();
@@ -376,7 +424,10 @@ async function main() {
       db = null;
       const hierarchyService = opened.hierarchyService;
       if (args.includes('--http')) result.http = await measureHttp(dataDir, Boolean(hierarchyService), ids);
-      if (args.includes('--browser')) result.browser = await measureBrowser(dataDir);
+      if (args.includes('--browser')) {
+        result.browser = await measureBrowser(dataDir);
+        for (const group of ['location-category', 'category-location']) result[`browser ${group}`] = await measureBrowser(dataDir, group);
+      }
       results.push(result);
       console.log(JSON.stringify(result, null, 2));
     } finally {

@@ -116,6 +116,102 @@ export class HierarchyRepository {
       ) WHERE position <= @limit ORDER BY slot, position`).all({ pairs: JSON.stringify(pairs), limit });
   }
 
+  /*
+    The two-level groupings: one row per saved spelling of a top-level location (NULL included) and
+    category, with the items of that category in the branches of those top-level items and their
+    category roots. Grouped by the outermost container's location (the effective location), never a
+    nested item's own text. `scope` narrows the read to what one group lists: `{ spellings,
+    includeNull }` walks down from the top-level items of one location only, `{ categoryId }` walks up
+    from the items of one category only; without it the whole forest is walked once.
+  */
+  pairSummaries(lifecycle, scope = null) {
+    const columns = `i.category_id AS category_id, COUNT(*) AS item_count, SUM(${categoryRoot(lifecycle)}) AS root_count`;
+    if (scope?.categoryId !== undefined) {
+      // Up from each item to its top-level item; UNION ends the walk over a damaged cycle, which never reaches one.
+      return this.db.prepare(`
+        WITH RECURSIVE up(id, cur) AS (
+          SELECT id, id FROM items i WHERE i.category_id = @categoryId AND ${inView('i', lifecycle)}
+          UNION SELECT up.id, p.parent_item_id FROM up JOIN items p ON p.id = up.cur WHERE p.parent_item_id IS NOT NULL
+        )
+        SELECT root.location AS location, ${columns}
+        FROM up JOIN items root ON root.id = up.cur AND root.parent_item_id IS NULL
+        JOIN items i ON i.id = up.id LEFT JOIN items p ON p.id = i.parent_item_id
+        GROUP BY root.location, i.category_id
+      `).all({ categoryId: scope.categoryId });
+    }
+    const seeds = scope ? 'AND (location IN (SELECT value FROM json_each(@spellings)) OR (@includeNull AND location IS NULL))' : '';
+    return this.db.prepare(`
+      WITH RECURSIVE roots(id, root_id) AS (
+        SELECT id, id FROM items WHERE parent_item_id IS NULL ${seeds}
+        UNION ALL SELECT i.id, r.root_id FROM items i JOIN roots r ON i.parent_item_id = r.id
+      )
+      SELECT root.location AS location, ${columns}
+      FROM roots JOIN items i ON i.id = roots.id JOIN items root ON root.id = roots.root_id LEFT JOIN items p ON p.id = i.parent_item_id
+      WHERE ${inView('i', lifecycle)}
+      GROUP BY root.location, i.category_id
+    `).all(scope ? { spellings: JSON.stringify(scope.spellings), includeNull: scope.includeNull ? 1 : 0 } : {});
+  }
+
+  /*
+    The category roots of several (location, category) groups at once, in sibling order: each slot is
+    { slot, categoryId, spellings, includeNull }, and a row is { slot, id, total }, `total` being all
+    the roots of its slot. Only the rows from `offset` to `offset + limit` of each slot come back, so a
+    slot past its end or without roots has none. One statement serves a page of one group and the
+    first pages of a whole batch.
+
+    The walk stays within the outer group of the grouping, whose nested groups a batch usually opens
+    together: `from: 'location'` walks down from the top-level items of the wanted locations (Location
+    → Category), `from: 'category'` walks up from the category roots of the wanted categories to
+    their top-level item (Category → Location). Either way the top-level item's saved location places
+    an item; items of a damaged cycle reach no top-level item and are never placed.
+  */
+  pairRoots({ slots, lifecycle, limit, offset = 0, from }) {
+    if (!slots.length) return [];
+    const pairs = slots.flatMap(({ slot, categoryId, spellings, includeNull }) =>
+      [...spellings, ...(includeNull ? [null] : [])].map(spelling => ({ spelling, slot, category: categoryId })));
+    const placed = from === 'location' ? `
+      roots(id, root_id) AS (
+        SELECT id, id FROM items WHERE parent_item_id IS NULL
+          AND (location IN (SELECT spelling FROM wanted) OR (location IS NULL AND EXISTS (SELECT 1 FROM wanted WHERE spelling IS NULL)))
+        UNION ALL SELECT i.id, r.root_id FROM items i JOIN roots r ON i.parent_item_id = r.id
+      ),
+      placed AS MATERIALIZED (
+        SELECT i.id, i.name, i.category_id, root.location FROM roots JOIN items i ON i.id = roots.id JOIN items root ON root.id = roots.root_id
+        LEFT JOIN items p ON p.id = i.parent_item_id
+        WHERE i.category_id IN (SELECT category_id FROM wanted) AND ${inView('i', lifecycle)} AND ${categoryRoot(lifecycle)}
+      )` : `
+      candidates AS MATERIALIZED (
+        SELECT i.id, i.name, i.category_id FROM items i LEFT JOIN items p ON p.id = i.parent_item_id
+        WHERE i.category_id IN (SELECT category_id FROM wanted) AND ${inView('i', lifecycle)} AND ${categoryRoot(lifecycle)}
+      ),
+      up(id, cur) AS (
+        SELECT id, id FROM candidates
+        UNION SELECT up.id, p.parent_item_id FROM up JOIN items p ON p.id = up.cur WHERE p.parent_item_id IS NOT NULL
+      ),
+      placed AS MATERIALIZED (
+        SELECT c.id, c.name, c.category_id, root.location FROM up JOIN items root ON root.id = up.cur AND root.parent_item_id IS NULL
+        JOIN candidates c ON c.id = up.id
+      )`;
+    return this.db.prepare(`
+      WITH RECURSIVE wanted AS MATERIALIZED (
+        SELECT json_extract(value, '$.spelling') AS spelling, json_extract(value, '$.slot') AS slot, json_extract(value, '$.category') AS category_id
+        FROM json_each(@pairs)
+      ),
+      ${placed},
+      -- Equality joins, so the wanted pairs are matched through an index; NULL (No location) separately.
+      matched AS (
+        SELECT w.slot, p.id, p.name FROM placed p JOIN wanted w ON w.category_id = p.category_id AND w.spelling = p.location
+        UNION ALL
+        SELECT w.slot, p.id, p.name FROM placed p JOIN wanted w ON w.category_id = p.category_id AND w.spelling IS NULL AND p.location IS NULL
+      )
+      SELECT slot, id, total FROM (
+        SELECT slot, id, ROW_NUMBER() OVER (PARTITION BY slot ORDER BY name COLLATE NOCASE, id) AS position,
+          COUNT(*) OVER (PARTITION BY slot) AS total
+        FROM matched
+      ) WHERE position > @offset AND position <= @offset + @limit ORDER BY slot, position
+    `).all({ pairs: JSON.stringify(pairs), limit, offset });
+  }
+
   // A page of the category roots of one category, and how many there are.
   pageCategoryRoots({ categoryId, lifecycle, limit, offset }) {
     const from = `FROM items i LEFT JOIN items p ON p.id = i.parent_item_id

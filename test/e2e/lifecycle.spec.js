@@ -152,7 +152,7 @@ test('the hierarchy shows active items by default and retired ones on request in
   await expect(page.getByRole('link', { name: kept.name })).toHaveCount(0);
   await expect(page.getByRole('listitem').filter({ has: page.getByRole('link', { name: radio.name }) })).toContainText('Retired');
 
-  await page.getByText('Category', { exact: true }).click();
+  await page.getByLabel('Group by').selectOption('category');
   await page.getByLabel('Search hierarchy').fill(token);
   await expect(page.getByRole('link', { name: radio.name })).toBeVisible();
   await expect(page.getByText(category.name, { exact: true })).toBeVisible();

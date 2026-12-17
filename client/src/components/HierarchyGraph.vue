@@ -5,7 +5,7 @@ import { Handle, MarkerType, Position, VueFlow } from '@vue-flow/core';
 import '@vue-flow/core/dist/style.css';
 import { IconAlertTriangle, IconBox, IconDots, IconFocusCentered, IconInbox, IconMapPin, IconMapPinOff, IconMinus, IconPackage, IconPlus, IconSitemap, IconTags, IconZoomIn, IconZoomOut } from '@tabler/icons-vue';
 import { fitViewport, graphBounds, layoutGraph } from '../hierarchyGraph.js';
-import { itemMeta, rowName } from '../hierarchyTree.js';
+import { groupLabel, groupingText, itemMeta, rowName } from '../hierarchyTree.js';
 import { photoUrl } from '../api.js';
 import { PAGE_SIZE } from '../hierarchySource.js';
 
@@ -158,7 +158,7 @@ const openItem = ({ node }) => { if (node.data.item) router.push(`/items/${node.
       ref="pane"
       class="hierarchy-graph"
       role="region"
-      :aria-label="$t(`hierarchy.graphLabel.${mode}`)"
+      :aria-label="$t(`hierarchy.graphLabel.${groupingText(mode)}`)"
     >
       <VueFlow
         :nodes="flowNodes"
@@ -279,7 +279,7 @@ const openItem = ({ node }) => { if (node.data.item) router.push(`/items/${node.
                 <span
                   class="fw-bold d-block text-truncate"
                   :title="rowName(data, $t)"
-                >{{ rowName(data, $t) }}</span>
+                >{{ groupLabel(data, $t) }}</span>
                 <span class="meta-text d-block">{{ $t('items.count', data.itemCount) }}</span>
               </template>
               <template v-else>

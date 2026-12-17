@@ -1156,8 +1156,9 @@ the new container. There is no undo, and **Move to…** cannot take items out to
      shows its matches and their containers first; if even they do not fit, the page says how many
      of them are shown, so type more of the name.
 8. Choose **Category** under **Group by** to see what you own of each kind instead of where it is;
-   **Location** switches back. **Group by** and **View** are separate, so both **Tree** and **Graph**
-   work with either grouping, and **Back** from an item returns to the same combination.
+   **Location** switches back. **Group by** is a dropdown and **View** a separate switch, so both
+   **Tree** and **Graph** work with every grouping, and **Back** from an item returns to the same
+   combination.
    - Under **Inventory** is every category with items, with a tag icon and the number of items in
      it, wherever they are stored.
    - An item stays under its container only when both are in the same category, for example a PC
@@ -1170,9 +1171,16 @@ the new container. There is no undo, and **Move to…** cannot take items out to
      inside: &lt;container&gt;*. The item count of a row counts only the same-category items under it.
    - **Search hierarchy** finds item and category names here; a match opens its category and its
      same-category containers. There are no **Uncontained items** groups in this grouping.
+   - Choose **Location → Category** to see, inside each location, the categories of what is stored
+     there, or **Category → Location** to see, inside each category, the locations where its items
+     are. Both levels show their number of items. Each item is shown once, under its displayed
+     location and its category; inside, it follows the same rules as **Category**, with *Stored
+     inside* when its container is in another category. A category inside a location is announced
+     with it, for example *Expand Photography — Garage*. **Search hierarchy** finds item, location,
+     and category names at both levels and opens the path to each match.
    - Each grouping remembers the branches you opened in it while the page stays open.
 9. **Inventory** shows **Active** items by default; choose **Retired** or **All** to include retired
-   items, in either grouping and view. A retired container is always shown with everything retired
+   items, in every grouping and view. A retired container is always shown with everything retired
    inside it, and retired items have **Retired** in their secondary line.
 
 The tree and graph only show what is stored where; to move an item, change **Stored inside** in its

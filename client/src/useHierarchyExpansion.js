@@ -1,6 +1,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { ROOT, openingGrowth, pendingGrowth, visibleRows } from './hierarchyTree.js';
 import { BRANCH_BATCH } from './hierarchySource.js';
+import { GROUPINGS } from '../../shared/hierarchyKeys.js';
 
 // Expand all stops before showing more rows than this in the Tree, or after this many requests.
 export const TREE_EXPAND_BUDGET = 2000;
@@ -14,8 +15,8 @@ export const TREE_ROW_LIMIT = 3000;
 
 /*
   The opened branches of the Hierarchy page, shared by the Tree and Graph views so switching views
-  keeps them. Each grouping keeps its own browsing set, because the same item can sit at a different
-  place in each projection, so switching Location -> Category -> Location restores both. A search
+  keeps them. Each of the four groupings keeps its own browsing set, because the same item can sit at
+  a different place in each projection, so switching Location -> Category -> Location restores both. A search
   keeps a separate set, so clearing it returns to the branches the user had opened before it.
   `view` and `search` are refs of the page (a hierarchySource context and a search result or null);
   `rowLimit()` the most rows the current view shows, whatever is open.
@@ -24,7 +25,7 @@ export const TREE_ROW_LIMIT = 3000;
   limit: nothing is prefetched, and nothing past the limit is loaded.
 */
 export function useHierarchyExpansion(view, search, { rowLimit = () => TREE_ROW_LIMIT } = {}) {
-  const browseExpanded = { location: ref(new Set()), category: ref(new Set()) };
+  const browseExpanded = Object.fromEntries(GROUPINGS.map(group => [group, ref(new Set())]));
   const searchExpanded = ref(new Set());
   const expansion = () => (search.value ? searchExpanded : browseExpanded[view.value.group]);
   const expanded = computed(() => expansion().value);

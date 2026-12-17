@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.80.0",
+    "date": "2026-12-17",
+    "changes": [
+      "Group by in the Hierarchy is now a dropdown with two new groupings: Location → Category shows, inside each location, the categories of what is stored there, and Category → Location shows, inside each category, the locations where its items are. Both work in the Tree and the Graph and with Active, All, and Retired, and the address keeps your choice for Back.",
+      "In both new groupings every item is shown once, under its displayed location and its category, with its item count at both levels. An item stays under its container only when both are in the same category; a container of another category is shown as Stored inside, as in the Category grouping.",
+      "Search hierarchy finds item, location, and category names at both levels and opens the path to each match, also in branches you have not opened. Each grouping remembers the branches you opened in it, and every level still loads in pages with Show more."
+    ]
+  },
+  {
     "version": "0.79.0",
     "date": "2026-12-16",
     "changes": [
