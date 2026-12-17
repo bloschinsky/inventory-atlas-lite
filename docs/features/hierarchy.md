@@ -250,7 +250,9 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
   cached one: from different data, or a `404` for a listed node, the cache is cleared and a new
   generation starts, so answers of an older generation are dropped. `loadMany()` opens many
   branches with one `branches` request per 25 of them, or fewer when their keys are long, so the
-  address of a request stays within `BRANCH_QUERY_LIMIT` (8,000 characters). Past `MAX_CACHED_NODES` (5,000) nodes,
+  address of a request of several keys stays within `BRANCH_QUERY_LIMIT` (8,000 characters); a
+  longer single key is sent alone. `planBatches()` makes that plan for both `loadMany()` and
+  **Expand all**, and `inFlight()` and `idle()` tell how many requests are on their way. Past `MAX_CACHED_NODES` (5,000) nodes,
   `trim({ open, visible })` keeps only what the rows show: branches not open on screen are dropped,
   an open branch keeps the longest first part of its loaded children that is shown (so its next page
   starts right after it, with no gap), the groups keep at least their first page, and a branch with a
@@ -274,7 +276,8 @@ first in their secondary line. See [Item lifecycle](item-lifecycle.md).
   group; `groupingText()` turns a grouping into its translation key part (`locationCategory`).
 - `client/src/useHierarchyExpansion.js` keeps one browsing expansion set per grouping (all four) and
   one search set, loads every opened branch that has no page yet, and runs the budgeted **Expand all**
-  (breadth first in row order, up to four requests at a time with closed branches 25 to a request,
+  (breadth first in row order, at most four requests in flight, those already on their way included,
+  each step charged the `branches` requests its plan really sends, however long the keys,
   `progress.running` and `progress.partial`). It works on its own copy of the opened set and shows
   it once a second and at the end, so the views do not redraw every row after every step.
 - `client/src/pages/Hierarchy.vue` owns the address-backed Group by dropdown and switches, the debounced search with its

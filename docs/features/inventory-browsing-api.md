@@ -244,7 +244,10 @@ characters (`MAX_LOCATION_LENGTH`) is accepted however much of it is escaped, an
 16 digits. So a location that opens in one grouping opens in all four, alone or nested. A longer
 location is refused alike in every grouping, as before #122. The Hierarchy page starts a new
 `branches` request before its address grows past 8,000 characters, so a batch of long keys always
-fits the server's request-header limit.
+fits the server's request-header limit; a single key longer than that is sent alone (the longest, 1,000
+three-byte characters such as CJK, takes about 9,100 characters, below Node.js's 16 KB). **Expand
+all** is charged the requests it really sends, so its request budget and its four requests in flight
+hold however long the keys are.
 
 ## Errors
 

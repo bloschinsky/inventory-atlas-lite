@@ -9,7 +9,7 @@ import * as reference from './hierarchyReference.js';
 import { ROOT, itemMeta, rowName, rowsWithPending, statusKey, visibleRows } from '../client/src/hierarchyTree.js';
 import { BRANCH_QUERY_LIMIT, MAX_CACHED_NODES, PAGE_SIZE, addSearchPage, createHierarchyContext, emptySearch } from '../client/src/hierarchySource.js';
 import { fitViewport, graphBounds, GRAPH_NODE_LIMIT, layoutGraph, NODE_HEIGHT, NODE_WIDTH } from '../client/src/hierarchyGraph.js';
-import { TREE_ROW_LIMIT, useHierarchyExpansion } from '../client/src/useHierarchyExpansion.js';
+import { EXPAND_REQUEST_BUDGET, TREE_EXPAND_BUDGET, TREE_ROW_LIMIT, useHierarchyExpansion } from '../client/src/useHierarchyExpansion.js';
 import { MAX_LOCATION_LENGTH, categoryKey, compareNocase, itemKey, locationKey, normalizeLocation, pairKey, parseNodeKey, uncontainedKey } from '../shared/hierarchyKeys.js';
 import { fillHierarchy } from '../scripts/hierarchy-benchmark.mjs';
 
@@ -1722,4 +1722,57 @@ test('long and escaped locations open in every grouping, alone and nested', asyn
     assert.ok(batches.length > 1, group);
     for (const url of batches) assert.ok(url.length - '/api/items/hierarchy/branches?'.length <= BRANCH_QUERY_LIMIT, group);
   }
+});
+
+/*
+  Expand all is charged the requests it really sends: long keys split a batch below MAX_BRANCHES, so a
+  step that opens many of them is several requests. It keeps at most four requests in flight and
+  within its request budget, and says when that budget left branches closed.
+*/
+test('Expand all keeps its request budget and concurrency when long keys split the batches', async () => {
+  const locations = Array.from({ length: 300 }, (_, index) => `${'%'.repeat(MAX_LOCATION_LENGTH - 5)}${String(index).padStart(5, '0')}`);
+  const items = locations.map((location, index) => ({ ...node(index + 1, `Thing ${index}`, null, location), category_id: 3 }));
+  const { db, hierarchyService } = build();
+  seed(db, items, { Tools: 3 });
+  const counter = (service, log) => {
+    const answer = serve(service, log);
+    const counts = { sent: 0, flying: 0, peak: 0 };
+    const request = async (url, options) => {
+      counts.sent += 1;
+      counts.flying += 1;
+      counts.peak = Math.max(counts.peak, counts.flying);
+      try {
+        for (let tick = 0; tick < 3; tick++) await new Promise(resolve => setImmediate(resolve));
+        return await answer(url, options);
+      } finally {
+        counts.flying -= 1;
+      }
+    };
+    return { request, counts };
+  };
+
+  for (const group of [CL, LC]) {
+    const log = [];
+    const { request, counts } = counter(hierarchyService, log);
+    const client = await open(hierarchyService, group, { request });
+    const before = counts.sent;
+    await client.expandAll({ budget: TREE_EXPAND_BUDGET, requestBudget: EXPAND_REQUEST_BUDGET });
+    assert.ok(counts.sent - before <= EXPAND_REQUEST_BUDGET, `${group}: ${counts.sent - before}`);
+    assert.ok(counts.peak <= 4, `${group}: ${counts.peak}`);
+    assert.equal(client.progress.partial, true, group);
+    assert.equal(client.progress.running, false, group);
+    for (const url of log.filter(entry => entry.startsWith('/api/items/hierarchy/branches?'))) {
+      const keys = new URL(url, 'http://atlas.test').searchParams.getAll('node');
+      assert.ok(keys.length === 1 || url.length - '/api/items/hierarchy/branches?'.length <= BRANCH_QUERY_LIMIT, group);
+    }
+  }
+
+  // With the budget to spare, the same inventory opens completely, still four requests at a time.
+  const { request, counts } = counter(hierarchyService, []);
+  const client = await open(hierarchyService, CL, { request });
+  await client.expandAll({ budget: TREE_EXPAND_BUDGET, requestBudget: 1000 });
+  assert.equal(client.progress.partial, false);
+  assert.ok(counts.peak <= 4, String(counts.peak));
+  assert.equal(client.rows.value.filter(row => row.type === 'item').length, items.length);
+  assert.ok(!client.rows.value.some(row => row.type === 'more' || row.type === 'loading' || row.type === 'error'));
 });

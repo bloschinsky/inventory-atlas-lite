@@ -78,6 +78,15 @@ Category → Location: Inventory → Category → Location → category-root ite
   nested; a longer one is refused alike in every grouping. `loadMany()` starts a new `branches`
   request before its query passes 8,000 characters (`BRANCH_QUERY_LIMIT`), so a batch of long keys
   stays within the server's 16 KB request-header limit.
+- **Expand all budget.** Splitting batches by length made `loadMany()` send more requests than
+  **Expand all** was charged (`pages + ceil(branches / 25)`): with 300 locations of 1,000
+  percent signs under one category it sent 306 requests (the review measured 51 in flight at once) and reported the
+  result complete. `planBatches()` now plans the batches for both, so a step is charged the
+  requests it really sends; requests already in flight count against the four allowed at once
+  (`inFlight()`, `idle()`), and branches still loading are requested in planned batches within
+  both limits. The same inventory now stops at the 250-request budget with at most four requests
+  in flight and says the result is partial, and opens completely when the budget allows. A single
+  key longer than `BRANCH_QUERY_LIMIT` is sent alone (1,000 CJK characters take about 9,100).
 - **Graph item link.** The new end-to-end test opens the item from a Graph node again: a search
   narrows the graph to the match's path and focuses it, so the click does not depend on the rest of
   the shared test database; **Back** returns to the grouping and the Graph.
@@ -142,7 +151,7 @@ level; no step downloads the inventory.
 - `npm test` (after the review fixes): 525 tests, 522 passed, 1 skipped, and the 2 known `test/landing.test.js` guide
   failures of this Windows clone (CRLF checkout); with the two guides converted to LF,
   `node --test test/landing.test.js` passed 20/20, and the guides were converted back.
-  `test/hierarchy.test.js` has 51 tests, 10 of them new: the two-level keys and their validation;
+  `test/hierarchy.test.js` has 52 tests, 11 of them new: the two-level keys and their validation;
   both projections on a fixture with a category spread across two locations, a location with four
   categories, two categories whose names differ only in letter case (*Фото*, *ФОТО*), normalized
   spellings, a nested item with its own saved location, a container of another category between two
@@ -157,7 +166,9 @@ level; no step downloads the inventory.
   Location, Location → Category, and Location, with unique Tree rows and Graph nodes and edges; and
   locations of 1,000 characters, plain and fully escaped, that round-trip as one-level and nested
   keys, open through `children` and `branches` and Expand all in every grouping, and split a
-  batch so its address stays within 8,000 characters.
+  batch so its address stays within 8,000 characters; and Expand all over 300 such locations in
+  both two-level groupings, within 250 requests and four in flight (306 requests before the fix) and
+  partial, then complete with the budget to spare.
   `test/i18n.test.js`, `test/errors.test.js`, `test/auth-policy.test.js`, and `test/release*.test.js`
   passed.
 - `npm run build`: passed. The demo build is part of the e2e run below.
@@ -183,3 +194,10 @@ level; no step downloads the inventory.
   Retry` from #121: it counted the groups once, right after Retry disappeared, while the next page
   was still loading. It now waits for the count. `test/e2e/hierarchy.spec.js` then passed 15/15,
   including the new two-level test with its Graph item link and **Back**.
+- After the Expand all budget fix: `npm run lint` and `npm run build` passed; `npm test` 526 tests,
+  523 passed, 1 skipped, and the 2 known CRLF guide failures; `test/hierarchy.test.js` 52/52. A
+  full `APP_VERSION=0.80.0 npm run test:e2e` passed 385 of 387, every hierarchy, lifecycle, and tour
+  test included. The two failures were in specs this change does not touch
+  (`condition-grading.spec.js`: the folded sidebar intercepted a click; `location-autocomplete.spec.js`:
+  a Batch Add timeout). Both passed 13/13 on a clean `origin/master` build and then 13/13 on this
+  branch, so they were flaky under load.
