@@ -47,7 +47,8 @@ fi
 
 # An installation updated from a release older than the status file still has that release's
 # lib.sh in place until the swap below replaces it.
-# shellcheck disable=SC2317 # the fallbacks only run with an older lib.sh, which shellcheck cannot see
+# Older shellcheck reports these as unreachable (SC2317), newer as never invoked (SC2329).
+# shellcheck disable=SC2317,SC2329 # the fallbacks only run with an older lib.sh, which shellcheck cannot see
 {
 command -v ial_update_status >/dev/null 2>&1 || ial_update_status() { :; }
 command -v ial_update_step >/dev/null 2>&1 || ial_update_step() { :; }
@@ -220,7 +221,7 @@ backup_database() {
     timeout 300 /usr/local/bin/node server/src/cli/backup.js "$target" 2>&1); then
     printf '%s\n' "$output" >&2
     rm -f "$target" "$target".partial*
-    if printf '%s' "$output" | grep -Eqi 'disk is full|no space left'; then
+    if printf '%s' "$output" | grep -Ei 'disk is full|no space left' >/dev/null; then
       IAL_STATUS_REASON=disk_full
       IAL_STATUS_REQUIRED=''
       IAL_STATUS_AVAILABLE=''
@@ -311,6 +312,6 @@ STATUS_REPORTED=1
 ial_log "Inventory Atlas Lite $(ial_app_version "$IAL_APP_DIR") is running and healthy."
 ial_log "Pre-update backup: $BACKUP_PATH"
 # An installation updated from a release without accounts stays locked until its first administrator exists.
-if curl -fsS --max-time 10 "${HEALTH_URL%/health}/auth/session" 2>/dev/null | grep -q '"setupRequired":true'; then
+if curl -fsS --max-time 10 "${HEALTH_URL%/health}/auth/session" 2>/dev/null | grep '"setupRequired":true' >/dev/null; then
   ial_warn "No administrator exists yet. Run '$IAL_AUTH_COMMAND init' and enter the printed code in the browser."
 fi

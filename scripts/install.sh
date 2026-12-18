@@ -74,7 +74,7 @@ install_packages() {
 }
 
 install_node() {
-  if command -v node >/dev/null 2>&1 && node -v | grep -q "^v$IAL_NODE_MAJOR\."; then
+  if command -v node >/dev/null 2>&1 && node -v | grep "^v$IAL_NODE_MAJOR\." >/dev/null; then
     ial_log "Node.js $(node -v) is already installed"
     return 0
   fi

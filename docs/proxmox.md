@@ -326,12 +326,12 @@ Inside the container, `apt-get clean` and `npm cache clean --force` free the pac
 updaters left the npm cache behind, current ones no longer do. Old backups in `backups/`,
 `pre-restore-backups/`, and `pre-reset-backups/` can be copied elsewhere and removed by hand.
 
-New containers get a 16 GiB disk by default (8 GiB before 0.81.1). A container keeps the OS (about
+New containers get a 16 GiB disk by default (8 GiB before 0.81.2). A container keeps the OS (about
 1 GB), the code and the previous release's code (about 0.7 GB each), the database, up to 5 update
 backups and 10 pre-restore copies of it, and an update needs about 1 GB plus another copy of the
 database on top; with a 0.5 GB database, 8 GiB is already used up at an update's peak.
 
-The first update to 0.81.1 still runs the previous release's updater, which has no space check yet,
+The first update to 0.81.2 still runs the previous release's updater, which has no space check yet,
 so make sure the container has the space described above before it.
 
 ## Backups
