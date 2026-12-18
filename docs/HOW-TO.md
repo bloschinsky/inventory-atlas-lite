@@ -1626,7 +1626,9 @@ browser, newest first — skipped releases included.
    available. Check the space with `df -h` in the container and grow its disk on the Proxmox host
    with `pct resize <CTID> rootfs +8G`; see
    [Disk space for updates](proxmox.md#disk-space-for-updates). The updater keeps at most the 5 newest
-   pre-update backups in `/var/lib/inventory-atlas-lite/backups`.
+   pre-update backups in `/var/lib/inventory-atlas-lite/backups`. When that folder also holds files
+   the updater did not create and already 5 backups, the update stops before downloading anything and
+   asks you to move those files out.
 
 Only published stable releases are ever installed, and only from the official repository. Updating
 from the container shell with `/usr/local/sbin/inventory-atlas-lite-update` still works exactly as

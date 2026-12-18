@@ -8,7 +8,7 @@
 export const UPDATE_PHASES = ['Download', 'Build', 'Back up', 'Install', 'Verify'];
 
 export const UPDATE_STEPS = [
-  { id: 'checking_space', phase: 'Download', label: 'Checking the free disk space' },
+  { id: 'checking_space', phase: 'Download', label: 'Checking the free disk space and the backups' },
   { id: 'resolving_release', phase: 'Download', label: 'Asking GitHub for the latest release' },
   { id: 'downloading_archive', phase: 'Download', label: 'Downloading the release archive' },
   { id: 'verifying_checksum', phase: 'Download', label: 'Checking the SHA-256 checksum' },
@@ -52,12 +52,12 @@ export const UPDATE_STEP_IDS = new Set(UPDATE_STEPS.map(step => step.id));
 
 /*
   The stable reason codes of a failed update. The updater writes one with the step it failed in;
-  scripts/lib.sh derives it from that step unless a failure says more, such as disk_full. The
+  scripts/lib.sh derives it from that step unless a failure says more, such as disk_full or backup_rotation_blocked. The
   application adds interrupted (an updater killed before its final state) and not_started (an
   updater that never picked the request up). The About dialog explains each one.
 */
 export const UPDATE_FAILURE_REASONS = [
   'disk_full', 'download_failed', 'checksum_failed', 'npm_ci_failed', 'build_failed', 'staging_failed',
-  'backup_failed', 'install_failed', 'health_check_failed', 'rollback_failed', 'interrupted', 'not_started',
+  'backup_failed', 'backup_rotation_blocked', 'install_failed', 'health_check_failed', 'rollback_failed', 'interrupted', 'not_started',
   'unknown'
 ];

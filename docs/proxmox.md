@@ -256,16 +256,22 @@ command (`server/src/cli/backup.js`, run as `inventory-atlas`; the HTTP download
 administrator session, and the updater holds none). The backup comes last on purpose: it then holds
 exactly the data the replaced code leaves behind. The updater stops the service only for the swap,
 which moves the built release into place without copying it, and restarts it. If the new version
-does not pass its `/api/health` check within the timeout, the previous code is restored and restarted
-automatically, together with the database backup it took before the update, because a failed release
-may already have migrated the schema. The data directory and the environment file are never
-replaced. Only one update runs at a time.
+does not start or does not pass its `/api/health` check within the timeout, or anything else fails
+once the service is stopped, the previous code is restored and restarted automatically, together with
+the database backup it took before the update, because a failed release may already have migrated the
+schema. If that recovery fails (the database cannot be restored, or the previous version does not
+start), the updater says so, leaves the service stopped rather than starting old code on an
+unrestored database, and keeps the backup for a manual restore. The data directory and the
+environment file are never replaced. Only one update runs at a time.
 
 At most the last 5 pre-update backups are kept, including the new one: right before writing it, the
 updater removes the oldest ones beyond 4 and the leftovers of failed backups
-(`inventory-*.sqlite.partial*`). It only ever removes names it writes itself, and when
-`backups/` holds any other file it removes nothing there and says so in the journal. Nothing else in
-the data directory is ever deleted. A failed update keeps the existing backups.
+(`inventory-*.sqlite.partial*`). It never removes the newest existing backup, and only ever removes
+names it writes itself. When `backups/` holds any other file it removes nothing there; if 5 backups
+are already present, the update then stops during its first checks, before downloading anything, and
+About asks you to move the other files out. Nothing else in the data directory is ever deleted. An
+update that fails before the backup step removes no backup; one whose backup fails has already
+removed the oldest, so the 4 newest remain.
 
 When an update fails, About names the step that failed and the reason (for example too little disk
 space, a failed download, a failed `npm ci` or build, or a failed backup); the full output stays in
@@ -295,7 +301,8 @@ needs all grow with use. At its peak an update needs room for:
 
 The updater measures these before it downloads anything. It counts as free what it removes itself
 before it needs the space: the previous release's code (`/opt/inventory-atlas-lite/previous`), work
-directories of interrupted updates, and the backups the rotation above removes. When the space is
+directories of interrupted updates, and the backups the rotation above removes, each with the disk
+blocks deleting it really frees. It measures again after removing them and before writing the backup. When the space is
 missing, About shows the space needed and available, and the journal says the same.
 
 Check the free space inside the container:

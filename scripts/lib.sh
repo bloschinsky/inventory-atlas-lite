@@ -238,9 +238,24 @@ IAL_SPACE_LOW=$((64 * 1024 * 1024))
 # The only names the updater ever writes to IAL_BACKUP_DIR: a backup, and the remnants of a failed one.
 IAL_BACKUP_NAME='inventory-[0-9]{8}-[0-9]{6}\.sqlite'
 
+# The logical size of what is copied, such as the database a backup writes out in full.
 ial_size() { # paths; bytes in total, missing paths count as zero
   [ $# -gt 0 ] || { echo 0; return; }
   du -sb "$@" 2>/dev/null | awk '{ total += $1 } END { print total + 0 }'
+}
+# The disk blocks the paths occupy together, each shared block counted once. A sparse file counts
+# with the blocks it has, not with its length, because only those are freed when it is deleted.
+ial_disk_usage() { # paths
+  [ $# -gt 0 ] || { echo 0; return; }
+  du -s -c -B1 "$@" 2>/dev/null | tail -n 1 | awk '{ print $1 + 0 }'
+}
+# What removing the paths frees: their blocks without those they share with the kept path, such as
+# hard links into the installed code.
+ial_disk_freed() { # kept-path paths...
+  local kept=$1
+  shift
+  [ $# -gt 0 ] || { echo 0; return; }
+  echo $(( $(ial_disk_usage "$kept" "$@") - $(ial_disk_usage "$kept") ))
 }
 ial_free() { # path; bytes available to root on its filesystem
   df -B1 --output=avail "$1" 2>/dev/null | tail -n 1 | tr -d ' '
@@ -266,9 +281,21 @@ ial_backups_to_prune() {
   } | sed "s|^|$IAL_BACKUP_DIR/|"
 }
 
+# True when the next backup stays within IAL_KEEP_BACKUPS: there is no file the updater did not
+# write, so the rotation can run, or there are still fewer backups than the limit without it.
+ial_backup_rotation_ok() {
+  local count
+  ial_backups_to_prune >/dev/null && return 0
+  count=$(ls -A "$IAL_BACKUP_DIR" | grep -Ec "^$IAL_BACKUP_NAME$" || true)
+  [ "$count" -lt "$IAL_KEEP_BACKUPS" ]
+}
+
+# Fails, removing nothing, when files the updater did not write block a rotation the next backup
+# needs to stay within the limit.
 ial_prune_backups() {
   local old
   if ! old=$(ial_backups_to_prune); then
+    ial_backup_rotation_ok || return 1
     ial_warn "$IAL_BACKUP_DIR holds files the updater did not create, so no old backup was removed."
     return 0
   fi
@@ -299,16 +326,19 @@ ial_space_fits() { # required-bytes available-bytes
 # does not fit. Nothing is changed either way.
 ial_check_update_space() {
   local build backup code_free data_free reclaim_code reclaim_backups prune
-  # The installed code is measured, so the estimate grows with the dependencies. The work copy holds
-  # the development dependencies, the npm cache, and the archive on top of it until the build is
-  # pruned: about half as much again.
-  build=$(( $(ial_size "$IAL_APP_DIR") * 3 / 2 ))
+  # The installed code is measured on disk, so the estimate grows with the dependencies and their
+  # many small files. The work copy holds the development dependencies, the npm cache, and the
+  # archive on top of it until the build is pruned: about half as much again.
+  build=$(( $(ial_disk_usage "$IAL_APP_DIR") * 3 / 2 ))
+  # The backup writes the database out in full, whatever blocks it occupies now.
   backup=$(ial_size "$IAL_DATA_DIR/inventory.sqlite" "$IAL_DATA_DIR/inventory.sqlite-wal")
+  # Only blocks that deleting really frees count: a sparse remnant or a hard link frees little.
+  # The updater measures again after removing them, which also covers storage sharing it cannot see.
   # shellcheck disable=SC2046 # the paths are generated names without spaces
-  reclaim_code=$(ial_size $(ial_reclaimable_code))
+  reclaim_code=$(ial_disk_freed "$IAL_APP_DIR" $(ial_reclaimable_code))
   prune=$(ial_backups_to_prune) || prune=''
   # shellcheck disable=SC2086
-  reclaim_backups=$(ial_size $prune)
+  reclaim_backups=$(ial_disk_freed "$IAL_DATA_DIR/inventory.sqlite" $prune)
   code_free=$(( $(ial_free "$IAL_APP_ROOT") + reclaim_code ))
   data_free=$(( $(ial_free "$IAL_DATA_DIR") + reclaim_backups ))
   if [ "$(stat -c %d "$IAL_APP_ROOT")" = "$(stat -c %d "$IAL_DATA_DIR")" ]; then
@@ -316,6 +346,12 @@ ial_check_update_space() {
   else
     ial_space_fits "$build" "$code_free" && ial_space_fits "$backup" "$data_free"
   fi
+}
+
+# Succeeds when the backup directory, as it is now, has room for the backup and the margin.
+ial_check_backup_space() {
+  ial_space_fits "$(ial_size "$IAL_DATA_DIR/inventory.sqlite" "$IAL_DATA_DIR/inventory.sqlite-wal")" \
+    "$(ial_free "$IAL_BACKUP_DIR")"
 }
 
 ial_free_update_space() {
@@ -383,13 +419,20 @@ ial_rollback_code() {
 
 # Restoring the code is not enough when the failed release already migrated the schema, so a
 # rollback puts the pre-update database back as well. The service must be stopped when this runs.
+# The copy is written next to the database and verified first, so a full disk or a failed copy
+# leaves the live database and its journal exactly as they were.
 ial_restore_database() { # backup file
+  local live=$IAL_DATA_DIR/inventory.sqlite tmp
   [ -s "$1" ] || return 1
-  cp -f "$1" "$IAL_DATA_DIR/inventory.sqlite" || return 1
-  chown "$IAL_USER":"$IAL_USER" "$IAL_DATA_DIR/inventory.sqlite" || return 1
-  chmod 0640 "$IAL_DATA_DIR/inventory.sqlite"
+  tmp=$(mktemp "$IAL_DATA_DIR/.inventory-restore.XXXXXX") || return 1
+  if ! cp -f "$1" "$tmp" || ! cmp -s "$1" "$tmp" \
+    || ! chown "$IAL_USER":"$IAL_USER" "$tmp" || ! chmod 0640 "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
   # The restored file is a complete database, so the journal of the failed release must not survive.
-  rm -f "$IAL_DATA_DIR/inventory.sqlite-wal" "$IAL_DATA_DIR/inventory.sqlite-shm"
+  rm -f "$live-wal" "$live-shm"
+  mv -f "$tmp" "$live"
 }
 
 # --- privileged update trigger ---------------------------------------------

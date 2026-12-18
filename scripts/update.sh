@@ -53,6 +53,8 @@ command -v ial_check_update_space >/dev/null 2>&1 || ial_check_update_space() { 
 command -v ial_free_update_space >/dev/null 2>&1 || ial_free_update_space() { :; }
 command -v ial_out_of_space >/dev/null 2>&1 || ial_out_of_space() { return 1; }
 command -v ial_prune_backups >/dev/null 2>&1 || ial_prune_backups() { :; }
+command -v ial_backup_rotation_ok >/dev/null 2>&1 || ial_backup_rotation_ok() { :; }
+command -v ial_check_backup_space >/dev/null 2>&1 || ial_check_backup_space() { :; }
 
 ial_require_root
 [ -d "$IAL_APP_DIR" ] || ial_die "No installation found in $IAL_APP_DIR."
@@ -86,6 +88,60 @@ if command -v flock >/dev/null 2>&1; then
   flock -n 9 || ial_die "Another update is already running."
 fi
 
+CURRENT_VERSION=$IAL_STATUS_FROM
+NEW_VERSION=''
+BACKUP_PATH=''
+# What a failure after the service was stopped has to undo: set once the service is being stopped,
+# once the code swap has begun, and once the new release has been started and may have migrated
+# the database.
+SERVICE_STOPPED=0
+SWAP_STARTED=0
+NEW_STARTED=0
+
+# Reports a recovery that could not bring the previous version back. The service stays stopped:
+# starting the old code on a database the new release may have migrated could damage it.
+rollback_failed() { # message
+  IAL_STATUS_REASON=rollback_failed
+  ial_update_status failed "$1" rolling_back
+  STATUS_REPORTED=1
+  ial_warn "$1 The pre-update backup is ${BACKUP_PATH:-missing}."
+}
+
+# Puts the previous code back, and the pre-update database too once the new release has run, then
+# starts the previous version and checks its health. Reports the outcome itself, and fails unless
+# the previous version runs again. The reason of the original failure must already be set.
+# Each step checks its own result, because this also runs from the exit trap.
+recover() {
+  local failed_step=$IAL_STATUS_STEP
+  ial_warn "Restoring version $CURRENT_VERSION."
+  ial_update_status installing "Restoring version $CURRENT_VERSION" rolling_back
+  systemctl stop "$IAL_SERVICE" || true
+  if [ "$SWAP_STARTED" = 1 ] && [ -d "$IAL_APP_ROOT/previous" ]; then
+    ial_rollback_code || { rollback_failed "The update failed and the previous code could not be put back."; return 1; }
+  fi
+  if [ ! -f "$IAL_APP_DIR/package.json" ] || [ "$(ial_app_version "$IAL_APP_DIR")" != "$CURRENT_VERSION" ]; then
+    rollback_failed "The update failed and no previous version was available."
+    return 1
+  fi
+  if [ "$NEW_STARTED" = 1 ] && ! ial_restore_database "$BACKUP_PATH"; then
+    rollback_failed "The update failed and the pre-update database could not be restored, so the previous version was not started."
+    return 1
+  fi
+  if ! install -m 0644 "$IAL_APP_DIR/deploy/$IAL_SERVICE.service" "/etc/systemd/system/$IAL_SERVICE.service" \
+    || ! systemctl daemon-reload || ! systemctl start "$IAL_SERVICE"; then
+    rollback_failed "The update failed and the previous version could not be started."
+    return 1
+  fi
+  if ! ial_wait_for_health "$HEALTH_URL" 120 "$CURRENT_VERSION"; then
+    rollback_failed "The update failed and the restored version is not healthy."
+    return 1
+  fi
+  IAL_STATUS_TO=$CURRENT_VERSION
+  ial_update_status rolled_back "Update failed; version $CURRENT_VERSION was restored" "$failed_step"
+  STATUS_REPORTED=1
+  ial_warn "The update to ${NEW_VERSION:-the new version} failed; $CURRENT_VERSION was restored. Pre-update backup: $BACKUP_PATH"
+}
+
 WORK=''
 cleanup() {
   local code=$?
@@ -95,18 +151,29 @@ cleanup() {
     IAL_STATUS_REQUIRED=''
     IAL_STATUS_AVAILABLE=''
   fi
+  if [ "$code" != 0 ] && [ "$STATUS_REPORTED" = 0 ] && [ "$SERVICE_STOPPED" = 1 ]; then
+    # Anything that fails once the service is stopped leaves no running application behind, so it
+    # always goes through the recovery, which reports its own outcome.
+    [ -n "$IAL_STATUS_REASON" ] || IAL_STATUS_REASON=$(ial_failure_reason "$IAL_STATUS_STEP")
+    recover || true
+  fi
   # The work directory holds the new code until the swap moves it into place.
   if [ -n "$WORK" ] && [ -d "$WORK" ]; then rm -rf "$WORK"; fi
   if [ "$code" != 0 ] && [ "$STATUS_REPORTED" = 0 ]; then
     # The status keeps the step that failed, with the reason it stands for unless one was set.
     ial_update_status failed "The update did not complete"
   fi
+  exit "$code"
 }
 trap cleanup EXIT
 trap 'ial_warn "Update failed at line $LINENO."' ERR
 
-# The space check comes before the download, so a disk that is too small costs seconds, not a build.
+# The checks come before the download, so a disk that is too small costs seconds, not a build.
 ial_update_status preparing "Preparing the update" checking_space
+if ! ial_backup_rotation_ok; then
+  IAL_STATUS_REASON=backup_rotation_blocked
+  ial_die "$IAL_BACKUP_DIR holds files the updater did not create and already $IAL_KEEP_BACKUPS backups, so a new backup would exceed the limit and no old one may be removed. Move the other files out of it. Nothing was changed."
+fi
 if ! ial_check_update_space; then
   IAL_STATUS_REASON=disk_full
   ial_die "Not enough free disk space for the update: $(ial_mib "$IAL_STATUS_REQUIRED") needed, $(ial_mib "$IAL_STATUS_AVAILABLE") available. Nothing was changed. Free up space or grow the container disk."
@@ -122,7 +189,15 @@ backup_database() {
   target="$IAL_BACKUP_DIR/inventory-$(date +%Y%m%d-%H%M%S).sqlite"
   ial_update_step backing_up_database
   install -d -o "$IAL_USER" -g "$IAL_USER" -m 0750 "$IAL_BACKUP_DIR"
-  ial_prune_backups
+  ial_prune_backups || {
+    IAL_STATUS_REASON=backup_rotation_blocked
+    ial_die "$IAL_BACKUP_DIR holds files the updater did not create, so no old backup may be removed for the new one. The installation was not changed."
+  }
+  # Measured after the rotation, on the disk as it really is, before the backup can fill it.
+  if ! ial_check_backup_space; then
+    IAL_STATUS_REASON=disk_full
+    ial_die "Not enough free disk space for the pre-update backup: $(ial_mib "$IAL_STATUS_REQUIRED") needed, $(ial_mib "$IAL_STATUS_AVAILABLE") available. The installation was not changed."
+  fi
   if ! output=$(cd "$IAL_APP_DIR" && runuser -u "$IAL_USER" -- env DATA_DIR="$IAL_DATA_DIR" \
     timeout 300 /usr/local/bin/node server/src/cli/backup.js "$target" 2>&1); then
     printf '%s\n' "$output" >&2
@@ -143,6 +218,11 @@ backup_database() {
 # The release is built where it will run: on the filesystem of the code, so the swap only renames it
 # and no second copy of it ever exists.
 ial_free_update_space
+# The pre-flight credited what was just removed with an estimate, so the space is measured again.
+if ! ial_check_update_space; then
+  IAL_STATUS_REASON=disk_full
+  ial_die "Not enough free disk space for the update: $(ial_mib "$IAL_STATUS_REQUIRED") needed, $(ial_mib "$IAL_STATUS_AVAILABLE") available after removing the previous code. Free up space or grow the container disk."
+fi
 WORK=$(mktemp -d "$IAL_APP_ROOT/.update.XXXXXX")
 ial_update_status downloading "Downloading the new version"
 if [ "$REF_KIND" = tag ] && [ "$REF" = latest ]; then
@@ -152,7 +232,9 @@ if [ "$REF_KIND" = tag ] && [ "$REF" = latest ]; then
 fi
 
 # Everything below the swap happens in staging first, so a bad release never reaches the live code.
-SOURCE=$(ial_fetch_source "$REF_KIND" "$REF" "$WORK")
+# The download runs in this shell, not in $( ), so the step it fails in reaches the status file.
+ial_fetch_source "$REF_KIND" "$REF" "$WORK" >/dev/null
+SOURCE=$WORK/source
 # This updater runs from the installed lib.sh, so until now a release could not fix the update
 # steps that install it. The downloaded release provides them from here on.
 # shellcheck source=scripts/lib.sh
@@ -176,8 +258,11 @@ backup_database
 ial_update_status installing "Installing version $NEW_VERSION"
 ial_log "Stopping $IAL_SERVICE for the code swap"
 ial_update_step stopping_service
+# From here on any failure goes through recover() in the exit trap.
+SERVICE_STOPPED=1
 systemctl stop "$IAL_SERVICE"
 ial_update_step swapping_code
+SWAP_STARTED=1
 ial_install_code "$STAGING"
 install -m 0644 "$IAL_APP_DIR/deploy/$IAL_SERVICE.service" "/etc/systemd/system/$IAL_SERVICE.service"
 install -m 0755 "$IAL_APP_DIR/scripts/lib.sh" "$IAL_APP_ROOT/lib.sh"
@@ -188,37 +273,18 @@ ial_install_update_units
 ial_install_auth_command
 systemctl daemon-reload
 ial_update_status restarting "Restarting the application" starting_service
+# The new release may migrate the schema as soon as it starts, even when the start then fails.
+NEW_STARTED=1
 systemctl start "$IAL_SERVICE"
 
 ial_update_status verifying "Verifying version $NEW_VERSION" checking_health
 if ! ial_wait_for_health "$HEALTH_URL" 120 "$NEW_VERSION"; then
-  ial_warn "Version $NEW_VERSION failed its health check. Restoring $CURRENT_VERSION."
+  ial_warn "Version $NEW_VERSION failed its health check."
   IAL_STATUS_REASON=health_check_failed
-  ial_update_status installing "Restoring version $CURRENT_VERSION" rolling_back
-  systemctl stop "$IAL_SERVICE" || true
-  if ial_rollback_code; then
-    # The failed release may already have migrated the schema, so the database goes back to the
-    # pre-update backup together with the code it belongs to.
-    ial_restore_database "$BACKUP_PATH" \
-      || ial_warn "Could not restore the pre-update database from $BACKUP_PATH."
-    install -m 0644 "$IAL_APP_DIR/deploy/$IAL_SERVICE.service" "/etc/systemd/system/$IAL_SERVICE.service"
-    systemctl daemon-reload
-    systemctl start "$IAL_SERVICE"
-    if ial_wait_for_health "$HEALTH_URL" 120 "$CURRENT_VERSION"; then
-      IAL_STATUS_TO=$CURRENT_VERSION
-      ial_update_status rolled_back "Update failed; version $CURRENT_VERSION was restored" checking_health
-      STATUS_REPORTED=1
-      ial_die "Update to $NEW_VERSION failed; $CURRENT_VERSION was restored. Backup: $BACKUP_PATH"
-    fi
-    IAL_STATUS_REASON=rollback_failed
-    ial_update_status failed "Update failed and the restored version is not healthy"
-    STATUS_REPORTED=1
-    ial_die "Update to $NEW_VERSION failed and the restored code is not healthy. Backup: $BACKUP_PATH"
-  fi
-  IAL_STATUS_REASON=rollback_failed
-  ial_update_status failed "Update failed and no previous version was available"
-  STATUS_REPORTED=1
-  ial_die "Update to $NEW_VERSION failed and no previous code was available. Backup: $BACKUP_PATH"
+  # The failed release may already have migrated the schema, so the database goes back to the
+  # pre-update backup together with the code it belongs to.
+  recover || true
+  exit 1
 fi
 
 ial_update_status success "Update completed"
