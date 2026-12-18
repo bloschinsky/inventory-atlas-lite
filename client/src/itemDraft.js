@@ -10,10 +10,15 @@ const BASE_FIELDS = ['description', 'is_new', 'condition_grade', 'condition_note
   'serial_number', 'transferred_to', 'source_url'];
 const baseFields = (source, name) => ({ name, ...Object.fromEntries(BASE_FIELDS.map(key => [key, source[key]])) });
 
+/*
+  An item's unset custom value stays unset (""), a yes/no one included: only a field the item has no
+  value row for at all, such as one of a newly chosen category, starts at the form's empty value, so
+  saving the form never turns an unset field into "No".
+*/
 export const draftFromItem = item => ({
   categoryId: item.category_id,
   baseFields: baseFields(item, item.name),
-  dynamicFields: Object.fromEntries(item.fields.filter(field => field.value !== null).map(field => [field.id, field.value]))
+  dynamicFields: Object.fromEntries(item.fields.map(field => [field.id, field.value ?? '']))
 });
 
 export const draftFromTemplate = template => ({

@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.81.0",
+    "date": "2026-12-18",
+    "changes": [
+      "Edit as JSON, under More on the item page and at the top of the Edit item form, gives one item's values as a JSON document to revise yourself or with any AI tool you choose. Copy JSON, Copy for AI (with short instructions and this category's field types), Download JSON, and Load JSON file all use the same document; nothing is sent anywhere automatically.",
+      "Preview changes shows only the real changes, grouped as added, modified, and cleared, each with its current value and an editable proposal. Clearing a value and changes to the location, usage, condition, purchase date and price, serial number, and Transferred To are never selected automatically. Apply fills the form only; Save item stores the changes with the usual history.",
+      "A document of another item, another category, or an older version of the item is refused, and Save item refuses applied changes when the item was changed elsewhere meanwhile, keeping them in the form."
+    ]
+  },
+  {
     "version": "0.80.0",
     "date": "2026-12-17",
     "changes": [

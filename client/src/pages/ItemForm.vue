@@ -3,8 +3,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { IconChevronLeft, IconChevronRight, IconStar, IconStarFilled, IconTrash } from '@tabler/icons-vue';
-import { api, jsonOptions, photoUrl } from '../api.js';
+import { api, apiBlob, jsonOptions, photoUrl } from '../api.js';
 import ItemDraftFields from '../components/ItemDraftFields.vue';
+import ItemEditJsonDialog from '../components/ItemEditJsonDialog.vue';
 import PageHeader from '../components/PageHeader.vue';
 import TranslateItemDialog from '../components/TranslateItemDialog.vue';
 import UrlImportDialog from '../components/UrlImportDialog.vue';
@@ -13,6 +14,7 @@ import { capabilities, loadCapabilities } from '../capabilities.js';
 import { draftFromItem, useItemDraftForm } from '../itemDraft.js';
 import { applyTranslations } from '../itemTranslation.js';
 import { placementText } from '../itemColumns.js';
+import { applyItemEdit, itemEditValues } from '../../../shared/itemEdit.js';
 
 const route = useRoute(); const router = useRouter(); const { t } = useI18n();
 const editing = computed(() => Boolean(route.params.id));
@@ -151,15 +153,77 @@ function applyItemTranslation(translations) {
   translateNotice.value = t('translateItem.appliedNotice', Object.keys(translations).length);
 }
 
+/*
+  Edit as JSON works on this form too: the dialog exports the form's values with the identity and
+  revision of the item as it was loaded, and hands back only the reviewed changes the user chose.
+  Once any are applied, Save item sends that revision, so the server refuses the save as a whole if
+  the item or its fields changed meanwhile. ?edit=json opens it over the form, from Item details.
+  `baseline` is the form as loaded, to tell unsaved form edits apart from the saved item.
+*/
+const editIdentity = ref(null); const baseline = ref('');
+const jsonOpen = ref(false); const jsonNotice = ref(''); const expectedRevision = ref(null);
+function applyJsonEdit(entries) {
+  applyItemEdit(form, entries);
+  expectedRevision.value = editIdentity.value.revision;
+  jsonOpen.value = false;
+  jsonNotice.value = t('editJson.appliedNotice', entries.length);
+}
+
+/*
+  An upload whose answer never arrived may or may not be stored. `pendingUpload` remembers it: the
+  saved photo ids before it, and the keys and files it sent. Before anything is sent again, the item's
+  photos are read back. No new photo means nothing was stored, and the files are uploaded as usual;
+  exactly as many new photos as files, each with the same bytes in the same order, means the upload
+  was stored, and those files become saved photos without a second upload. Anything else, such as
+  photos added elsewhere meanwhile, cannot be matched safely: nothing is sent, and the files stay in
+  the form; once the user removes them, nothing of that upload is sent again. Names are never
+  compared: a name is neither unique nor kept exactly.
+*/
+let pendingUpload = null;
+const sameBytes = async (blob, file) => {
+  if (blob.size !== file.size) return false;
+  const [a, b] = await Promise.all([blob.arrayBuffer(), file.arrayBuffer()]).then(buffers => buffers.map(buffer => new Uint8Array(buffer)));
+  return a.every((byte, index) => byte === b[index]);
+};
+function becomeSaved(entries) {
+  const uploaded = new Map(entries.map(({ key, photo }) => [key, savedPhoto(photo)]));
+  const kept = photos.value.map(photo => {
+    if (!uploaded.has(photo.key)) return photo;
+    releasePreview(photo);
+    const saved = uploaded.get(photo.key);
+    uploaded.delete(photo.key);
+    return saved;
+  });
+  // A stored file the user removed from the form meanwhile is shown again, to be deleted on purpose.
+  photos.value = [...kept, ...uploaded.values()];
+}
+async function settleUpload(id) {
+  const { before, files } = pendingUpload;
+  const stored = (await api(`/api/items/${id}`)).photos;
+  const added = stored.filter(photo => !before.includes(photo.id));
+  if (added.length === files.length) {
+    const matches = await Promise.all(added.map(async (photo, index) => sameBytes(await apiBlob(`/api/photos/${photo.id}`), files[index].file)));
+    if (matches.every(Boolean)) {
+      becomeSaved(files.map(({ key }, index) => ({ key, photo: added[index] })));
+      savedOrder.value = stored.map(photo => photo.id);
+      pendingUpload = null;
+      return;
+    }
+  }
+  const queued = files.some(({ key }) => photos.value.some(photo => photo.key === key));
+  if (added.length && queued) throw new Error(t('itemForm.photosUncertain'));
+  pendingUpload = null;
+}
 async function savePhotos(id) {
+  if (pendingUpload) await settleUpload(id);
   const selected = photos.value.filter(photo => photo.file);
   if (selected.length) {
     const data = new FormData(); for (const photo of selected) data.append('photos', photo.file);
+    pendingUpload = { before: [...savedOrder.value], files: selected.map(({ key, file }) => ({ key, file })) };
     const created = await api(`/api/items/${id}/photos`, { method: 'POST', body: data });
+    pendingUpload = null;
     // An uploaded file becomes a saved photo, so a failed reorder never uploads it twice.
-    const uploaded = new Map(selected.map((photo, index) => [photo.key, savedPhoto(created[index])]));
-    selected.forEach(releasePreview);
-    photos.value = photos.value.map(photo => uploaded.get(photo.key) || photo);
+    becomeSaved(selected.map((photo, index) => ({ key: photo.key, photo: created[index] })));
     savedOrder.value = [...savedOrder.value, ...created.map(photo => photo.id)];
   }
   const order = photos.value.map(photo => photo.id);
@@ -168,14 +232,35 @@ async function savePhotos(id) {
     savedOrder.value = order;
   }
 }
+/*
+  Save writes the item first and its new photos and photo order after it, in separate requests. When
+  an edited item was saved but its photos were not, the form says so and stays open with its photo
+  work: uploaded files are already saved photos, an upload whose answer was lost is settled first
+  (see pendingUpload), so another Save never uploads a file twice, and a conditional save
+  continues from the revision that this save committed, never from one a newer write replaced. A
+  later Save of the form then writes the same values again, which changes nothing, and retries the
+  photos.
+*/
 async function save() {
   saving.value = true; error.value = '';
+  let item = null;
   try {
     const url = editing.value ? `/api/items/${route.params.id}` : '/api/items';
-    const item = await api(url, jsonOptions(editing.value ? 'PUT' : 'POST', { ...form, field_values: fieldValues() }));
+    const body = { ...form, field_values: fieldValues() };
+    if (editing.value && expectedRevision.value) body.expected_revision = expectedRevision.value;
+    item = await api(url, jsonOptions(editing.value ? 'PUT' : 'POST', body));
+    if (editing.value) committed(item);
     await savePhotos(item.id);
     router.push(`/items/${item.id}`);
-  } catch (e) { error.value = e.message; } finally { saving.value = false; }
+  } catch (e) {
+    error.value = item && editing.value ? t('itemForm.photosNotSaved', { error: e.message }) : e.message;
+  } finally { saving.value = false; }
+}
+// The saved item is now the form's baseline, and its revision the one a conditional save expects.
+function committed(item) {
+  if (expectedRevision.value) expectedRevision.value = item.edit_revision;
+  if (editIdentity.value) editIdentity.value = { ...editIdentity.value, revision: item.edit_revision };
+  baseline.value = JSON.stringify(itemEditValues(form, fields.value));
 }
 
 /*
@@ -190,6 +275,10 @@ async function loadDraft() {
     form.parent_item_id = item.parent_item_id;
     itemId.value = item.id; parent.value = item.parent; itemLifecycle.value = item.lifecycle_status;
     savedSourceUrl.value = item.source_url || '';
+    editIdentity.value = {
+      id: item.id, uuid: item.uuid, revision: item.edit_revision, schema: item.edit_schema,
+      categoryId: item.category_id, categoryName: item.category_name
+    };
     stored.value = {
       parent: item.parent,
       effective: { location: item.effective_location, detail: item.effective_location_detail },
@@ -227,7 +316,12 @@ async function loadDraft() {
   return null;
 }
 onMounted(async () => {
-  try { await start(await loadDraft()); categoriesLoaded.value = true; } catch (e) { error.value = e.message; }
+  try {
+    await start(await loadDraft());
+    categoriesLoaded.value = true;
+    baseline.value = JSON.stringify(itemEditValues(form, fields.value));
+  } catch (e) { error.value = e.message; }
+  if (route.query.edit === 'json' && editIdentity.value && categoriesLoaded.value) jsonOpen.value = true;
   // ?import=url opens the URL import as soon as the form is ready, from Add item or Item details;
   // ?import=refresh opens Refresh from Source for an item with a saved Source URL.
   await loadCapabilities();
@@ -241,6 +335,14 @@ onMounted(async () => {
   <div class="form-card">
     <PageHeader :title="editing ? $t('itemForm.editTitle') : (aiDraft ? $t('itemForm.reviewTitle') : $t('items.add'))">
       <template #actions>
+        <button
+          v-if="editIdentity"
+          type="button"
+          class="btn"
+          @click="jsonNotice = ''; jsonOpen = true"
+        >
+          {{ $t('editJson.action') }}
+        </button>
         <button
           v-if="capabilities.ai.enabled"
           type="button"
@@ -273,6 +375,13 @@ onMounted(async () => {
       role="status"
     >
       {{ importNotice }}
+    </div>
+    <div
+      v-if="jsonNotice"
+      class="alert alert-info"
+      role="status"
+    >
+      {{ jsonNotice }}
     </div>
     <div
       v-if="translateNotice"
@@ -567,6 +676,15 @@ onMounted(async () => {
       :photo-slots="photoSlots"
       @apply="applyImport"
       @close="importOpen = false"
+    />
+    <ItemEditJsonDialog
+      v-if="jsonOpen"
+      :form="form"
+      :fields="fields"
+      :identity="editIdentity"
+      :baseline="baseline"
+      @apply="applyJsonEdit"
+      @close="jsonOpen = false"
     />
     <TranslateItemDialog
       v-if="translateOpen"

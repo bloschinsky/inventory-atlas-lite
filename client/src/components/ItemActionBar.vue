@@ -6,7 +6,7 @@ import { can } from '../auth.js';
 import { PERMISSIONS } from '../../../shared/permissions.js';
 import { useDropdownMenu } from '../useDropdownMenu.js';
 import {
-  IconArchive, IconCopy, IconDots, IconLanguage, IconLink, IconPencil, IconQrcode, IconRefresh, IconRestore,
+  IconArchive, IconBraces, IconCopy, IconDots, IconLanguage, IconLink, IconPencil, IconQrcode, IconRefresh, IconRestore,
   IconTemplate, IconTrash, IconUserShare
 } from '@tabler/icons-vue';
 
@@ -44,6 +44,8 @@ const actions = computed(() => {
       key: 'translate', place: 'menu', group: 1, icon: IconLanguage, label: t('translateItem.action'),
       to: { path: `/items/${item.id}/edit`, query: { translate: 'item' } }
     },
+    // Opens the edit form with Edit as JSON over it; only the reviewed changes applied there and then saved change.
+    write && { key: 'json', place: 'menu', group: 1, icon: IconBraces, label: t('editJson.action'), to: { path: `/items/${item.id}/edit`, query: { edit: 'json' } } },
     // Opens the Add Item form prefilled from this item; the copy is created only when saved there.
     write && { key: 'duplicate', place: 'menu', group: 1, icon: IconCopy, label: t('itemDetails.duplicate'), to: { path: '/items/new', query: { duplicate: item.id } } },
     // Opens the template editor prefilled from this item; nothing is saved until it is confirmed there.

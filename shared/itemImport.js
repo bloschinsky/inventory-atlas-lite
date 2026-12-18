@@ -58,11 +58,12 @@ export function itemImportTemplate(category, fields) {
   and colors (a { key, hex } object or its JSON text) their canonical JSON text; anything unreadable
   is kept as text so it stays visible next to its inline error.
 */
-const draftFieldValue = (type, value) => {
+export const draftFieldValue = (type, value) => {
   if (value === null || value === undefined) return '';
   if (type !== 'boolean' && type !== 'color') return String(value);
   try {
-    return validateFieldValue(type, value, '');
+    // An empty string is empty here too: "" as a value, never null.
+    return validateFieldValue(type, value, '') ?? '';
   } catch {
     return isPlainObject(value) ? JSON.stringify(value) : String(value);
   }

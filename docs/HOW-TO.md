@@ -798,11 +798,47 @@ or added to the item's history. If a field changes after its preview, its transl
 applied: press **Preview again**. If the category changes, translations of its custom fields cannot be
 applied either.
 
+### Edit an item as JSON
+
+**Edit as JSON** gives you one item's values as a JSON document that you can revise yourself or with
+any AI tool you choose, then brings the result back as a list of changes to review. It needs no AI
+setup and sends nothing anywhere: you decide what to copy and share. It is offered on the item page
+under **More** (it opens **Edit** with the dialog over it) and at the top of the **Edit item** form,
+also in the public demo. **Add item** and the template editor do not offer it.
+
+1. Press **Edit as JSON**. The editor shows the item as the form holds it right now; if the form has
+   unsaved changes, a note says that the JSON includes them.
+2. Use **Copy JSON**, **Download JSON**, or **Copy for AI**, which adds short instructions and the field
+   types of this category for an AI tool. Edit the text directly, paste a revised document over it, or
+   press **Load JSON file**. **Format JSON** tidies the text, and **Reset to current item** starts again
+   from the form; replacing edited text asks first.
+3. Keep `format`, `version`, `itemUuid`, `revision`, `schema`, and `category` exactly as exported.
+   Leave out any value that should stay as it is; an explicit `""` or `null` clears a value. The name
+   cannot be cleared, and `new` stays `true` or `false`. A yes/no custom field without a value is
+   `null`; `true` or `false` sets it, and `null` clears it. Write each property once. A price written as `{ "amount": 15 }` keeps its current currency.
+4. Press **Preview changes**. The document is checked against the item as it is saved now. It is
+   refused with a reason when it is not valid JSON, belongs to another item, names another category, has
+   unknown or protected properties (such as photos, the container, or the lifecycle), or was exported
+   before the item, its category, or its custom fields changed: export it again in that case.
+5. **Review changes** groups the real changes into **Added**, **Modified**, and **Cleared**; values that
+   stay the same are folded under **Show unchanged**. Each change shows the **Current** value beside an
+   editable proposal with the field's usual control, such as Location suggestions or the color picker.
+   Ordinary changes start ticked. Clearing a value and changes to the location, Specific location, New,
+   Condition, purchase date and price, serial number, and Transferred To start unticked: tick them on
+   purpose. An invalid value shows its error and cannot be applied until you correct it.
+6. Press **Apply … changes**. Only the ticked values change in the form; nothing is saved yet. **Save
+   item** stores them through the ordinary edit, with the usual history. **Back to JSON** returns to the
+   text, and **Cancel** leaves the form untouched; closing with edited text asks first.
+
+If the item is changed elsewhere after you opened the form, **Save item** refuses the applied changes
+and keeps them in the form: copy what you need, reload the item, and apply them again. Photos, the
+category, the container, loans, and the lifecycle are never changed through JSON.
+
 ### Edit or delete an item
 
 The top of an item page shows **Edit**, **Transfer** (while the item can be lent), **QR Code**, and
 **More**. **More** lists the other actions: **Fill from URL** or **Refresh from Source** and **Translate
-with AI** (when those features are on), **Duplicate**, **Save as template**, **Retire item** or **Restore
+with AI** (when those features are on), **Edit as JSON**, **Duplicate**, **Save as template**, **Retire item** or **Restore
 to inventory**, and, last and set apart in red, **Delete item**. On a phone the top shows only **Edit**,
 **QR Code**, and **More** in one row, and **Transfer** moves into **More**. **Escape** or a click
 outside closes the menu.
