@@ -1149,6 +1149,41 @@ are. Saved locations and all other item details are never changed; the displayed
 the new container. There is no undo, and **Move to…** cannot take items out to the top level — use
 **Stored inside** → **Clear** in the item form for that.
 
+### Relate items that belong together
+
+Related items are explicit links between items that belong together without one being stored in the
+other: a flash and the cameras it fits, a microphone and the cameras it works with, or a lens and the
+bodies it suits while it is mounted on only one of them. A relation is not storage. It never moves
+either item, never changes a location, container, lifecycle, or loan, and is never added to an item's
+history.
+
+1. Open an item. The **Related items** card, below **Storage**, shows how many items are related to
+   it, each with its photo, category, and location, and a **Retired** badge when it left the
+   inventory. Press a name to open that item.
+2. Press **Add relation**. In **Search items**, type part of a name, a serial number, or the start of
+   a UUID. Items from every category are offered, retired ones with their badge; the item itself and
+   items already related to it are never listed. Items with the same name are told apart by their
+   category, location, serial number, and the start of their UUID. **Load more** shows further
+   results.
+3. Tick every item to relate, then press **Review**. The dialog lists your choice once more; **Remove**
+   takes an item out of it and **Back** returns to the search.
+4. Press **Add**. All the chosen relations are added together, or none if one of the items was
+   deleted meanwhile. The card says how many were added.
+
+A relation works both ways: the other item lists this one under **Related items** as well, and adding
+the same pair again from either side changes nothing. Only direct relations are shown: when A is
+related to B and B to C, A does not list C. The card shows 20 items at first; **Load more** adds the
+next ones.
+
+To remove a relation, press **Remove** (the unlink icon on a phone) next to the item. Only the link is
+removed; both items stay exactly as they were. Retiring or restoring an item keeps its relations, and
+deleting an item removes only its own relations, never the related items.
+
+Viewers and read-only API tokens see related items and can follow them, but cannot add or remove
+them. Relations are not copied when you duplicate an item or use a template, and they are not part
+of Edit as JSON or Batch Add from JSON: a document that names related items is refused, and saving
+an item never removes its relations.
+
 ### Browse the storage hierarchy
 
 1. Open **Hierarchy** in the navigation. On a phone it is in the **☰** menu.

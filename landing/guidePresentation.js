@@ -33,6 +33,7 @@ export const guidePresentation = {
   'select-items-and-print-qr-labels': { screenshot: 'labels', demo: '/items' },
   'search-filter-sort-and-page-through-items': { screenshot: 'items-search', demo: '/items' },
   'move-several-items-into-a-container-at-once': { demo: '/items' },
+  'relate-items-that-belong-together': { demo: '/items' },
   'browse-the-storage-hierarchy': { screenshot: 'hierarchy', demo: '/hierarchy' },
   'change-the-interface-language': { demo: '/settings/interface' },
   'name-the-database': { demo: '/settings/database' },

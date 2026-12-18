@@ -44,7 +44,7 @@ Client setup guides are Phase 2.3; any mutation tool is Phase 3.
 | `mcp/src/atlasClient.js` | GET-only Atlas client: bearer token, one deadline that also covers the wait for a slot, cancellation, size cap, concurrency and queue limits, no redirects or retries. |
 | `mcp/src/errors.js` | `ToolError` kinds with fixed, non-sensitive messages, and the mapping of Atlas statuses. |
 | `mcp/src/mapping.js` | Pure mapping of Atlas responses to versioned, bounded result shapes, text sanitizing, and location derivation. |
-| `mcp/src/tools.js` | The six tool definitions (zod schemas, descriptions, read-only annotations), their handlers, and registration on any `McpServer`. |
+| `mcp/src/tools.js` | The seven tool definitions (zod schemas, descriptions, read-only annotations), their handlers, and registration on any `McpServer`. |
 | `mcp/src/httpServer.js` | Streamable HTTP endpoint with sessions (reserved before the handshake, so the cap holds under concurrency), Host/Origin checks, `/healthz`, `/readyz` (the token description), and, with `MCP_PUBLIC_URL`, the OAuth routes and bearer guard. |
 | `mcp/src/oauthProvider.js`, `consent.js`, `authStore.js`, `cli.js` | Remote access only: the OAuth policy behind the SDK's handlers, the consent page, the SQLite OAuth store, and the owner's `enroll`/`clients`/`revoke` commands ([mcp-remote-oauth.md](mcp-remote-oauth.md)). |
 | `mcp/src/logger.js` | JSON log lines with secret redaction. |
@@ -68,9 +68,10 @@ shorter and carries `text_shortened: true` (see [mcp-client-integration.md](mcp-
 | Tool | Atlas endpoints | Input | Result |
 | --- | --- | --- | --- |
 | `search_items` | `GET /api/items` | `query` (≤ 200), `category_id`, `condition` (grade or `unset`), `lifecycle` (`active` default, `all`, `retired`), `sort` (`name`, `category`, `condition`, `location`, `created`, `updated`), `direction`, `page` (1–10000), `page_size` (1–25, default 10) | Compact rows (id, UUID, name, category, lifecycle, grade, New, effective location, container, Transferred To, `has_photo`, updated) and `page`, `page_size`, `total`, `pages`, `has_more`. Atlas's plain text search, not semantic search. |
-| `get_item` | `GET /api/items/:id` | `item` | Description, category, condition, stored and effective location, container, contents (first 50 and a count), custom fields in typed form (boolean, number, color `{ key, hex }`, date, text), purchase data, serial number, open loan, retirement, `photo_count` (photos are never sent), Source URL, timestamps. |
+| `get_item` | `GET /api/items/:id` | `item` | Description, category, condition, stored and effective location, container, contents (first 50 and a count), custom fields in typed form (boolean, number, color `{ key, hex }`, date, text), purchase data, serial number, open loan, retirement, `related_count` (how many Related Items it has), `photo_count` (photos are never sent), Source URL, timestamps. |
 | `list_categories` | `GET /api/categories`, `GET /api/categories/:id/fields` | optional `category_id` | Categories with item and field counts (up to 200), or one category with its field names and types. |
 | `get_item_history` | `GET /api/items/:id/history` | `item`, `type` (`all`, `location`, `transfer`, `lifecycle`, `condition_usage`), `limit` (1–50, default 20), `cursor` | Recorded events newest first and `next_cursor` (Atlas's own cursor, passed back as `cursor`). New/Used and Condition changes keep their stable keys (`new`/`used`, a grade, or `null` for Not set) in `from`/`to`. Nothing is inferred. |
+| `list_related_items` | `GET /api/items/:id/relations` | `item`, `page` (1–10000), `page_size` (1–25, default 10) | One page, by name, of the items a person explicitly related to this one ([Related Items](related-items.md)): id, UUID, name, category, lifecycle, effective location and Specific location, `has_photo`, and `page`, `page_size`, `total`, `pages`, `has_more`. Relations are symmetric and direct: never containment, inferred, or transitive. |
 | `get_inventory_summary` | `GET /api/dashboard` | optional `category_id` | The Dashboard figures as Atlas computes them: active and retired counts, photo coverage, placement, added in 30 days, by category, condition, and location, field coverage, and only the days on which items were added. |
 | `get_item_location` | `GET /api/items/:id`, then each container | `item` | `status` (`known`/`unknown`), effective `location` and `location_detail`, `location_source` (`item`, `outermost_container`, `none`), `inherited_from`, the stored values separately, `container_chain` outwards (up to 20, cycle-safe), an open loan, the retirement snapshot of a retired item, and `geocoordinates: null` — Atlas stores free text, not coordinates. |
 
@@ -255,7 +256,7 @@ authoritative. The adapter image is still built locally and not published by the
   redirects, declared and streamed size caps, the concurrency cap, the bounded queue, cancellation
   while waiting and in flight, and queued requests timing out on their own deadline without leaking a
   slot.
-- `mcp/test/tools.test.js` — over the SDK's in-memory transport: enum parity with Atlas, exactly six
+- `mcp/test/tools.test.js` — over the SDK's in-memory transport: enum parity with Atlas, exactly seven
   read-only tools with strict schemas, malformed inputs and an invented write tool refused with no
   Atlas call, argument mapping, the container walk with a cycle, not found, normalized errors, logs
   without inventory text, a huge answer bounded, and cancellation.
@@ -267,7 +268,7 @@ authoritative. The adapter image is still built locally and not published by the
   taken stops it with a `cannot listen` line, exit code 4, and no stack trace, and a free port is
   announced only once bound.
 - `mcp/test/integration.test.js` — a real Atlas with a synthetic Ukrainian/English inventory and the
-  adapter as its own process, over the official client and Streamable HTTP: all six tools, pagination,
+  adapter as its own process, over the official client and Streamable HTTP: all seven tools (Related Items read from both sides), pagination,
   empty results, 404, hostile and long text, repeated and concurrent calls, cancellation, `403` for
   writes with the token, a revoked token (`auth_rejected`), a wrong or missing token stopping startup,
   foreign Host and Origin, malformed JSON-RPC, unknown sessions, an oversized body, and recovery after

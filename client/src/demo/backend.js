@@ -8,6 +8,7 @@ import { createChecklistRoutes } from '../../../server/src/routes/checklistRoute
 import { createDashboardRoutes } from '../../../server/src/routes/dashboardRoutes.js';
 import { createDatabaseMetadataRoutes } from '../../../server/src/routes/databaseMetadataRoutes.js';
 import { createFieldRoutes } from '../../../server/src/routes/fieldRoutes.js';
+import { createItemRelationRoutes } from '../../../server/src/routes/itemRelationRoutes.js';
 import { createItemRoutes } from '../../../server/src/routes/itemRoutes.js';
 import { createItemTemplateRoutes } from '../../../server/src/routes/itemTemplateRoutes.js';
 import { createPhotoRoutes } from '../../../server/src/routes/photoRoutes.js';
@@ -83,6 +84,7 @@ const createRouters = services => [
   createDatabaseMetadataRoutes(services),
   createFieldRoutes({ ...services, aiFieldService: { generateForCategory: unavailable } }),
   createItemRoutes({ ...services, batchItemUpload }),
+  createItemRelationRoutes(services),
   createItemTemplateRoutes(services),
   createChecklistRoutes(services),
   createPhotoRoutes({ ...services, imageUpload })

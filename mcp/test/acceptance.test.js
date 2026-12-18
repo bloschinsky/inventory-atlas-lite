@@ -93,10 +93,10 @@ after(async () => {
   await rm(stateDir, { recursive: true, force: true });
 });
 
-test('discovery: exactly six read-only tools with strict schemas, the same on every listing', async () => {
+test('discovery: exactly seven read-only tools with strict schemas, the same on every listing', async () => {
   const tools = await toolsOf(session.client);
   assert.deepEqual(tools.map(tool => tool.name).sort(),
-    ['get_inventory_summary', 'get_item', 'get_item_history', 'get_item_location', 'list_categories', 'search_items']);
+    ['get_inventory_summary', 'get_item', 'get_item_history', 'get_item_location', 'list_categories', 'list_related_items', 'search_items']);
   for (const tool of tools) {
     assert.deepEqual([tool.annotations.readOnlyHint, tool.annotations.destructiveHint, tool.annotations.openWorldHint], [true, false, false], tool.name);
     assert.equal(tool.inputSchema.additionalProperties, false, `${tool.name} refuses unknown arguments`);

@@ -19,6 +19,7 @@ import ConditionGradeBadge from '../components/ConditionGradeBadge.vue';
 import ItemThumbnail from '../components/ItemThumbnail.vue';
 import ItemHistoryTimeline from '../components/ItemHistoryTimeline.vue';
 import ItemLoanDialog from '../components/ItemLoanDialog.vue';
+import ItemRelatedItems from '../components/ItemRelatedItems.vue';
 import RestoreItemDialog from '../components/RestoreItemDialog.vue';
 import RetireItemDialog from '../components/RetireItemDialog.vue';
 
@@ -529,6 +530,9 @@ onMounted(load);
             </ul>
           </template>
         </section>
+
+        <!-- Logical associations, separate from the physical Contents above; it reads them page by page. -->
+        <ItemRelatedItems :item="item" />
 
         <!-- Shown whenever audits exist, even after the container was emptied, so their history stays reachable. -->
         <section

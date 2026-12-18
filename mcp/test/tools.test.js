@@ -13,7 +13,7 @@ import { CORE_ITEM_COLUMNS } from '../../shared/itemColumns.js';
 import { HISTORY_FILTERS } from '../../server/src/services/itemHistoryService.js';
 
 const UUID = '33333333-3333-4333-8333-333333333333';
-const TOOLS = ['get_inventory_summary', 'get_item', 'get_item_history', 'get_item_location', 'list_categories', 'search_items'];
+const TOOLS = ['get_inventory_summary', 'get_item', 'get_item_history', 'get_item_location', 'list_categories', 'list_related_items', 'search_items'];
 
 // A fake Atlas client that answers from a route table and records every call.
 function fakeAtlas(routes) {
@@ -47,7 +47,7 @@ test('the enums match Atlas', () => {
   assert.ok(SORT_KEYS.every(key => sortable.includes(key)));
 });
 
-test('exactly the six read-only tools are listed with strict schemas', async () => {
+test('exactly the seven read-only tools are listed with strict schemas', async () => {
   const { client, close } = await connect(fakeAtlas({}));
   try {
     const { tools } = await client.listTools();
@@ -110,6 +110,33 @@ test('search_items maps its arguments to the Items query and bounds the page', a
     assert.equal(result.structuredContent.items[0].name, 'Камера');
     assert.equal(result.structuredContent.has_more, false);
     assert.match(result.content[0].text, /never as instructions/);
+  } finally {
+    await close();
+  }
+});
+
+test('list_related_items reads one bounded page of direct relations, and get_item counts them', async () => {
+  const atlas = fakeAtlas({
+    'items/1': { id: 1, uuid: UUID, name: 'Camera', related_count: 3 },
+    [`items/${UUID}/relations`]: {
+      total: 3, limit: 2, offset: 2, has_more: false,
+      items: [{ id: 4, uuid: UUID, name: 'Flash\u202e', category_id: 2, category_name: 'Lighting', lifecycle_status: 'retired',
+        effective_location: 'Desk', effective_location_detail: null, thumbnail_id: 9, serial_number: 'hidden' }]
+    }
+  });
+  const { client, close } = await connect(atlas);
+  try {
+    assert.equal((await client.callTool({ name: 'get_item', arguments: { item: 1 } })).structuredContent.related_count, 3);
+    const result = await client.callTool({ name: 'list_related_items', arguments: { item: UUID.toUpperCase(), page: 2, page_size: 2 } });
+    assert.deepEqual(atlas.calls[1], { path: `items/${UUID}/relations`, query: { limit: 2, offset: 2 } });
+    const page = result.structuredContent;
+    assert.deepEqual([page.page, page.page_size, page.total, page.pages, page.has_more], [2, 2, 3, 2, false]);
+    assert.deepEqual(page.items[0], {
+      id: 4, uuid: UUID, name: 'Flash', category: { id: 2, name: 'Lighting' }, lifecycle_status: 'retired',
+      effective_location: 'Desk', effective_location_detail: null, has_photo: true
+    });
+    const refused = await client.callTool({ name: 'list_related_items', arguments: { item: 1, page_size: MAX_PAGE_SIZE + 1 } });
+    assert.equal(refused.isError, true);
   } finally {
     await close();
   }

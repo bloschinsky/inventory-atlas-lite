@@ -159,6 +159,8 @@ has no entry or an entry names no route. "own" means the person's own account or
 | GET | `/api/items/bulk-replace/values/:type/:id` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Field and value lists; inventory data a viewer can already read. |
 | GET | `/api/items/:id` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Read only. |
 | GET | `/api/items/:id/history` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Read only. |
+| GET | `/api/items/:id/relations` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Read only; one page of [Related Items](related-items.md). |
+| GET | `/api/items/:id/relation-candidates` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Read only; items that could be related. |
 | GET | `/api/photos/:id` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Original photo bytes of the inventory. |
 | POST | `/api/items/labels` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | POST only carries the selection; reads label data. |
 | POST | `/api/items` | `items:write` | yes | — | `items:write` | Changes items or their photos. |
@@ -169,6 +171,8 @@ has no entry or an entry names no route. "own" means the person's own account or
 | PATCH | `/api/items/:id/lifecycle` | `items:write` | yes | — | `items:write` | Changes items or their photos. |
 | POST | `/api/items/:id/transfers` | `items:write` | yes | — | `items:write` | Changes items or their photos. |
 | POST | `/api/items/:id/transfers/:transferId/return` | `items:write` | yes | — | `items:write` | Changes items or their photos. |
+| POST | `/api/items/:id/relations` | `items:write` | yes | — | `items:write` | Adds Related Items; changes only the associations, never either item. |
+| DELETE | `/api/items/:id/relations/:relatedId` | `items:write` | yes | — | `items:write` | Removes one Related Items association, never either item. |
 | POST | `/api/items/bulk-replace/preview` | `items:write` | yes | — | `items:write` | A preview that exists only to prepare a write. |
 | POST | `/api/items/bulk-replace` | `items:write` | yes | — | `items:write` | Changes items or their photos. |
 | POST | `/api/items/bulk-parent/preview` | `items:write` | yes | — | `items:write` | A preview that exists only to prepare a write. |
