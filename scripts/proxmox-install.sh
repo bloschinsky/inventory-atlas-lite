@@ -19,7 +19,7 @@ Environment variables (defaults in brackets):
   STORAGE           Storage for the root disk [first active rootdir storage]
   TEMPLATE_STORAGE  Storage holding LXC templates [local, or first active one]
   BRIDGE            Network bridge [vmbr0]
-  DISK_GB           Root disk size in GiB [8]
+  DISK_GB           Root disk size in GiB [16]
   CORES             CPU cores [1]
   RAM_MB            Memory in MiB [2048]
   SWAP_MB           Swap in MiB [512]
@@ -113,7 +113,7 @@ CT_HOSTNAME=${CT_HOSTNAME:-inventory-atlas-lite}
 STORAGE=${STORAGE:-$(pick_storage rootdir local-lvm local-zfs local)}
 TEMPLATE_STORAGE=${TEMPLATE_STORAGE:-$(pick_storage vztmpl local)}
 BRIDGE=${BRIDGE:-vmbr0}
-DISK_GB=${DISK_GB:-8}
+DISK_GB=${DISK_GB:-16}
 CORES=${CORES:-1}
 RAM_MB=${RAM_MB:-2048}
 SWAP_MB=${SWAP_MB:-512}

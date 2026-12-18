@@ -1,6 +1,6 @@
 import { ref } from 'vue';
 import { api } from './api.js';
-import { UPDATE_STEPS } from '../../shared/updateSteps.js';
+import { UPDATE_FAILURE_REASONS, UPDATE_STEPS } from '../../shared/updateSteps.js';
 
 /*
   Shared state of the update panel in the About dialog, in the same style as theme.js and about.js.
@@ -22,6 +22,11 @@ export const step = ref(null);
 // Client clock times: when the update was started here, and since when the backend has not answered.
 export const startedAt = ref(null);
 export const unreachableSince = ref(null);
+/*
+  What the updater reported about a failure: its reason code, the step it failed in, and for a full
+  disk the space it needs and found. Null when no updater result explains the failure.
+*/
+export const failure = ref(null);
 
 const POLL_INTERVAL_MS = 3000;
 const UPDATE_TIMEOUT_MS = 20 * 60 * 1000;
@@ -53,6 +58,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 export async function checkForUpdates() {
   phase.value = 'checking';
   message.value = null;
+  failure.value = null;
   try {
     release.value = await api('/api/update/check');
     phase.value = release.value.updateAvailable ? 'available' : 'current';
@@ -73,6 +79,7 @@ export async function startUpdate() {
   startedAt.value = Date.now();
   unreachableSince.value = null;
   message.value = null;
+  failure.value = null;
   try {
     // The request carries no body: the release, the repository, and the command are fixed server-side.
     await api('/api/update/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
@@ -110,12 +117,14 @@ async function followUpdate() {
     if (status.state === 'success') return waitForNewVersion(status.toVersion || target);
     if (status.state === 'rolled_back') {
       phase.value = 'rolled_back';
+      failure.value = reportedFailure(status);
       message.value = translated('update.rolledBack', { version: status.fromVersion || target });
       return;
     }
     if (status.state === 'failed') {
       phase.value = 'failed';
-      message.value = translated('update.notCompleted');
+      failure.value = reportedFailure(status);
+      message.value = translated(failure.value.reason ? `update.reasons.${failure.value.reason}` : 'update.notCompleted');
       return;
     }
     // "idle" only means the updater has not written anything yet, so the loop keeps waiting.
@@ -123,6 +132,14 @@ async function followUpdate() {
   phase.value = 'failed';
   message.value = translated('update.tooLong');
 }
+
+const EXPLAINED_REASONS = new Set(UPDATE_FAILURE_REASONS.filter(reason => reason !== 'unknown'));
+const reportedFailure = status => ({
+  reason: EXPLAINED_REASONS.has(status.reason) ? status.reason : null,
+  step: STEPS.has(status.step) ? status.step : null,
+  requiredBytes: status.requiredBytes ?? null,
+  availableBytes: status.availableBytes ?? null
+});
 
 // The page is only reloaded once the backend answers again and reports the version that was installed.
 async function waitForNewVersion(version) {

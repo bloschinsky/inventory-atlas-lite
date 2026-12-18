@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.81.1",
+    "date": "2026-12-18",
+    "changes": [
+      "An update from About now checks the free disk space first and stops within seconds, before downloading anything, when the build and the database backup would not fit. About then says how much space the update needs and how much is available.",
+      "An update needs less disk space: the new version is built where it will run instead of being copied, the packages it downloads are not left behind, and old update backups are removed before the new one is written, so no more than five are ever kept. Leftovers of failed backups are removed too.",
+      "When an update fails, About explains why, such as too little disk space, a failed download, or a failed build, and names the step that failed. The default disk of a new Proxmox container is now 16 GiB."
+    ]
+  },
+  {
     "version": "0.81.0",
     "date": "2026-12-18",
     "changes": [

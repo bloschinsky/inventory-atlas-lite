@@ -56,7 +56,7 @@ bash proxmox-install.sh
 | Container type | Unprivileged LXC, no nesting, starts on boot |
 | Hostname | `inventory-atlas-lite` |
 | CPU / RAM / Swap | 1 core / 2048 MiB / 512 MiB |
-| Root disk | 8 GiB |
+| Root disk | 16 GiB |
 | Network | Bridge `vmbr0`, IPv4 via DHCP |
 | Port | `3000` |
 
@@ -123,7 +123,7 @@ checksum verification and prints a warning; do not use it for a production insta
 | `/opt/inventory-atlas-lite/app` | Application code, replaced on every update |
 | `/opt/inventory-atlas-lite/previous` | The code replaced by the last update, kept for rollback |
 | `/var/lib/inventory-atlas-lite` | SQLite database and photos, never replaced |
-| `/var/lib/inventory-atlas-lite/backups` | Pre-update database backups (the last 5 are kept) |
+| `/var/lib/inventory-atlas-lite/backups` | Pre-update database backups (at most the last 5 are kept) |
 | `/var/lib/inventory-atlas-lite/pre-restore-backups` | Safety copies written before a restore from **Data / Backup** (the last 10 are kept) |
 | `/var/lib/inventory-atlas-lite/pre-reset-backups` | Safety copies written before an inventory reset, never removed automatically |
 | `/var/lib/inventory-atlas-lite/cloud-backup-credentials.json` | Dropbox and Google Drive refresh tokens and app credentials for **Settings → Cloud Backup**, readable only by the service user |
@@ -245,18 +245,31 @@ command-line update, but that run is still driven by the previous release's scri
 `/usr/local/sbin/inventory-atlas-lite-update` once more afterwards, or re-run the installer, so the units are
 registered; until then **About** reports that this installation cannot update itself.
 
-The updater resolves and downloads the requested release first, so an unavailable or invalid version
-fails before the running installation is touched. It then writes a consistent SQLite backup to
-`/var/lib/inventory-atlas-lite/backups` with the installed application's local backup command
-(`server/src/cli/backup.js`, run as `inventory-atlas`; the HTTP download needs an administrator
-session, and the updater holds none), stops the service only for the final code swap, and restarts
-it. If the new version does not pass its `/api/health` check within the timeout, the previous code is
-restored and restarted automatically, together with the database backup it took before the update,
-because a failed release may already have migrated the schema. The data directory and the
-environment file are never replaced.
+The updater first checks that the disk has room for the update (see
+[Disk space for updates](#disk-space-for-updates)) and stops within seconds, before downloading
+anything and with nothing changed, when it does not. It then resolves and downloads the requested
+release, so an unavailable or invalid version fails before the running installation is touched, and
+builds it in a work directory next to the code (`/opt/inventory-atlas-lite/.update.*`) with an npm
+cache of its own that is removed with it. Right before the code swap it writes a consistent SQLite
+backup to `/var/lib/inventory-atlas-lite/backups` with the installed application's local backup
+command (`server/src/cli/backup.js`, run as `inventory-atlas`; the HTTP download needs an
+administrator session, and the updater holds none). The backup comes last on purpose: it then holds
+exactly the data the replaced code leaves behind. The updater stops the service only for the swap,
+which moves the built release into place without copying it, and restarts it. If the new version
+does not pass its `/api/health` check within the timeout, the previous code is restored and restarted
+automatically, together with the database backup it took before the update, because a failed release
+may already have migrated the schema. The data directory and the environment file are never
+replaced. Only one update runs at a time.
 
-The last 5 pre-update backups are kept. Older ones are removed; nothing else in the data directory is
-ever deleted.
+At most the last 5 pre-update backups are kept, including the new one: right before writing it, the
+updater removes the oldest ones beyond 4 and the leftovers of failed backups
+(`inventory-*.sqlite.partial*`). It only ever removes names it writes itself, and when
+`backups/` holds any other file it removes nothing there and says so in the journal. Nothing else in
+the data directory is ever deleted. A failed update keeps the existing backups.
+
+When an update fails, About names the step that failed and the reason (for example too little disk
+space, a failed download, a failed `npm ci` or build, or a failed backup); the full output stays in
+`journalctl -u inventory-atlas-lite-update`.
 
 The update installs dependencies and builds the client while the application keeps running, which
 needs well over a gigabyte of memory at its peak. Containers created before the default was raised to
@@ -269,6 +282,46 @@ pct set <CTID> -memory 2048
 
 An updater killed that way cannot report a final state. About treats its last state as interrupted
 once it is older than the updater's one-hour timeout, and a new update can then be started.
+
+### Disk space for updates
+
+Photos are stored in the database, so the database, its update backups, and the space an update
+needs all grow with use. At its peak an update needs room for:
+
+- the new release while it is built: about one and a half times the installed
+  `/opt/inventory-atlas-lite/app` (on an installation from 0.81 about 700 MB, so about 1 GB);
+- the pre-update backup: the size of `inventory.sqlite` plus its `-wal` file;
+- 256 MiB to spare.
+
+The updater measures these before it downloads anything. It counts as free what it removes itself
+before it needs the space: the previous release's code (`/opt/inventory-atlas-lite/previous`), work
+directories of interrupted updates, and the backups the rotation above removes. When the space is
+missing, About shows the space needed and available, and the journal says the same.
+
+Check the free space inside the container:
+
+```bash
+df -h / /var/lib/inventory-atlas-lite
+du -sh /opt/inventory-atlas-lite/* /var/lib/inventory-atlas-lite/*
+```
+
+Grow the container disk on the Proxmox host (the size is added, and the filesystem grows with it):
+
+```bash
+pct resize <CTID> rootfs +8G
+```
+
+Inside the container, `apt-get clean` and `npm cache clean --force` free the package caches; older
+updaters left the npm cache behind, current ones no longer do. Old backups in `backups/`,
+`pre-restore-backups/`, and `pre-reset-backups/` can be copied elsewhere and removed by hand.
+
+New containers get a 16 GiB disk by default (8 GiB before 0.81.1). A container keeps the OS (about
+1 GB), the code and the previous release's code (about 0.7 GB each), the database, up to 5 update
+backups and 10 pre-restore copies of it, and an update needs about 1 GB plus another copy of the
+database on top; with a 0.5 GB database, 8 GiB is already used up at an update's peak.
+
+The first update to 0.81.1 still runs the previous release's updater, which has no space check yet,
+so make sure the container has the space described above before it.
 
 ## Backups
 

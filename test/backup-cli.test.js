@@ -51,10 +51,13 @@ test('the local backup command fails without leaving a file when there is no inv
   const emptyDir = await mkdtemp(path.join(os.tmpdir(), 'inventory-backup-cli-empty-'));
   try {
     const target = path.join(emptyDir, 'out.sqlite');
+    // A journal SQLite left beside an earlier partial copy, as a full disk does, goes with the failure.
+    fs.writeFileSync(`${target}.partial-journal`, 'journal');
     const missing = backup(path.join(emptyDir, 'no-data-here'), target);
     assert.equal(missing.status, 1);
     assert.match(missing.stderr, /No inventory database/);
     assert.equal(fs.existsSync(target), false);
+    assert.equal(fs.existsSync(`${target}.partial-journal`), false);
     assert.equal(backup(emptyDir, '').status, 2, 'a target is required');
   } finally {
     await rm(emptyDir, { recursive: true, force: true });

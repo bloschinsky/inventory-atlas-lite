@@ -163,7 +163,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/bloschinsky/inventory-at
 
 The script prints the configuration for confirmation, installs the latest stable release after
 verifying its `SHA256SUMS`, and reports the URL of the running application. Defaults are 1 core,
-2048 MiB RAM, an 8 GiB disk, DHCP on `vmbr0`, and port `3000`.
+2048 MiB RAM, a 16 GiB disk, DHCP on `vmbr0`, and port `3000`.
 
 Then create the first administrator inside the container (`pct exec <CTID> -- /usr/local/sbin/inventory-atlas-auth init`)
 and enter the printed code in the browser.

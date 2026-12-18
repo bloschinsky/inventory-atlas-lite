@@ -10,8 +10,10 @@ Usage: inventory-atlas-lite-update [--version TAG|latest] [--branch NAME] [--hel
 Updates the application code in /opt/inventory-atlas-lite/app to the requested release.
 Defaults to the latest stable tagged release.
 
-Before the update it stores a consistent SQLite backup in
-/var/lib/inventory-atlas-lite/backups. The data directory and
+It first checks that the disk has room for the build and the backup, and stops
+before downloading anything when it does not. Before the swap it stores a
+consistent SQLite backup in /var/lib/inventory-atlas-lite/backups, keeping at most
+the newest 5. The data directory and
 /etc/inventory-atlas-lite.env are never replaced. If the new version fails its
 health check, the previous code and that backup are restored and restarted
 automatically.
@@ -47,6 +49,10 @@ fi
 # lib.sh in place until the swap below replaces it.
 command -v ial_update_status >/dev/null 2>&1 || ial_update_status() { :; }
 command -v ial_update_step >/dev/null 2>&1 || ial_update_step() { :; }
+command -v ial_check_update_space >/dev/null 2>&1 || ial_check_update_space() { :; }
+command -v ial_free_update_space >/dev/null 2>&1 || ial_free_update_space() { :; }
+command -v ial_out_of_space >/dev/null 2>&1 || ial_out_of_space() { return 1; }
+command -v ial_prune_backups >/dev/null 2>&1 || ial_prune_backups() { :; }
 
 ial_require_root
 [ -d "$IAL_APP_DIR" ] || ial_die "No installation found in $IAL_APP_DIR."
@@ -73,48 +79,71 @@ IAL_STATUS_TO=''
 # Set once a final state has been reported, so the exit trap does not overwrite it.
 STATUS_REPORTED=0
 
+# Only one update runs at a time: the work directories of interrupted updates are removed below,
+# and the status file belongs to the update that is running. A refused second run writes nothing.
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$IAL_APP_ROOT/.update-lock"
+  flock -n 9 || ial_die "Another update is already running."
+fi
+
 WORK=''
-STAGING=''
 cleanup() {
   local code=$?
+  if [ "$code" != 0 ] && [ "$STATUS_REPORTED" = 0 ] && [ -z "$IAL_STATUS_REASON" ] && ial_out_of_space; then
+    # Whatever the failed step was, it ran out of space. The pre-flight numbers do not describe that.
+    IAL_STATUS_REASON=disk_full
+    IAL_STATUS_REQUIRED=''
+    IAL_STATUS_AVAILABLE=''
+  fi
+  # The work directory holds the new code until the swap moves it into place.
   if [ -n "$WORK" ] && [ -d "$WORK" ]; then rm -rf "$WORK"; fi
-  if [ -n "$STAGING" ] && [ -d "$STAGING" ]; then rm -rf "$STAGING"; fi
   if [ "$code" != 0 ] && [ "$STATUS_REPORTED" = 0 ]; then
+    # The status keeps the step that failed, with the reason it stands for unless one was set.
     ial_update_status failed "The update did not complete"
   fi
 }
 trap cleanup EXIT
 trap 'ial_warn "Update failed at line $LINENO."' ERR
 
-ial_update_status preparing "Preparing the update"
+# The space check comes before the download, so a disk that is too small costs seconds, not a build.
+ial_update_status preparing "Preparing the update" checking_space
+if ! ial_check_update_space; then
+  IAL_STATUS_REASON=disk_full
+  ial_die "Not enough free disk space for the update: $(ial_mib "$IAL_STATUS_REQUIRED") needed, $(ial_mib "$IAL_STATUS_AVAILABLE") available. Nothing was changed. Free up space or grow the container disk."
+fi
 
 # The application's local backup command uses SQLite's online backup API, so the copy stays
 # consistent while the service keeps writing in WAL mode. It runs as the service account on the
 # installed code: the HTTP download needs an administrator's session, and the updater holds none.
+# The backup is taken last, right before the swap, so it holds exactly the data the replaced code
+# leaves behind. Old backups are pruned first, so at most IAL_KEEP_BACKUPS exist at any moment.
 backup_database() {
-  local target
+  local target output
   target="$IAL_BACKUP_DIR/inventory-$(date +%Y%m%d-%H%M%S).sqlite"
   ial_update_step backing_up_database
   install -d -o "$IAL_USER" -g "$IAL_USER" -m 0750 "$IAL_BACKUP_DIR"
-  if ! (cd "$IAL_APP_DIR" && runuser -u "$IAL_USER" -- env DATA_DIR="$IAL_DATA_DIR" \
-    timeout 300 /usr/local/bin/node server/src/cli/backup.js "$target"); then
-    rm -f "$target"
+  ial_prune_backups
+  if ! output=$(cd "$IAL_APP_DIR" && runuser -u "$IAL_USER" -- env DATA_DIR="$IAL_DATA_DIR" \
+    timeout 300 /usr/local/bin/node server/src/cli/backup.js "$target" 2>&1); then
+    printf '%s\n' "$output" >&2
+    rm -f "$target" "$target".partial*
+    if printf '%s' "$output" | grep -Eqi 'disk is full|no space left'; then
+      IAL_STATUS_REASON=disk_full
+      IAL_STATUS_REQUIRED=''
+      IAL_STATUS_AVAILABLE=''
+    fi
     ial_die "Could not create a pre-update backup. The installation was not changed."
   fi
   chown "$IAL_USER":"$IAL_USER" "$target"
   chmod 0640 "$target"
   BACKUP_PATH=$target
   ial_log "Pre-update backup written to $BACKUP_PATH"
-  # Older backups beyond the retention count are removed; nothing else in the data directory is touched.
-  # The backup names are generated above, so sorting the listing by time is safe here.
-  # shellcheck disable=SC2012
-  ls -1t "$IAL_BACKUP_DIR"/inventory-*.sqlite 2>/dev/null | tail -n +$((IAL_KEEP_BACKUPS + 1)) | while read -r old; do
-    ial_log "Removing old backup $(basename "$old")"
-    rm -f "$old"
-  done
 }
 
-WORK=$(mktemp -d)
+# The release is built where it will run: on the filesystem of the code, so the swap only renames it
+# and no second copy of it ever exists.
+ial_free_update_space
+WORK=$(mktemp -d "$IAL_APP_ROOT/.update.XXXXXX")
 ial_update_status downloading "Downloading the new version"
 if [ "$REF_KIND" = tag ] && [ "$REF" = latest ]; then
   ial_update_step resolving_release
@@ -137,8 +166,7 @@ ial_update_status preparing "Preparing version $NEW_VERSION"
 ial_build_app "$SOURCE"
 
 ial_update_step staging_code
-STAGING=$(mktemp -d "$IAL_APP_ROOT/.staging.XXXXXX")
-cp -a "$SOURCE/." "$STAGING/"
+STAGING=$SOURCE
 chown -R root:root "$STAGING"
 chmod -R u=rwX,go=rX "$STAGING"
 
@@ -151,7 +179,6 @@ ial_update_step stopping_service
 systemctl stop "$IAL_SERVICE"
 ial_update_step swapping_code
 ial_install_code "$STAGING"
-STAGING=''
 install -m 0644 "$IAL_APP_DIR/deploy/$IAL_SERVICE.service" "/etc/systemd/system/$IAL_SERVICE.service"
 install -m 0755 "$IAL_APP_DIR/scripts/lib.sh" "$IAL_APP_ROOT/lib.sh"
 install -m 0750 "$IAL_APP_DIR/scripts/update.sh" "$IAL_UPDATE_COMMAND"
@@ -166,6 +193,7 @@ systemctl start "$IAL_SERVICE"
 ial_update_status verifying "Verifying version $NEW_VERSION" checking_health
 if ! ial_wait_for_health "$HEALTH_URL" 120 "$NEW_VERSION"; then
   ial_warn "Version $NEW_VERSION failed its health check. Restoring $CURRENT_VERSION."
+  IAL_STATUS_REASON=health_check_failed
   ial_update_status installing "Restoring version $CURRENT_VERSION" rolling_back
   systemctl stop "$IAL_SERVICE" || true
   if ial_rollback_code; then
@@ -178,14 +206,16 @@ if ! ial_wait_for_health "$HEALTH_URL" 120 "$NEW_VERSION"; then
     systemctl start "$IAL_SERVICE"
     if ial_wait_for_health "$HEALTH_URL" 120 "$CURRENT_VERSION"; then
       IAL_STATUS_TO=$CURRENT_VERSION
-      ial_update_status rolled_back "Update failed; version $CURRENT_VERSION was restored"
+      ial_update_status rolled_back "Update failed; version $CURRENT_VERSION was restored" checking_health
       STATUS_REPORTED=1
       ial_die "Update to $NEW_VERSION failed; $CURRENT_VERSION was restored. Backup: $BACKUP_PATH"
     fi
+    IAL_STATUS_REASON=rollback_failed
     ial_update_status failed "Update failed and the restored version is not healthy"
     STATUS_REPORTED=1
     ial_die "Update to $NEW_VERSION failed and the restored code is not healthy. Backup: $BACKUP_PATH"
   fi
+  IAL_STATUS_REASON=rollback_failed
   ial_update_status failed "Update failed and no previous version was available"
   STATUS_REPORTED=1
   ial_die "Update to $NEW_VERSION failed and no previous code was available. Backup: $BACKUP_PATH"

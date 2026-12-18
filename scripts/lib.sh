@@ -139,6 +139,8 @@ ial_fetch_source() {
   ial_update_step unpacking
   mkdir -p "$work/source"
   tar -xzf "$archive" -C "$work/source" --strip-components=1     || ial_die "Could not extract the downloaded archive."
+  # Only the extracted tree is built; the archive would just take up space next to it.
+  rm -f "$archive" "$sums"
   [ -f "$work/source/package.json" ] || ial_die "The downloaded archive does not look like Inventory Atlas Lite."
   printf '%s' "$work/source"
 }
@@ -154,20 +156,59 @@ ial_resolve_template() { # debian major version, dpkg architecture
 # The updater is the only writer of the status file; the application only ever reads it, so the
 # About dialog can follow an update that outlives the request which started it.
 
+# Kept when the downloaded release's copy of this file is sourced over the installed one mid-update.
 IAL_STATUS_FROM=${IAL_STATUS_FROM:-}
 IAL_STATUS_TO=${IAL_STATUS_TO:-}
 IAL_STATUS_STARTED=${IAL_STATUS_STARTED:-}
+IAL_STATUS_STEP=${IAL_STATUS_STEP:-}
+# A reason code from UPDATE_FAILURE_REASONS in shared/updateSteps.js, and for disk_full the space
+# the update needs and the space it found, in bytes.
+IAL_STATUS_REASON=${IAL_STATUS_REASON:-}
+IAL_STATUS_REQUIRED=${IAL_STATUS_REQUIRED:-}
+IAL_STATUS_AVAILABLE=${IAL_STATUS_AVAILABLE:-}
 
 ial_json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+ial_json_number() { case $1 in ''|*[!0-9]*) printf null ;; *) printf '%s' "$1" ;; esac; }
+
+# The reason a failure in a step stands for when the failure itself names none.
+ial_failure_reason() { # step
+  case $1 in
+    checking_space) echo disk_full ;;
+    resolving_release|downloading_archive|unpacking) echo download_failed ;;
+    verifying_checksum) echo checksum_failed ;;
+    installing_dependencies) echo npm_ci_failed ;;
+    building_client|pruning_dependencies) echo build_failed ;;
+    staging_code) echo staging_failed ;;
+    backing_up_database) echo backup_failed ;;
+    stopping_service|swapping_code|reloading_units|starting_service) echo install_failed ;;
+    checking_health) echo health_check_failed ;;
+    rolling_back) echo rollback_failed ;;
+    *) echo unknown ;;
+  esac
+}
 
 ial_update_status() { # state [message] [step]
-  local tmp
+  local tmp required='' available=''
   IAL_STATUS_STATE=$1
   IAL_STATUS_MESSAGE=${2:-}
+  case $1 in
+    failed|rolled_back)
+      # A final failure keeps the step it happened in, also when the caller names none, and always
+      # carries a reason.
+      [ -z "${3:-}" ] || IAL_STATUS_STEP=$3
+      [ -n "$IAL_STATUS_REASON" ] || IAL_STATUS_REASON=$(ial_failure_reason "$IAL_STATUS_STEP")
+      ;;
+    *) IAL_STATUS_STEP=${3:-} ;;
+  esac
+  if [ "$IAL_STATUS_REASON" = disk_full ]; then
+    required=$IAL_STATUS_REQUIRED
+    available=$IAL_STATUS_AVAILABLE
+  fi
   [ -d "$IAL_DATA_DIR" ] || return 0
   tmp=$(mktemp "$IAL_DATA_DIR/.update-status.XXXXXX") || return 0
-  printf '{"state":"%s","step":"%s","fromVersion":"%s","toVersion":"%s","startedAt":"%s","message":"%s"}\n' \
-    "$(ial_json_escape "$1")" "$(ial_json_escape "${3:-}")" "$(ial_json_escape "$IAL_STATUS_FROM")" \
+  printf '{"state":"%s","step":"%s","reason":"%s","requiredBytes":%s,"availableBytes":%s,"fromVersion":"%s","toVersion":"%s","startedAt":"%s","message":"%s"}\n' \
+    "$(ial_json_escape "$1")" "$(ial_json_escape "$IAL_STATUS_STEP")" "$(ial_json_escape "$IAL_STATUS_REASON")" \
+    "$(ial_json_number "$required")" "$(ial_json_number "$available")" "$(ial_json_escape "$IAL_STATUS_FROM")" \
     "$(ial_json_escape "$IAL_STATUS_TO")" "$(ial_json_escape "$IAL_STATUS_STARTED")" \
     "$(ial_json_escape "$IAL_STATUS_MESSAGE")" >"$tmp"
   chmod 0644 "$tmp"
@@ -185,23 +226,142 @@ ial_app_version() { # source directory
   grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' "$1/package.json" | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/'
 }
 
+# --- disk space of an update -------------------------------------------------
+# An update builds the new release in a work directory next to the code (IAL_APP_ROOT/.update.*),
+# which then becomes the new code, and backs the database up last. Its peak is the work copy plus
+# that backup, so both are estimated before anything is downloaded.
+
+# What stays free on top of the estimate, for the service's own writes during the update.
+IAL_SPACE_MARGIN=$((256 * 1024 * 1024))
+# Below this much free space, a failed step is reported as disk_full.
+IAL_SPACE_LOW=$((64 * 1024 * 1024))
+# The only names the updater ever writes to IAL_BACKUP_DIR: a backup, and the remnants of a failed one.
+IAL_BACKUP_NAME='inventory-[0-9]{8}-[0-9]{6}\.sqlite'
+
+ial_size() { # paths; bytes in total, missing paths count as zero
+  [ $# -gt 0 ] || { echo 0; return; }
+  du -sb "$@" 2>/dev/null | awk '{ total += $1 } END { print total + 0 }'
+}
+ial_free() { # path; bytes available to root on its filesystem
+  df -B1 --output=avail "$1" 2>/dev/null | tail -n 1 | tr -d ' '
+}
+ial_mib() { echo "$(( ($1 + 1048575) / 1048576 )) MiB"; }
+
+# Prints what the next backup may remove: the remnants of failed backups, and the oldest backups
+# beyond IAL_KEEP_BACKUPS - 1, so that the new one never brings the count above the limit and the
+# newest existing one always stays. Fails without printing anything when the directory holds a
+# name the updater did not write, because then nothing in it may be deleted.
+ial_backups_to_prune() {
+  local names
+  [ -d "$IAL_BACKUP_DIR" ] || return 0
+  names=$(ls -A "$IAL_BACKUP_DIR")
+  [ -n "$names" ] || return 0
+  if printf '%s\n' "$names" | grep -Evq "^$IAL_BACKUP_NAME(\.partial(-journal|-wal|-shm)?)?$"; then
+    return 1
+  fi
+  {
+    printf '%s\n' "$names" | grep -E "^$IAL_BACKUP_NAME\.partial" || true
+    # The names carry their creation time, so the reverse name order is newest first.
+    printf '%s\n' "$names" | grep -E "^$IAL_BACKUP_NAME$" | sort -r | tail -n +"$IAL_KEEP_BACKUPS" || true
+  } | sed "s|^|$IAL_BACKUP_DIR/|"
+}
+
+ial_prune_backups() {
+  local old
+  if ! old=$(ial_backups_to_prune); then
+    ial_warn "$IAL_BACKUP_DIR holds files the updater did not create, so no old backup was removed."
+    return 0
+  fi
+  for old in $old; do
+    ial_log "Removing $(basename "$old") from $IAL_BACKUP_DIR"
+    rm -f "$old"
+  done
+}
+
+# The previous code and the work directories of interrupted updates are removed before the build,
+# so the estimate counts them as free.
+ial_reclaimable_code() {
+  local path
+  for path in "$IAL_APP_ROOT/previous" "$IAL_APP_ROOT"/.update.* "$IAL_APP_ROOT"/.staging.*; do
+    [ -e "$path" ] && printf '%s\n' "$path"
+  done
+  return 0
+}
+
+ial_space_fits() { # required-bytes available-bytes
+  IAL_STATUS_REQUIRED=$(( $1 + IAL_SPACE_MARGIN ))
+  IAL_STATUS_AVAILABLE=$2
+  [ "$IAL_STATUS_AVAILABLE" -ge "$IAL_STATUS_REQUIRED" ]
+}
+
+# Succeeds when the update has room at both of its peaks: the build, and the backup next to the
+# built release. On failure IAL_STATUS_REQUIRED and IAL_STATUS_AVAILABLE describe the peak that
+# does not fit. Nothing is changed either way.
+ial_check_update_space() {
+  local build backup code_free data_free reclaim_code reclaim_backups prune
+  # The installed code is measured, so the estimate grows with the dependencies. The work copy holds
+  # the development dependencies, the npm cache, and the archive on top of it until the build is
+  # pruned: about half as much again.
+  build=$(( $(ial_size "$IAL_APP_DIR") * 3 / 2 ))
+  backup=$(ial_size "$IAL_DATA_DIR/inventory.sqlite" "$IAL_DATA_DIR/inventory.sqlite-wal")
+  # shellcheck disable=SC2046 # the paths are generated names without spaces
+  reclaim_code=$(ial_size $(ial_reclaimable_code))
+  prune=$(ial_backups_to_prune) || prune=''
+  # shellcheck disable=SC2086
+  reclaim_backups=$(ial_size $prune)
+  code_free=$(( $(ial_free "$IAL_APP_ROOT") + reclaim_code ))
+  data_free=$(( $(ial_free "$IAL_DATA_DIR") + reclaim_backups ))
+  if [ "$(stat -c %d "$IAL_APP_ROOT")" = "$(stat -c %d "$IAL_DATA_DIR")" ]; then
+    ial_space_fits "$build" "$code_free" && ial_space_fits $((build + backup)) $((code_free + reclaim_backups))
+  else
+    ial_space_fits "$build" "$code_free" && ial_space_fits "$backup" "$data_free"
+  fi
+}
+
+ial_free_update_space() {
+  local path
+  for path in $(ial_reclaimable_code); do
+    ial_log "Removing $path"
+    rm -rf "$path"
+  done
+}
+
+# True when the code or the data filesystem is (nearly) full, which is what a failed step most
+# likely ran into. Measured before the failed work copy is removed and frees the space again.
+ial_out_of_space() {
+  local path free
+  for path in "$IAL_APP_ROOT" "$IAL_DATA_DIR"; do
+    free=$(ial_free "$path")
+    case $free in ''|*[!0-9]*) continue ;; esac
+    [ "$free" -lt "$IAL_SPACE_LOW" ] && return 0
+  done
+  return 1
+}
+
 # --- build and code placement ----------------------------------------------
 
 ial_build_app() { # source directory
+  local cache
+  # A cache of its own next to the source, removed with it, so a build never leaves the downloaded
+  # packages behind in root's npm cache.
+  cache="$(dirname "$1")/npm-cache"
   ial_log "Installing dependencies from the committed lockfile"
   ial_update_step installing_dependencies
   # onnxruntime-node downloads the CUDA and TensorRT execution providers on linux/x64 unless it is
   # told not to, and unpacking them is what the OOM killer stops in a default 1 GiB container. The
   # application only ever creates CPU sessions. The release also carries .npmrc for the same reason,
   # because an older installed updater runs this step from its own copy of this file.
-  ( cd "$1" && ONNXRUNTIME_NODE_INSTALL=skip npm ci --no-audit --no-fund ) || ial_die "npm ci failed."
+  ( cd "$1" && export npm_config_cache="$cache" && ONNXRUNTIME_NODE_INSTALL=skip npm ci --no-audit --no-fund ) \
+    || ial_die "npm ci failed."
+  rm -rf "$cache"
   ial_log "Building the production client"
   ial_update_step building_client
   ( cd "$1" && npm run build ) || ial_die "The production build failed."
   ial_log "Removing development-only dependencies"
   ial_update_step pruning_dependencies
-  ( cd "$1" && npm prune --omit=dev --no-audit --no-fund ) || ial_warn "Could not prune development dependencies."
-  rm -rf "$1/.git" "$1/test" "$1/test-results"
+  ( cd "$1" && export npm_config_cache="$cache" && npm prune --omit=dev --no-audit --no-fund ) \
+    || ial_warn "Could not prune development dependencies."
+  rm -rf "$cache" "$1/.git" "$1/test" "$1/test-results"
 }
 
 # Moves the staged code into place, keeping the replaced code for rollback.

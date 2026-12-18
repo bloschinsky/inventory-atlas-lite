@@ -70,6 +70,23 @@
     "failed": "Update failed.",
     "rolledBack": "Inventory Atlas Lite was restored to version {version}. Your database was preserved.",
     "notCompleted": "The update did not complete. The installation was left as it was; the details are in the system log.",
+    "reasons": {
+      "disk_full": "There is not enough free disk space for the update. The installation was left as it was. Free up space or grow the container disk, then try again.",
+      "download_failed": "The new version could not be downloaded. The installation was left as it was. Check the container's internet connection and try again.",
+      "checksum_failed": "The downloaded release did not match its published checksum and was discarded. The installation was left as it was.",
+      "npm_ci_failed": "Installing the dependencies of the new version failed. The installation was left as it was.",
+      "build_failed": "Building the new version failed. The installation was left as it was.",
+      "staging_failed": "The new version could not be prepared for installation. The installation was left as it was.",
+      "backup_failed": "The database backup taken before the update could not be created, so nothing was installed. The installation was left as it was.",
+      "install_failed": "The update stopped while installing the new version. Check that the application is running before you try again.",
+      "health_check_failed": "The new version did not pass its health check.",
+      "rollback_failed": "The new version did not start, and the previous version could not be restored automatically. Check the installation from the container shell.",
+      "interrupted": "The update was interrupted before it finished, for example because the container ran out of memory or was restarted.",
+      "not_started": "The update service did not start."
+    },
+    "space": "The update needs {required} of free disk space; {available} is available.",
+    "failedStep": "Failed step: {step}",
+    "journal": "The details are in the system journal: {command}",
     "tooLong": "The update is taking longer than expected. Check the installation before starting another one.",
     "versionNotReported": "The update finished, but the application did not report the new version. Reload the page to check it.",
     "phases": {
@@ -89,6 +106,9 @@
       "waiting": "Waiting for the application to come back"
     },
     "steps": {
+      "checking_space": {
+        "label": "Checking the free disk space"
+      },
       "resolving_release": {
         "label": "Asking GitHub for the latest release"
       },

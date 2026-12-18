@@ -63,6 +63,8 @@ export class UpdateService {
       this.#requested = null;
       return {
         state: 'failed',
+        step: null,
+        reason: 'not_started',
         fromVersion: requested.fromVersion,
         toVersion: requested.toVersion,
         startedAt: requested.startedAt,
@@ -72,6 +74,8 @@ export class UpdateService {
     }
     return {
       state: 'preparing',
+      step: null,
+      reason: null,
       fromVersion: requested.fromVersion,
       toVersion: requested.toVersion,
       startedAt: requested.startedAt,
@@ -119,11 +123,12 @@ export class UpdateService {
     An updater that is killed outright - by the OOM killer, or with the container it runs in - never
     writes a final state, and its last running state would otherwise block every later update. Once
     that state is older than the unit's own start timeout, nothing can still be running behind it.
+    The step it last reported is kept: that is where it was stopped.
   */
   #withoutStaleState(reported) {
     const age = this.now() - Date.parse(reported.reportedAt ?? '');
     if (!ACTIVE_UPDATE_STATES.has(reported.state) || !(age > this.staleAfterMs)) return reported;
-    return { ...reported, state: 'failed', step: null, message: 'The update was interrupted before it finished.' };
+    return { ...reported, state: 'failed', reason: 'interrupted', message: 'The update was interrupted before it finished.' };
   }
 
   // The updater has taken over once the status file has been written since the request was made.

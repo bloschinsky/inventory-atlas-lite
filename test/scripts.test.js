@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { UPDATE_STEP_IDS } from '../shared/updateSteps.js';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { UPDATE_FAILURE_REASONS, UPDATE_STEP_IDS } from '../shared/updateSteps.js';
 
 // The deployment scripts only ever run on Linux, but their validation and code-swap logic is
 // plain POSIX shell, so it is exercised here with whatever bash is available (Git Bash on Windows).
@@ -155,7 +157,7 @@ test('the updater reports progress and rolls the database back with the code', {
   // The About dialog parses this file, so it has to be valid JSON with the documented fields.
   const status = JSON.parse(/status=(.*)/.exec(result.stdout)[1]);
   assert.deepEqual(status, {
-    state: 'installing', step: '', fromVersion: '0.9.0', toVersion: '0.10.0',
+    state: 'installing', step: '', reason: '', requiredBytes: null, availableBytes: null, fromVersion: '0.9.0', toVersion: '0.10.0',
     startedAt: '2026-09-19T15:00:00Z', message: 'Installing "version" 0.10.0'
   });
   assert.match(result.stdout, /before-state=0/);
@@ -216,6 +218,16 @@ test('the updater takes its build steps from the release it installs', () => {
   const build = updater.indexOf('ial_build_app "$SOURCE"');
   assert.ok(fetched > 0 && resourced > 0 && build > 0, 'the updater no longer has the expected steps');
   assert.ok(fetched < resourced && resourced < build, 'the release helpers must load before the build');
+
+  // The space check runs before anything is downloaded, and the release is built on the code's own
+  // filesystem and moved into place, so no second full copy of it exists.
+  assert.ok(updater.indexOf('ial_check_update_space') < fetched);
+  assert.match(updater, /^WORK=\$\(mktemp -d "\$IAL_APP_ROOT\/\.update\.XXXXXX"\)$/m);
+  assert.match(updater, /^STAGING=\$SOURCE$/m);
+  assert.doesNotMatch(updater, /cp -a/);
+  // The rotation runs before the backup command, which itself runs last before the swap.
+  const backup = updater.slice(updater.indexOf('backup_database() {'));
+  assert.ok(backup.indexOf('ial_prune_backups') < backup.indexOf('cli/backup.js'));
 });
 
 test('documented raw URLs point at a branch that exists', () => {
@@ -261,6 +273,170 @@ test('every step the updater reports is one the About dialog knows', () => {
   assert.ok(reported.length >= UPDATE_STEP_IDS.size, `only ${reported.length} step reports were found`);
   assert.deepEqual(reported.filter(step => !UPDATE_STEP_IDS.has(step)), []);
   assert.deepEqual([...UPDATE_STEP_IDS].filter(step => !reported.includes(step)), [], 'a listed step is never reported');
+});
+
+test('a failed update keeps its step and a reason code in the status file', { skip: !bashAvailable }, () => {
+  const result = sourced(`
+    root=$(mktemp -d)
+    IAL_DATA_DIR="$root"
+    IAL_STATUS_FILE="$root/update-status.json"
+    ial_update_status preparing 'Preparing version 0.10.0'
+    ial_update_step installing_dependencies
+    # The exit trap reports the failure without naming a step, as an older updater does too.
+    ial_update_status failed 'The update did not complete'
+    echo "npm=$(cat "$IAL_STATUS_FILE")"
+    IAL_STATUS_REASON=''
+    ial_update_step checking_space
+    IAL_STATUS_REASON=disk_full IAL_STATUS_REQUIRED=2147483648 IAL_STATUS_AVAILABLE=1073741824
+    ial_update_status failed 'The update did not complete'
+    echo "disk=$(cat "$IAL_STATUS_FILE")"
+    IAL_STATUS_REASON=backup_failed
+    ial_update_status failed 'The update did not complete' backing_up_database
+    echo "backup=$(cat "$IAL_STATUS_FILE")"
+  `);
+  assert.equal(result.status, 0, result.stderr);
+  const read = name => JSON.parse(new RegExp(`${name}=(.*)`).exec(result.stdout)[1]);
+  assert.deepEqual(
+    { step: read('npm').step, reason: read('npm').reason, requiredBytes: read('npm').requiredBytes },
+    { step: 'installing_dependencies', reason: 'npm_ci_failed', requiredBytes: null }
+  );
+  assert.deepEqual(
+    { step: read('disk').step, reason: read('disk').reason, requiredBytes: read('disk').requiredBytes, availableBytes: read('disk').availableBytes },
+    { step: 'checking_space', reason: 'disk_full', requiredBytes: 2147483648, availableBytes: 1073741824 }
+  );
+  // The space is reported only for a full disk.
+  assert.deepEqual(
+    { step: read('backup').step, reason: read('backup').reason, requiredBytes: read('backup').requiredBytes },
+    { step: 'backing_up_database', reason: 'backup_failed', requiredBytes: null }
+  );
+});
+
+test('every step a failure can happen in has a reason the About dialog explains', { skip: !bashAvailable }, () => {
+  const steps = [...UPDATE_STEP_IDS];
+  const result = sourced(steps.map(step => `ial_failure_reason ${step}`).join('\n'));
+  assert.equal(result.status, 0, result.stderr);
+  const reasons = result.stdout.trim().split('\n');
+  assert.equal(reasons.length, steps.length);
+  assert.deepEqual(reasons.filter(reason => !UPDATE_FAILURE_REASONS.includes(reason) || reason === 'unknown'), []);
+  // Reasons set explicitly by the scripts are known too.
+  const scripts = ['scripts/lib.sh', 'scripts/update.sh'].map(file => readFileSync(file, 'utf8')).join('\n');
+  const explicit = [...scripts.matchAll(/IAL_STATUS_REASON=([a-z_]+)/g)].map(match => match[1]);
+  assert.ok(explicit.includes('disk_full') && explicit.includes('health_check_failed') && explicit.includes('rollback_failed'));
+  assert.deepEqual(explicit.filter(reason => !UPDATE_FAILURE_REASONS.includes(reason)), []);
+  const english = JSON.parse(readFileSync('client/src/i18n/locales/en.json', 'utf8'));
+  assert.deepEqual(UPDATE_FAILURE_REASONS.filter(reason => reason !== 'unknown' && !english.update.reasons[reason]), []);
+});
+
+test('backup rotation keeps the newest backups and touches only the updater\'s own files', { skip: !bashAvailable }, () => {
+  const prune = setup => sourced(`
+    IAL_BACKUP_DIR=$(mktemp -d)
+    IAL_KEEP_BACKUPS=5
+    cd "$IAL_BACKUP_DIR"
+    ${setup}
+    ial_prune_backups 2>/dev/null
+    ls -1 | tr '\\n' ' '
+  `);
+  const backups = ['20261201-120000', '20261204-120000', '20261208-120000', '20261210-120000', '20261215-120000', '20261218-131400']
+    .map(time => `inventory-${time}.sqlite`);
+  const remnants = ['inventory-20261204-130000.sqlite.partial-journal', 'inventory-20261218-131400.sqlite.partial',
+    'inventory-20261218-131400.sqlite.partial-wal', 'inventory-20261218-131400.sqlite.partial-shm'];
+
+  // Six backups and the remnants of failed ones: before a new backup, only the newest four remain.
+  const rotated = prune(`touch ${[...backups, ...remnants].join(' ')}`);
+  assert.equal(rotated.status, 0, rotated.stderr);
+  assert.deepEqual(rotated.stdout.trim().split(' '), backups.slice(2));
+
+  // Fewer backups than the limit allows are all kept; an empty or missing directory is fine.
+  assert.deepEqual(prune(`touch ${backups.slice(0, 3).join(' ')}`).stdout.trim().split(' '), backups.slice(0, 3));
+  assert.equal(prune('').stdout.trim(), '');
+
+  // A name the updater did not write stops every deletion, remnants included.
+  const foreign = prune(`touch ${[...backups, ...remnants, 'notes.txt'].join(' ')}`);
+  assert.equal(foreign.status, 0, foreign.stderr);
+  assert.equal(foreign.stdout.trim().split(' ').length, backups.length + remnants.length + 1);
+});
+
+test('the space check counts the build, the backup, and what the update may free', { skip: !bashAvailable }, () => {
+  // Sizes are apparent sizes of sparse files, and the free space is stubbed: MiB values keep it readable.
+  const check = ({ free, app, database, previous = 0, backups = [] }) => sourced(`
+    root=$(mktemp -d)
+    IAL_APP_ROOT="$root/opt"; IAL_APP_DIR="$IAL_APP_ROOT/app"; IAL_DATA_DIR="$root/var"; IAL_BACKUP_DIR="$IAL_DATA_DIR/backups"
+    IAL_KEEP_BACKUPS=3
+    IAL_SPACE_MARGIN=$((100 * 1048576))
+    mkdir -p "$IAL_APP_DIR" "$IAL_BACKUP_DIR"
+    truncate -s ${app}M "$IAL_APP_DIR/code"
+    truncate -s ${database}M "$IAL_DATA_DIR/inventory.sqlite"
+    if [ ${previous} -gt 0 ]; then mkdir "$IAL_APP_ROOT/previous"; truncate -s ${previous}M "$IAL_APP_ROOT/previous/code"; fi
+    for name in ${backups.join(' ')}; do truncate -s ${database}M "$IAL_BACKUP_DIR/inventory-$name.sqlite"; done
+    ial_free() { echo $((${free} * 1048576)); }
+    if ial_check_update_space; then echo fits; else echo refused; fi
+    echo "required=$((IAL_STATUS_REQUIRED / 1048576)) available=$((IAL_STATUS_AVAILABLE / 1048576))"
+    ls -A "$IAL_APP_ROOT" "$IAL_BACKUP_DIR" | tr '\\n' ' '
+  `);
+  // 700 MiB of code builds into 1050 MiB, plus a 600 MiB backup and the 100 MiB margin.
+  const tight = check({ free: 1700, app: 700, database: 600 });
+  assert.equal(tight.status, 0, tight.stderr);
+  assert.match(tight.stdout, /^refused$/m);
+  assert.match(tight.stdout, /required=1750 available=1700/);
+  assert.match(check({ free: 1750, app: 700, database: 600 }).stdout, /^fits$/m);
+
+  // The previous code and the backups rotation will remove count as free, and nothing is deleted.
+  const reclaimed = check({ free: 1000, app: 700, database: 600, previous: 700, backups: ['20261201-120000', '20261202-120000', '20261203-120000'] });
+  assert.match(reclaimed.stdout, /^fits$/m);
+  assert.match(reclaimed.stdout, /required=1750 available=2300/);
+  assert.match(reclaimed.stdout, /previous/);
+  assert.match(reclaimed.stdout, /inventory-20261201-120000\.sqlite/);
+
+  // The build itself must fit before rotation frees anything.
+  const build = check({ free: 1000, app: 700, database: 600, backups: ['20261201-120000', '20261202-120000', '20261203-120000'] });
+  assert.match(build.stdout, /^refused$/m);
+  assert.match(build.stdout, /required=1150 available=1000/);
+});
+
+test('an update without the space it needs stops before the download and changes nothing', { skip: !bashAvailable }, () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'ial-update-space-')).replace(/\\/g, '/');
+  try {
+    // A library that points the updater at a scratch installation, with root, the free space, and
+    // every network or system command stubbed so that reaching one would show.
+    writeFileSync(path.join(root, 'lib.sh'), `
+. "${process.cwd().replace(/\\/g, '/')}/scripts/lib.sh"
+IAL_APP_ROOT="${root}/opt"; IAL_APP_DIR="$IAL_APP_ROOT/app"; IAL_DATA_DIR="${root}/var"
+IAL_BACKUP_DIR="$IAL_DATA_DIR/backups"; IAL_STATUS_FILE="$IAL_DATA_DIR/update-status.json"; IAL_ENV_FILE="${root}/env"
+ial_require_root() { :; }
+ial_free() { echo 1048576; }
+curl() { echo reached-the-network >&2; return 1; }
+systemctl() { echo reached-systemd >&2; return 1; }
+`);
+    const result = bash(`
+      root='${root}'
+      mkdir -p "$root/opt/app" "$root/opt/previous" "$root/var/backups"
+      printf '{"version": "0.9.0"}' >"$root/opt/app/package.json"
+      truncate -s 20M "$root/opt/app/code"
+      echo data >"$root/var/inventory.sqlite"
+      touch "$root/var/backups/inventory-20261201-120000.sqlite" "$root/var/backups/inventory-20261201-120000.sqlite.partial-wal"
+      echo PORT=3000 >"$root/env"
+      before=$(cd "$root" && find . | sort | grep -v -e update-status -e update-lock)
+      start=$(date +%s)
+      IAL_LIB="$root/lib.sh" bash scripts/update.sh --version v0.10.0; echo "exit=$?"
+      echo "seconds=$(( $(date +%s) - start ))"
+      after=$(cd "$root" && find . | sort | grep -v -e update-status -e update-lock)
+      [ "$before" = "$after" ] && echo unchanged
+      echo "status=$(cat "$root/var/update-status.json")"
+    `);
+    assert.match(result.stdout, /exit=1/);
+    assert.match(result.stderr, /Not enough free disk space for the update: \d+ MiB needed, 1 MiB available/);
+    assert.doesNotMatch(result.stderr, /reached-/);
+    assert.match(result.stdout, /^unchanged$/m, 'the refused update changed the installation');
+    assert.ok(Number(/seconds=(\d+)/.exec(result.stdout)[1]) < 10);
+    const status = JSON.parse(/status=(.*)/.exec(result.stdout)[1]);
+    assert.equal(status.state, 'failed');
+    assert.equal(status.step, 'checking_space');
+    assert.equal(status.reason, 'disk_full');
+    assert.equal(status.availableBytes, 1048576);
+    assert.ok(status.requiredBytes > 30 * 1048576, `required ${status.requiredBytes}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('the Node.js install location is always on PATH', { skip: !bashAvailable }, () => {
