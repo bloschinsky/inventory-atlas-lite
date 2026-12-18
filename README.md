@@ -264,8 +264,8 @@ restore, reset, updates, and account or token changes ask for the password again
 ## Optional read-only MCP adapter
 
 `mcp/` is a separate, optional service that lets a local Model Context Protocol client read the
-inventory through six read-only tools (search items, item details, categories and fields, item
-history, the Dashboard summary, and an item's current location). It speaks MCP over Streamable HTTP
+inventory through seven read-only tools (search items, item details, categories and fields, item
+history, related items, the Dashboard summary, and an item's current location). It speaks MCP over Streamable HTTP
 and reaches Atlas only through the REST API with a dedicated **Read-only** API token; it never opens
 the SQLite files, and Atlas runs exactly as before without it.
 

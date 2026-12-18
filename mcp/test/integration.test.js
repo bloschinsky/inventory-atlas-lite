@@ -10,7 +10,7 @@ import { freePort, json, REPO_DIR, startMcp, waitFor } from './helpers.js';
 
 /*
   The adapter against a real, locally started Atlas server with a synthetic inventory and a scoped
-  inventory:read token, over the official MCP client and Streamable HTTP: discovery, all six tools,
+  inventory:read token, over the official MCP client and Streamable HTTP: discovery, all seven tools,
   repeated and cancelled requests, refused writes, a revoked and a wrong token, an Atlas restart,
   the Host and Origin checks, and logs free of the token and of inventory text.
 */
@@ -53,6 +53,8 @@ async function seed() {
   const hostile = await request('/api/items', json('POST', { name: HOSTILE, category_id: category.id, description: `${HOSTILE}\n`.repeat(200) }));
   const old = await request('/api/items', json('POST', { name: 'Old flash', category_id: category.id, location: 'Attic' }));
   await request(`/api/items/${old.id}/lifecycle`, json('PATCH', { status: 'retired', reason: 'sold' }));
+  // Related Items: the camera and the retired flash that fits it, and the camera and the tripod.
+  await request(`/api/items/${camera.id}/relations`, json('POST', { item_ids: [old.uuid, tripod.uuid] }));
   return { category, bag, pouch, camera, tripod, hostile, old };
 }
 
@@ -92,7 +94,7 @@ test('every tool answers over Streamable HTTP with a read-only token', async () 
       assert.ok(transport.sessionId, 'the session has an id');
       assert.equal(client.getServerVersion().name, 'inventory-atlas-mcp');
       const { tools } = await client.listTools();
-      assert.equal(tools.length, 6);
+      assert.equal(tools.length, 7);
 
       const search = await call(client, 'search_items', { query: 'Зеніт' });
       assert.equal(search.total, 1);
@@ -111,6 +113,11 @@ test('every tool answers over Streamable HTTP with a read-only token', async () 
       assert.deepEqual(camera.custom_fields.map(field => [field.name, field.value]), [['Brand', 'Zenit'], ['Year', 1982]]);
       assert.equal(camera.container.name, 'Lens pouch');
       assert.equal((await call(client, 'get_item', { item: fixture.tripod.id })).open_loan.recipient, 'Olena');
+      assert.equal(camera.related_count, 2);
+      const related = await call(client, 'list_related_items', { item: fixture.camera.uuid, page_size: 1 });
+      assert.deepEqual([related.total, related.pages, related.has_more], [2, 2, true]);
+      assert.deepEqual([related.items[0].name, related.items[0].lifecycle_status, related.items[0].effective_location], ['Old flash', 'retired', 'Attic']);
+      assert.equal((await call(client, 'list_related_items', { item: fixture.old.id })).items[0].name, 'Камера Зеніт-E', 'a relation reads from both sides');
       assert.equal((await call(client, 'get_item', { item: 999999 })).error.kind, 'not_found');
 
       const hostile = await call(client, 'get_item', { item: fixture.hostile.id });

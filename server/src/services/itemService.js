@@ -79,8 +79,12 @@ export const MAX_LABELS_PER_PRINT = 500;
 export class ItemService {
   // `imageVerifier(buffer, type)` decodes uploaded batch photos; see shared/batchPhotos.js. `writeGate`
   // (DatabaseMaintenance on the server, absent in the demo) keeps that wait from crossing a restore or reset.
-  constructor({ itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService, imageVerifier, writeGate }) {
+  // `itemRelationRepository` gives item details the count of its Related Items.
+  constructor({
+    itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService, itemRelationRepository, imageVerifier, writeGate
+  }) {
     this.items = itemRepository;
+    this.relations = itemRelationRepository;
     this.imageVerifier = imageVerifier;
     this.writeGate = writeGate;
     this.history = itemHistoryService;
@@ -246,6 +250,8 @@ export class ItemService {
     // What a nested audit of this container would check: every item below it, not the item itself.
     item.descendant_count = item.children.length ? this.items.listSubtreeIds([item.id]).filter(id => id !== item.id).length : 0;
     item.open_transfer = this.history.openTransfer(item.id);
+    // Only the count: the related items themselves are read page by page from /api/items/:id/relations.
+    item.related_count = this.relations ? this.relations.count(item.id) : 0;
     // The persisted revision and field schema that Edit as JSON exports and a conditional save checks.
     item.edit_revision = itemEditRevision(item, item.fields);
     item.edit_schema = itemEditSchema(item.category_id, item.category_name, item.fields);

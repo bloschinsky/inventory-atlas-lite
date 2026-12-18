@@ -24,11 +24,12 @@ import { FIELD_TYPES } from '../../shared/fieldDefinitions.js';
   added the optional Specific location: items.location_detail with its retirement snapshot,
   item_templates.location_detail, and the from_detail/to_detail of item_events; version 13 added
   database_metadata.content_language, the Preferred Content Language of the inventory; version 14 allowed
-  the new_status_changed and condition_changed types in item_events.event_type.
+  the new_status_changed and condition_changed types in item_events.event_type; version 15 added the
+  item_relations table of Related Items.
   user_version stays the source of truth: database_metadata.schema_version mirrors it and is written
   in the same transaction, so the two never disagree.
 */
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 
 export const DEFAULT_DATABASE_NAME = 'Inventory Atlas';
 
@@ -39,7 +40,7 @@ export const DEFAULT_DATABASE_NAME = 'Inventory Atlas';
 */
 export const TRACKED_TABLES = ['categories', 'custom_fields', 'items', 'item_field_values', 'item_photos',
   'item_templates', 'item_template_field_values', 'checklists', 'checklist_items', 'checklist_runs', 'checklist_run_items',
-  'item_operations', 'item_events', 'item_transfers'];
+  'item_operations', 'item_events', 'item_transfers', 'item_relations'];
 
 // The kinds of user action that group history events, and the kinds of event one item can record.
 export const ITEM_OPERATION_TYPES = ['item_update', 'bulk_move', 'bulk_replace', 'transfer', 'return', 'retire', 'restore'];
@@ -106,7 +107,8 @@ export const CURRENT_SCHEMA = {
   item_operations: ['id', 'type', 'created_at'],
   item_events: ['id', 'operation_id', 'item_id', 'event_type', 'occurred_at', 'from_value', 'to_value', 'from_item_id',
     'from_item_name', 'to_item_id', 'to_item_name', 'via_item_id', 'via_item_name', 'transfer_id', 'from_detail', 'to_detail'],
-  item_transfers: ['id', 'item_id', 'recipient', 'transferred_at', 'expected_return_on', 'returned_at', 'note', 'return_note', 'created_at']
+  item_transfers: ['id', 'item_id', 'recipient', 'transferred_at', 'expected_return_on', 'returned_at', 'note', 'return_note', 'created_at'],
+  item_relations: ['id', 'item_a_id', 'item_b_id', 'created_at']
 };
 
 /*
@@ -403,6 +405,20 @@ const migrate = (connection, rebuilds) => connection.transaction(() => {
       return_note TEXT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
+    -- Related Items: one symmetric, user-made association per unordered pair of items. The pair is
+    -- stored once, smaller id first, so A-B and B-A are the same row; the CHECK refuses a self-relation
+    -- and a reversed pair whatever writes the row. Deleting an item deletes its relations, never the
+    -- other item. A relation is not containment: it never changes a location, a container, or history.
+    CREATE TABLE IF NOT EXISTS item_relations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_a_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+      item_b_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CHECK (item_a_id < item_b_id),
+      UNIQUE (item_a_id, item_b_id)
+    );
+    -- The UNIQUE index serves lookups by item_a_id; this one serves the other endpoint.
+    CREATE INDEX IF NOT EXISTS idx_item_relations_b ON item_relations(item_b_id, item_a_id);
     CREATE INDEX IF NOT EXISTS idx_item_transfers_item ON item_transfers(item_id, transferred_at);
     -- At most one open loan per item, whatever writes the row.
     CREATE UNIQUE INDEX IF NOT EXISTS idx_item_transfers_open ON item_transfers(item_id) WHERE returned_at IS NULL;

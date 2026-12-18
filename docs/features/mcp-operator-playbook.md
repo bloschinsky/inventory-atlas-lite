@@ -104,7 +104,7 @@ are web-only, so the mobile apps cannot use them.
 
 `npx @modelcontextprotocol/inspector`, transport *Streamable HTTP*, URL
 `https://mcp.example.com/mcp`, then **Open Auth Settings → Quick OAuth Flow**. It registers with a
-loopback redirect on your computer, opens the consent page, and lists the six tools. Use its proxy
+loopback redirect on your computer, opens the consent page, and lists the seven tools. Use its proxy
 connection: the adapter sends no CORS headers for a page in your browser to call it directly.
 
 ## Diagnosing failures

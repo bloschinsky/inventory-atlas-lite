@@ -72,6 +72,8 @@ export const ROUTE_POLICY = [
   ['GET', '/api/items/bulk-replace/values/:type/:id', R],
   ['GET', '/api/items/:id', R],
   ['GET', '/api/items/:id/history', R],
+  ['GET', '/api/items/:id/relations', R],
+  ['GET', '/api/items/:id/relation-candidates', R],
   ['GET', '/api/photos/:id', R],
   // Label sheets only read the chosen items; POST carries the selection.
   ['POST', '/api/items/labels', R],
@@ -85,6 +87,9 @@ export const ROUTE_POLICY = [
   ['PATCH', '/api/items/:id/lifecycle', W],
   ['POST', '/api/items/:id/transfers', W],
   ['POST', '/api/items/:id/transfers/:transferId/return', W],
+  // Related Items change only the association, never either item, but only a writer may change them.
+  ['POST', '/api/items/:id/relations', W],
+  ['DELETE', '/api/items/:id/relations/:relatedId', W],
   ['POST', '/api/items/bulk-replace/preview', W],
   ['POST', '/api/items/bulk-replace', W],
   ['POST', '/api/items/bulk-parent/preview', W],

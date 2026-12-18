@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.82.0",
+    "date": "2026-12-18",
+    "changes": [
+      "Related items link items that belong together without one being stored in the other, such as a flash and the cameras it fits. The item page has a new Related items card, separate from Contents, with each related item's photo, category, location, and a Retired badge when it left the inventory; a relation shows on both items.",
+      "Add relation searches items by name, serial number, or the start of the UUID across every category, tells items with the same name apart, and lets you choose several at once and review them before they are added together. Remove takes away only the link, and a relation never moves, retires, or restores either item or appears in its history.",
+      "Viewers and read-only API tokens can see and follow related items but cannot change them, the optional MCP adapter gains a list_related_items tool, and the public demo shows a few related items."
+    ]
+  },
+  {
     "version": "0.81.2",
     "date": "2026-12-18",
     "changes": [

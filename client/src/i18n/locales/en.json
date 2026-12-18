@@ -398,6 +398,36 @@
     "lastVerified": "Last verified",
     "neverVerified": "Never"
   },
+  "relations": {
+    "title": "Related items",
+    "add": "Add relation",
+    "loading": "Loading related items…",
+    "empty": "No related items yet. Relate compatible or associated items, such as a flash and the cameras it fits; a relation never moves either item.",
+    "loadMore": "Load more",
+    "showing": "Showing {shown} of {total}",
+    "remove": "Remove",
+    "removeLabel": "Remove the relation to {name}",
+    "removed": "The relation to “{name}” was removed. Both items are unchanged.",
+    "added": "{n} relation added. | {n} relations added.",
+    "picker": {
+      "title": "Add related items to “{name}”",
+      "search": "Search items",
+      "searchPlaceholder": "Name, serial number, or start of the UUID",
+      "candidates": "Items that can be related",
+      "loading": "Loading items…",
+      "none": "No items to relate match this search. Items already related are not listed.",
+      "selected": "{n} item selected | {n} items selected",
+      "serial": "S/N {value}",
+      "uuid": "UUID {value}…",
+      "review": "Review {n} item | Review {n} items",
+      "reviewTitle": "Confirm the new relations",
+      "reviewIntro": "Each item below will be related to “{name}”. The relation appears on both items and never moves, retires, or restores either of them.",
+      "unselect": "Remove {name} from the selection",
+      "back": "Back",
+      "confirm": "Add {n} relation | Add {n} relations",
+      "saving": "Adding…"
+    }
+  },
   "itemForm": {
     "editTitle": "Edit item",
     "reviewTitle": "Review AI item",
@@ -2407,7 +2437,13 @@
     "ITEM_EDIT_TOO_DEEP": "The JSON is nested more than {max} levels deep. An item edit document is only a few levels deep: export it again.",
     "ITEM_EDIT_DUPLICATE_PROPERTY": "\"{property}\" is written more than once. Keep one of them.",
     "ITEM_EDIT_CONFLICT": "The item changed elsewhere after you opened it, so nothing was saved. Your edits are still in the form: copy what you need, reload the item, and apply the changes again.",
-    "ITEM_EDIT_FORM_STALE": "The item changed elsewhere after this form was opened. Reload the item before editing it as JSON."
+    "ITEM_EDIT_FORM_STALE": "The item changed elsewhere after this form was opened. Reload the item before editing it as JSON.",
+    "ITEM_RELATION_NO_ITEMS": "Choose at least one item to relate.",
+    "ITEM_RELATION_INVALID_ITEMS": "Items to relate must be named by their id or UUID.",
+    "ITEM_RELATION_TOO_MANY": "Relate at most {max} items at once; {count} were chosen.",
+    "ITEM_RELATION_ITEMS_NOT_FOUND": "{count} chosen item no longer exists. Nothing was related; search and choose again. | {count} chosen items no longer exist. Nothing was related; search and choose again.",
+    "ITEM_RELATION_SELF": "An item cannot be related to itself.",
+    "RELATED_ITEM_NOT_FOUND": "The related item no longer exists, so its relation is already gone."
   },
   "notices": {
     "AI_CONNECTED": "Connected to {provider}. {count} model is available. | Connected to {provider}. {count} models are available.",

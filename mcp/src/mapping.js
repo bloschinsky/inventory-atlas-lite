@@ -196,6 +196,7 @@ export function itemDetails(item) {
     contents_count: children.length,
     contents_truncated: children.length > LIMITS.children,
     descendant_count: Number(item.descendant_count) || 0,
+    related_count: Number(item.related_count) || 0,
     custom_fields: fields.slice(0, LIMITS.customFields).map(field => ({
       id: id(field.id), name: cleanText(field.name, LIMITS.name), type: cleanText(field.type, 20), value: customFieldValue(field.type, field.value)
     })),
@@ -211,6 +212,33 @@ export function itemDetails(item) {
     last_verified_at: isoDate(item.last_verified_at),
     created_at: isoDate(item.created_at),
     updated_at: isoDate(item.updated_at)
+  };
+}
+
+/*
+  One page of an item's Related Items: direct, symmetric associations a person made, never containment.
+  Atlas bounds the page; `total` counts every relation of the item.
+*/
+export function relatedItemsResult(response, request) {
+  const items = Array.isArray(response?.items) ? response.items : [];
+  const total = Number(response?.total) || 0;
+  return {
+    version: RESULT_VERSION,
+    items: items.slice(0, request.page_size).map(item => ({
+      id: id(item.id),
+      uuid: uuid(item.uuid),
+      name: cleanText(item.name, LIMITS.name),
+      category: category(item),
+      lifecycle_status: item.lifecycle_status === 'retired' ? 'retired' : 'active',
+      effective_location: cleanText(item.effective_location),
+      effective_location_detail: cleanText(item.effective_location_detail),
+      has_photo: Boolean(item.thumbnail_id)
+    })),
+    page: request.page,
+    page_size: request.page_size,
+    total,
+    pages: Math.max(1, Math.ceil(total / request.page_size)),
+    has_more: response?.has_more === true
   };
 }
 

@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import { ToolError } from './errors.js';
-import { categoryList, categoryWithFields, fitResult, historyResult, inventorySummary, itemDetails, itemLocation, LIMITS, searchResult } from './mapping.js';
+import {
+  categoryList, categoryWithFields, fitResult, historyResult, inventorySummary, itemDetails, itemLocation, LIMITS, relatedItemsResult, searchResult
+} from './mapping.js';
 
 /*
-  The six read-only tools of the adapter. Each one validates its input strictly (unknown keys are
+  The seven read-only tools of the adapter. Each one validates its input strictly (unknown keys are
   refused), calls only the GET endpoints of AtlasClient, and returns a bounded structured result plus
   the same JSON as text. The registrations take the MCP server and the Atlas client as parameters, so
   Phase 2.2 can mount the same tools behind OAuth without changing them.
@@ -54,7 +56,8 @@ export const TOOL_DEFINITIONS = {
   get_item: {
     title: 'Get item',
     description: 'Read one item: description, category, condition, stored and inherited location, container and contents, custom field values, ' +
-      `purchase data, the open loan, and retirement. Photos are counted, never sent. ${UNTRUSTED}`,
+      'purchase data, the open loan, retirement, and how many Related Items it has (list them with list_related_items). ' +
+      `Photos are counted, never sent. ${UNTRUSTED}`,
     inputSchema: z.object({ item: itemId }).strict()
   },
   list_categories: {
@@ -73,6 +76,17 @@ export const TOOL_DEFINITIONS = {
       type: z.enum(HISTORY_TYPES).default('all'),
       limit: z.number().int().min(1).max(LIMITS.historyEvents).default(20),
       cursor: z.string().trim().regex(/^[1-9]\d{0,14}$/, 'Use the next_cursor of the previous page.').optional()
+    }).strict()
+  },
+  list_related_items: {
+    title: 'List related items',
+    description: 'List one page of the items a person explicitly related to this item (Related Items: compatible or associated gear), ' +
+      'by name, with category, effective location, and lifecycle status. Relations are symmetric and direct only: they are not containment, ' +
+      `not inferred, and not transitive. ${UNTRUSTED}`,
+    inputSchema: z.object({
+      item: itemId,
+      page: z.number().int().min(1).max(MAX_PAGE).default(1),
+      page_size: z.number().int().min(1).max(MAX_PAGE_SIZE).default(10)
     }).strict()
   },
   get_inventory_summary: {
@@ -135,6 +149,9 @@ export const HANDLERS = {
 
   get_item_history: async (atlas, input, signal) => historyResult(await atlas.get(['items', itemKey(input.item), 'history'],
     { type: input.type, limit: input.limit, cursor: input.cursor }, { signal })),
+
+  list_related_items: async (atlas, input, signal) => relatedItemsResult(await atlas.get(['items', itemKey(input.item), 'relations'],
+    { limit: input.page_size, offset: (input.page - 1) * input.page_size }, { signal }), input),
 
   get_inventory_summary: async (atlas, input, signal) => inventorySummary(await atlas.get(['dashboard'], { categoryId: input.category_id }, { signal })),
 

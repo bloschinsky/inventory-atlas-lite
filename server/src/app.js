@@ -13,6 +13,7 @@ import { DatabaseMetadataRepository } from './repositories/databaseMetadataRepos
 import { HierarchyRepository } from './repositories/hierarchyRepository.js';
 import { ItemHistoryRepository } from './repositories/itemHistoryRepository.js';
 import { ItemPhotoRepository } from './repositories/itemPhotoRepository.js';
+import { ItemRelationRepository } from './repositories/itemRelationRepository.js';
 import { ItemRepository } from './repositories/itemRepository.js';
 import { ItemTemplateRepository } from './repositories/itemTemplateRepository.js';
 import { DatabaseMaintenance } from './restore/databaseMaintenance.js';
@@ -52,6 +53,7 @@ import { DatabaseMetadataService } from './services/databaseMetadataService.js';
 import { ImageService } from './services/imageService.js';
 import { ItemHistoryService } from './services/itemHistoryService.js';
 import { ItemLifecycleService } from './services/itemLifecycleService.js';
+import { ItemRelationService } from './services/itemRelationService.js';
 import { ItemService } from './services/itemService.js';
 import { HierarchyService } from './services/hierarchyService.js';
 import { ItemTransferService } from './services/itemTransferService.js';
@@ -76,6 +78,7 @@ import { createDashboardRoutes } from './routes/dashboardRoutes.js';
 import { createDatabaseMetadataRoutes } from './routes/databaseMetadataRoutes.js';
 import { createFieldRoutes } from './routes/fieldRoutes.js';
 import { createImageRoutes } from './routes/imageRoutes.js';
+import { createItemRelationRoutes } from './routes/itemRelationRoutes.js';
 import { createItemRoutes } from './routes/itemRoutes.js';
 import { createItemTemplateRoutes } from './routes/itemTemplateRoutes.js';
 import { createPhotoRoutes } from './routes/photoRoutes.js';
@@ -110,6 +113,7 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   const checklistRepository = new ChecklistRepository(db);
   const checklistRunRepository = new ChecklistRunRepository(db);
   const itemHistoryRepository = new ItemHistoryRepository(db);
+  const itemRelationRepository = new ItemRelationRepository(db);
 
   // Restore and reset both replace the active database, so they share one maintenance state.
   const maintenance = new DatabaseMaintenance({
@@ -151,8 +155,10 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   const customFieldService = new CustomFieldService(customFieldRepository, categoryService);
   const itemHistoryService = new ItemHistoryService({ itemHistoryRepository });
   const itemService = new ItemService({
-    itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService, imageVerifier: verifyImage, writeGate: maintenance
+    itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService, itemRelationRepository,
+    imageVerifier: verifyImage, writeGate: maintenance
   });
+  const itemRelationService = new ItemRelationService({ itemRelationRepository, itemRepository });
   const itemTransferService = new ItemTransferService({ itemRepository, itemHistoryRepository, itemHistoryService });
   const itemLifecycleService = new ItemLifecycleService({ itemRepository, itemService, itemHistoryService });
   const bulkReplaceService = new BulkReplaceService({ bulkReplaceRepository, itemHistoryService });
@@ -227,6 +233,7 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   app.use(createDatabaseMetadataRoutes({ databaseMetadataService }));
   app.use(createFieldRoutes({ customFieldService, aiFieldService }));
   app.use(createItemRoutes({ itemService, hierarchyService, bulkReplaceService, itemTransferService, itemLifecycleService, batchItemUpload: createBatchItemUpload() }));
+  app.use(createItemRelationRoutes({ itemRelationService }));
   app.use(createUrlImportRoutes({ urlImportService, urlImportAiService }));
   app.use(createBatchPhotoSourceRoutes({ batchPhotoSourceService }));
   app.use(createItemTemplateRoutes({ itemTemplateService }));
