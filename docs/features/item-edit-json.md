@@ -68,12 +68,15 @@ not a backup format, an item creation flow, or a second update API.
 
 ## Reading a revised document
 
-`parseItemEditDocument()` refuses a text over 256 KiB before parsing, then `readItemEditDocument()`
-checks, in order, with an `AppError` code each:
+`parseItemEditDocument()` reads the text with `readItemEditJson()`, which refuses a text over 256 KiB
+before parsing and, after parsing, any object that names a member twice (JSON.parse would keep only the
+last one; names are compared decoded, so `"name"` and `"\u006eame"` are the same). **Format JSON**
+reads the text the same way, so it never drops a duplicate. Then `readItemEditDocument()` checks, in
+order, with an `AppError` code each:
 
 | Check | Code |
 | --- | --- |
-| Not JSON / too large | `INVALID_JSON` / `ITEM_EDIT_TOO_LARGE` |
+| Not JSON / too large / a repeated member anywhere | `INVALID_JSON` / `ITEM_EDIT_TOO_LARGE` / `ITEM_EDIT_DUPLICATE_PROPERTY` |
 | Not an object, unknown top-level property, wrong `format` | `ITEM_EDIT_NOT_OBJECT`, `ITEM_EDIT_UNSUPPORTED_PROPERTY`, `ITEM_EDIT_FORMAT_INVALID` |
 | Missing or other `version` | `DOCUMENT_VERSION_MISSING`, `UNSUPPORTED_DOCUMENT_VERSION` |
 | Missing or malformed `itemUuid`, `revision`, `schema`, `category` | `ITEM_EDIT_METADATA_INVALID` |
@@ -82,11 +85,14 @@ checks, in order, with an `AppError` code each:
 | Wrong value types | `ITEM_EDIT_TEXT_EXPECTED`, `ITEM_EDIT_BOOLEAN_EXPECTED`, `ITEM_EDIT_PRICE_*`, `ITEM_EDIT_CUSTOM_FIELDS_NOT_OBJECT`, `ITEM_EDIT_CUSTOM_FIELD_VALUE_TYPE` |
 | Unknown, ambiguous, or repeated custom field names | `ITEM_EDIT_UNKNOWN_CUSTOM_FIELD`, `ITEM_EDIT_AMBIGUOUS_CUSTOM_FIELD`, `ITEM_EDIT_DUPLICATE_CUSTOM_FIELD` |
 
-- Only own properties are read, so a `__proto__` key is just an unknown property.
+- Only own properties are read, so a `__proto__` key is just an unknown property, and so is an empty
+  name (`""`) at any level.
 - **Omitted** properties, custom fields, and price members keep the current value. An explicit `""` or
-  `null` asks to clear where the type permits; `new` must be a boolean, and the name and yes/no custom
-  fields cannot be cleared (their review rows show `ITEM_NAME_REQUIRED` and
-  `ITEM_EDIT_BOOLEAN_NOT_CLEARABLE`). `false` and `0` are values, never empty.
+  `null` asks to clear where the type permits; `new` must be a boolean, and the name cannot be cleared
+  (its review row shows `ITEM_NAME_REQUIRED`). `false` and `0` are values, never empty.
+- A yes/no custom field is nullable, as stored: an item without a value exports it as `null`, never as
+  `false`, and the edit form keeps it **Not set** (`draftFromItem()` keeps unset values), so saving the
+  form never sets it. `true`/`false` set it, and `null` or `""` clear it, which is a **Cleared** row.
 - Custom fields match by exact name, or else by the single field whose name differs only in case or
   surrounding spaces; values are read with the batch import's reader (`draftFieldValue()` in
   `shared/itemImport.js`), whose batch-create semantics are unchanged. No field definition is ever
@@ -103,7 +109,9 @@ checks, in order, with an `AppError` code each:
   an older revision is recognized even in a newly opened form.
 - `itemEditRows()` makes one row per named value, compared in normalized form (trimmed text, the
   canonical address, a price as its decimal value and currency, numbers by value), and
-  `itemEditChange()` classifies it as **Added**, **Modified**, **Cleared**, or unchanged. Unchanged rows
+  `itemEditChange()` classifies it as **Added**, **Modified**, **Cleared**, or unchanged. A value the
+  canonical rules refuse is never unchanged, even when it compares equal (a price amount with leading
+  zeros): it is a **Modified** row with its error, which cannot be applied. Unchanged rows
   are folded under **Show unchanged**; groups keep the kind they were previewed with while a proposal is
   edited.
 - Each change shows its current value and an editable proposal with the form's own control
@@ -130,6 +138,13 @@ or another item at that address after a restore. A deleted item answers `404 ITE
 save writes nothing and records no history; the form keeps the applied values. A request without
 `expected_revision` is ordinary editing, unchanged; a non-string value is refused with
 `ITEM_EDIT_METADATA_INVALID`.
+
+The response of `PUT /api/items/:id` carries the `edit_revision` that the save committed, read in its
+transaction. Save item writes the item first and its new photos and photo order in later requests; if
+the item was saved but its photos were not, the form stays open with the message
+`itemForm.photosNotSaved`, its uploaded files become saved photos (so a retry never uploads them
+twice), and the next conditional save expects the committed revision, so retrying is not refused by the
+user's own save while a save by anyone else in between still is.
 
 ## Copy for AI and clipboard
 

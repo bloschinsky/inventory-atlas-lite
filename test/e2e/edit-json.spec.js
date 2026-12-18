@@ -11,6 +11,7 @@ import { demoURL } from './environment.js';
 */
 const fieldIds = async (request, category) => (await (await request.get(`/api/categories/${category.id}/fields`)).json()).map(field => field.id);
 const itemOf = async (request, id) => (await request.get(`/api/items/${id}`)).json();
+const samplePhoto = fs.readFileSync(new URL('./fixtures/sample-photo.png', import.meta.url));
 
 async function setup(request, overrides = {}) {
   const category = await createCategory(request, unique('JSON Books'), [
@@ -265,6 +266,127 @@ test('clearing, invalid values, and price changes are never applied without an e
   await expect(page.locator('#item-purchase-price')).toHaveValue('15');
   await expect(page.locator('#item-serial-number')).toHaveValue('SN-OLD');
   await expect(page.locator('#item-description')).toHaveValue('First edition');
+});
+
+test('an unset yes/no field stays unset through the JSON and Save item, and a repeated property is refused', async ({ page, request }) => {
+  const category = await createCategory(request, unique('JSON Flags'), [{ name: 'Signed', type: 'boolean' }, { name: 'Boxed', type: 'boolean' }]);
+  const [signedId, boxedId] = await fieldIds(request, category);
+  const item = await createItem(request, { name: unique('Flagged'), category_id: category.id, description: 'Before', field_values: { [boxedId]: '0' } });
+  const stored = async () => Object.fromEntries((await itemOf(request, item.id)).fields.map(field => [field.name, field.value]));
+  expect(await stored()).toEqual({ Signed: null, Boxed: '0' });
+
+  const dialog = await openFromForm(page, item);
+  // The form shows the unset field as Not set, and the export as null, never as No and false.
+  await expect(page.locator(`#field-${signedId}`)).toHaveValue('');
+  await expect(page.locator(`#field-${signedId} option:checked`)).toHaveText('Not set');
+  await expect(page.locator(`#field-${boxedId}`)).toHaveValue('0');
+  expect((await documentIn(dialog)).item.customFields).toEqual({ Signed: null, Boxed: false });
+
+  // Format JSON and Preview read a repeated property strictly and keep the text as it is.
+  const original = await editor(dialog).inputValue();
+  const repeated = original.replace('"name":', '"name": "First",\n    "name":');
+  await editor(dialog).fill(repeated);
+  await dialog.getByRole('button', { name: 'Format JSON' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('"item.name" is written more than once');
+  await expect(editor(dialog)).toHaveValue(repeated);
+  await dialog.getByRole('button', { name: 'Preview changes' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('"item.name" is written more than once');
+
+  await revise(dialog, document => { document.item = { description: 'Only this' }; });
+  await dialog.getByRole('button', { name: 'Preview changes' }).click();
+  await dialog.getByRole('button', { name: 'Apply 1 change' }).click();
+  await page.getByRole('button', { name: 'Save item' }).click();
+  await expect(page).toHaveURL(`/items/${item.id}`);
+  expect(await stored()).toEqual({ Signed: null, Boxed: '0' });
+  expect((await itemOf(request, item.id)).description).toBe('Only this');
+
+  // Clearing a set yes/no field is a clearing like any other: offered, never preselected.
+  await page.goto(`/items/${item.id}/edit?edit=json`);
+  const again = page.getByRole('dialog', { name: 'Edit item as JSON' });
+  await expect(editor(again)).not.toHaveValue('');
+  await revise(again, document => { document.item = { customFields: { Boxed: null, Signed: true } }; });
+  await again.getByRole('button', { name: 'Preview changes' }).click();
+  await expect(again.getByText('1 added · 0 modified · 1 cleared')).toBeVisible();
+  await expect(applyRow(again, 'Boxed')).not.toBeChecked();
+  await expect(applyRow(again, 'Signed')).toBeChecked();
+  await applyRow(again, 'Boxed').check();
+  await again.getByRole('button', { name: 'Apply 2 changes' }).click();
+  await expect(page.locator(`#field-${boxedId}`)).toHaveValue('');
+  await page.getByRole('button', { name: 'Save item' }).click();
+  await expect(page).toHaveURL(`/items/${item.id}`);
+  expect(await stored()).toEqual({ Signed: '1', Boxed: null });
+});
+
+test('an invalid value that reads as the current one is shown as a change with its error, never as no change', async ({ page, request }) => {
+  const { item } = await setup(request);
+  const dialog = await openFromForm(page, item);
+  await revise(dialog, document => { document.item = { purchasePrice: { amount: '00000000000000000012.5', currency: 'EUR' } }; });
+  await dialog.getByRole('button', { name: 'Preview changes' }).click();
+  await expect(dialog.getByText('0 added · 1 modified · 0 cleared')).toBeVisible();
+  await expect(dialog.getByText('This JSON changes nothing in the form.')).toHaveCount(0);
+  await expect(dialog.getByText('Purchase price amount must be a non-negative decimal', { exact: false })).toBeVisible();
+  await expect(applyRow(dialog, 'Purchase Price')).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Apply 0 changes' })).toBeDisabled();
+});
+
+test('when the item is saved but its photos are not, Save item retries the photos without a false conflict or a second upload', async ({ page, request }) => {
+  const { item } = await setup(request);
+  // A saved photo, so a new one placed before it needs an order after the upload.
+  expect((await request.post(`/api/items/${item.id}/photos`, {
+    multipart: { photos: { name: 'existing.png', mimeType: 'image/png', buffer: samplePhoto } }
+  })).ok()).toBeTruthy();
+  const sent = [];
+  page.on('request', call => { if (call.url().includes('/api/items/') && call.method() !== 'GET') sent.push(`${call.method()} ${new URL(call.url()).pathname}`); });
+  const dialog = await openFromForm(page, item);
+  await revise(dialog, document => { document.item = { description: 'Saved before the photos' }; });
+  await dialog.getByRole('button', { name: 'Preview changes' }).click();
+  await dialog.getByRole('button', { name: 'Apply 1 change' }).click();
+  await page.getByLabel('Add photos').setInputFiles({ name: 'front.png', mimeType: 'image/png', buffer: samplePhoto });
+  await page.getByRole('button', { name: 'Move photo front.png left' }).click();
+
+  // The upload fails once: the item itself is saved, and the form says so and keeps its photos.
+  await page.route(`**/api/items/${item.id}/photos`, route => route.abort(), { times: 1 });
+  await page.getByRole('button', { name: 'Save item' }).click();
+  await expect(page.getByText('The item was saved, but its photos were not', { exact: false })).toBeVisible();
+  await expect(page).toHaveURL(`/items/${item.id}/edit`);
+  expect((await itemOf(request, item.id)).description).toBe('Saved before the photos');
+
+  // The upload works, then the order fails once: the uploaded photos are kept as saved photos.
+  await page.route(`**/api/items/${item.id}/photos/order`, route => route.abort(), { times: 1 });
+  await page.getByRole('button', { name: 'Save item' }).click();
+  await expect(page.getByText('The item was saved, but its photos were not', { exact: false })).toBeVisible();
+  expect((await itemOf(request, item.id)).photos).toHaveLength(2);
+
+  // The last Save is neither refused by the user's own save nor uploads the photos again.
+  await page.getByRole('button', { name: 'Save item' }).click();
+  await expect(page).toHaveURL(`/items/${item.id}`);
+  const saved = await itemOf(request, item.id);
+  expect(saved.photos.map(photo => photo.filename)).toEqual(['front.png', 'existing.png']);
+  expect(sent).toEqual([
+    `PUT /api/items/${item.id}`, `POST /api/items/${item.id}/photos`,
+    `PUT /api/items/${item.id}`, `POST /api/items/${item.id}/photos`, `PUT /api/items/${item.id}/photos/order`,
+    `PUT /api/items/${item.id}`, `PUT /api/items/${item.id}/photos/order`
+  ]);
+});
+
+// A save by someone else between the failed photos and the retry is still refused.
+test('after a partial save, a newer save by someone else still refuses the retry', async ({ page, request }) => {
+  const { item } = await setup(request);
+  const dialog = await openFromForm(page, item);
+  await revise(dialog, document => { document.item = { description: 'Mine' }; });
+  await dialog.getByRole('button', { name: 'Preview changes' }).click();
+  await dialog.getByRole('button', { name: 'Apply 1 change' }).click();
+  await page.getByLabel('Add photos').setInputFiles({ name: 'front.png', mimeType: 'image/png', buffer: samplePhoto });
+  await page.route(`**/api/items/${item.id}/photos`, route => route.abort(), { times: 1 });
+  await page.getByRole('button', { name: 'Save item' }).click();
+  await expect(page.getByText('The item was saved, but its photos were not', { exact: false })).toBeVisible();
+
+  const current = await itemOf(request, item.id);
+  await request.put(`/api/items/${item.id}`, { data: { ...current, field_values: {}, serial_number: 'Someone else' } });
+  await page.getByRole('button', { name: 'Save item' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'The item changed elsewhere after you opened it, so nothing was saved.' })).toBeVisible();
+  expect((await itemOf(request, item.id)).serial_number).toBe('Someone else');
+  expect((await itemOf(request, item.id)).photos).toHaveLength(0);
 });
 
 test('in the public demo the item is edited as JSON without any server', async ({ page }) => {

@@ -62,7 +62,8 @@ export const draftFieldValue = (type, value) => {
   if (value === null || value === undefined) return '';
   if (type !== 'boolean' && type !== 'color') return String(value);
   try {
-    return validateFieldValue(type, value, '');
+    // An empty string is empty here too: "" as a value, never null.
+    return validateFieldValue(type, value, '') ?? '';
   } catch {
     return isPlainObject(value) ? JSON.stringify(value) : String(value);
   }

@@ -112,11 +112,14 @@ const kind = props.row.kind;
     :class="{ 'is-invalid': invalid }"
   >
     <option
-      v-if="model !== '0' && model !== '1'"
+      v-if="model !== '' && model !== '0' && model !== '1'"
       :value="model"
       disabled
     >
-      {{ model || '—' }}
+      {{ model }}
+    </option>
+    <option value="">
+      {{ $t('templates.notSet') }}
     </option>
     <option value="0">
       {{ $t('common.no') }}

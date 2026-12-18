@@ -11,7 +11,7 @@ import { errorBody } from '../../../shared/appError.js';
 import { isConditionGrade } from '../../../shared/conditionGrades.js';
 import {
   MAX_ITEM_EDIT_JSON_LENGTH, itemEditAiPrompt, itemEditChange, itemEditDocument, itemEditFileName, itemEditRowError, itemEditRows,
-  itemEditValues, parseItemEditDocument, serializeItemEdit
+  itemEditValues, parseItemEditDocument, readItemEditJson, serializeItemEdit
 } from '../../../shared/itemEdit.js';
 
 /*
@@ -85,10 +85,11 @@ function reset() {
 }
 function formatJson() {
   say();
+  // Read as strictly as Preview reads it, so formatting never drops a repeated member silently.
   try {
-    text.value = serializeItemEdit(JSON.parse(text.value));
+    text.value = serializeItemEdit(readItemEditJson(text.value));
   } catch (caught) {
-    error.value = translateError({ code: 'INVALID_JSON', params: { detail: caught.message } });
+    error.value = problem(caught);
   }
 }
 async function loadFile(event) {

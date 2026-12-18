@@ -463,7 +463,7 @@ export class ItemService {
   }
 
   update(id, body) {
-    const updatedId = this.items.transaction(() => {
+    const updated = this.items.transaction(() => {
       const current = this.requireItem(id);
       this.assertRevision(current, body?.expected_revision);
       const { values, attributes } = this.readAttributes(body, current);
@@ -472,9 +472,13 @@ export class ItemService {
         this.items.update(current.id, attributes);
         for (const [fieldId, value] of values) this.items.saveFieldValue(current.id, fieldId, value);
       });
-      return current.id;
+      // The revision this save committed, read in the same transaction: a client that goes on
+      // editing (such as after a failed photo upload) checks its next save against this one.
+      const item = this.items.findDetailed(current.id);
+      item.edit_revision = itemEditRevision(item, this.items.listFieldValues(item.id, item.category_id));
+      return item;
     });
-    return this.present(this.items.findDetailed(updatedId));
+    return this.present(updated);
   }
 
   remove(id) {

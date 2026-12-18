@@ -186,16 +186,34 @@ async function savePhotos(id) {
     savedOrder.value = order;
   }
 }
+/*
+  Save writes the item first and its new photos and photo order after it, in separate requests. When
+  an edited item was saved but its photos were not, the form says so and stays open with its photo work: the uploaded
+  files are already saved photos, so another Save never uploads them twice, and a conditional save
+  continues from the revision that this save committed, never from one a newer write replaced. A
+  later Save of the form then writes the same values again, which changes nothing, and retries the
+  photos.
+*/
 async function save() {
   saving.value = true; error.value = '';
+  let item = null;
   try {
     const url = editing.value ? `/api/items/${route.params.id}` : '/api/items';
     const body = { ...form, field_values: fieldValues() };
     if (editing.value && expectedRevision.value) body.expected_revision = expectedRevision.value;
-    const item = await api(url, jsonOptions(editing.value ? 'PUT' : 'POST', body));
+    item = await api(url, jsonOptions(editing.value ? 'PUT' : 'POST', body));
+    if (editing.value) committed(item);
     await savePhotos(item.id);
     router.push(`/items/${item.id}`);
-  } catch (e) { error.value = e.message; } finally { saving.value = false; }
+  } catch (e) {
+    error.value = item && editing.value ? t('itemForm.photosNotSaved', { error: e.message }) : e.message;
+  } finally { saving.value = false; }
+}
+// The saved item is now the form's baseline, and its revision the one a conditional save expects.
+function committed(item) {
+  if (expectedRevision.value) expectedRevision.value = item.edit_revision;
+  if (editIdentity.value) editIdentity.value = { ...editIdentity.value, revision: item.edit_revision };
+  baseline.value = JSON.stringify(itemEditValues(form, fields.value));
 }
 
 /*

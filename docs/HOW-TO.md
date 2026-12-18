@@ -814,8 +814,8 @@ also in the public demo. **Add item** and the template editor do not offer it.
    from the form; replacing edited text asks first.
 3. Keep `format`, `version`, `itemUuid`, `revision`, `schema`, and `category` exactly as exported.
    Leave out any value that should stay as it is; an explicit `""` or `null` clears a value. The name
-   cannot be cleared, `new` stays `true` or `false`, and a yes/no custom field is changed, never
-   cleared. A price written as `{ "amount": 15 }` keeps its current currency.
+   cannot be cleared, and `new` stays `true` or `false`. A yes/no custom field without a value is
+   `null`; `true` or `false` sets it, and `null` clears it. Write each property once. A price written as `{ "amount": 15 }` keeps its current currency.
 4. Press **Preview changes**. The document is checked against the item as it is saved now. It is
    refused with a reason when it is not valid JSON, belongs to another item, names another category, has
    unknown or protected properties (such as photos, the container, or the lifecycle), or was exported

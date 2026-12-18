@@ -400,6 +400,7 @@
     "addPhotos": "Add photos",
     "photosReady": "{n} photo ready to upload. | {n} photos ready to upload.",
     "photoLimits": "Up to 10 images, 15 MB each.",
+    "photosNotSaved": "The item was saved, but its photos were not: {error} Save item again to retry the photos.",
     "save": "Save item",
     "templateNotice": "Prefilled from the template “{name}”. Review and change any value before saving; the new item does not stay linked to the template.",
     "duplicateNotice": "Prefilled from the item “{name}”. Review and change any value before saving; the new item is saved as a separate item without its photos or container.",
@@ -2381,7 +2382,7 @@
     "ITEM_EDIT_AMBIGUOUS_CUSTOM_FIELD": "\"{field}\" matches more than one custom field. Write the field name exactly.",
     "ITEM_EDIT_DUPLICATE_CUSTOM_FIELD": "The custom field \"{field}\" is given more than once.",
     "ITEM_EDIT_CUSTOM_FIELD_VALUE_TYPE": "The value of \"{field}\" has the wrong type.",
-    "ITEM_EDIT_BOOLEAN_NOT_CLEARABLE": "\"{field}\" is a yes/no field: choose Yes or No.",
+    "ITEM_EDIT_DUPLICATE_PROPERTY": "\"{property}\" is written more than once. Keep one of them.",
     "ITEM_EDIT_CONFLICT": "The item changed elsewhere after you opened it, so nothing was saved. Your edits are still in the form: copy what you need, reload the item, and apply the changes again.",
     "ITEM_EDIT_FORM_STALE": "The item changed elsewhere after this form was opened. Reload the item before editing it as JSON."
   },

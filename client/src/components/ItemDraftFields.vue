@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, ref } from 'vue';
+import { nextTick, ref, watch } from 'vue';
 import { IconInfoCircle } from '@tabler/icons-vue';
 import ColorPicker from './ColorPicker.vue';
 import ConditionGradeBadge from './ConditionGradeBadge.vue';
@@ -13,12 +13,14 @@ import { CONDITION_GRADES_BEST_FIRST } from '../conditionGrades.js';
 /*
   The item values shared by the item form and the template editor, bound to the form state of
   useItemDraftForm. For a template every value is an optional default: the item name may stay empty
-  and a yes/no field may stay unset. A duplicated item only gets a hint next to its copied serial
+  and a yes/no field may stay unset. An existing item's yes/no field that has no value yet (and a
+  copy of one) shows as Not set until a value is chosen, so the form never sets it unasked; a new
+  item's starts at No. A duplicated item only gets a hint next to its copied serial
   number. The default slot sits before the description, for the item's container picker.
   `translatable` adds the Translate action to the text fields; the item form passes it while AI is
   enabled, and the template editor never does.
 */
-defineProps({
+const props = defineProps({
   categories: { type: Array, required: true },
   fields: { type: Array, required: true },
   template: { type: Boolean, default: false },
@@ -28,6 +30,12 @@ defineProps({
 const form = defineModel('form', { type: Object, required: true });
 const currencies = Intl.supportedValuesOf('currency');
 const conditionHelpOpen = ref(false);
+
+// The yes/no fields that were unset when they appeared; they keep their Not set choice.
+const unsetBooleans = ref(new Set());
+watch(() => props.fields, fields => {
+  unsetBooleans.value = new Set(fields.filter(field => field.type === 'boolean' && form.value.field_values[field.id] === '').map(field => field.id));
+}, { immediate: true });
 
 /*
   The field being translated: `key` is a core field name or `field:<id>` for a custom text field, as
@@ -433,7 +441,7 @@ async function applyTranslation(text) {
         class="form-select"
       >
         <option
-          v-if="template"
+          v-if="template || unsetBooleans.has(field.id)"
           value=""
         >
           {{ $t('templates.notSet') }}

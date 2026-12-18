@@ -11,7 +11,7 @@ process.env.DATA_DIR = await mkdtemp(path.join(os.tmpdir(), 'item-edit-test-'));
 
 const {
   ITEM_EDIT_FORMAT, ITEM_EDIT_VERSION, MAX_ITEM_EDIT_JSON_LENGTH, applyItemEdit, itemEditAiPrompt, itemEditChange, itemEditDocument,
-  itemEditFileName, itemEditRowError, itemEditRows, itemEditValues, parseItemEditDocument, readItemEditDocument, serializeItemEdit
+  itemEditFileName, itemEditRowError, itemEditRows, itemEditValues, parseItemEditDocument, readItemEditDocument, readItemEditJson, serializeItemEdit
 } = await import('../shared/itemEdit.js');
 const { applySchema } = await import('../server/src/db.js');
 const { CategoryRepository } = await import('../server/src/repositories/categoryRepository.js');
@@ -60,14 +60,15 @@ const create = ({ items, books, fields }, changes = {}) => items.create({
   ...changes
 });
 
-// The item form as the browser fills it from the item details (useItemDraftForm and draftFromItem).
+// The item form as the browser fills it from the item details (useItemDraftForm and draftFromItem):
+// an unset custom value, a yes/no one included, stays unset.
 const formOf = item => ({
   name: item.name, category_id: item.category_id, description: item.description || '', is_new: item.is_new,
   condition_grade: item.condition_grade || null, condition_notes: item.condition_notes || '', location: item.location || '',
   location_detail: item.location_detail || '', purchase_date: item.purchase_date || '',
   purchase_price: item.purchase_price ? { ...item.purchase_price } : { amount: '', currency: 'UAH' }, serial_number: item.serial_number || '',
   transferred_to: item.transferred_to || '', source_url: item.source_url || '', parent_item_id: item.parent_item_id,
-  field_values: Object.fromEntries(item.fields.map(field => [field.id, field.value ?? (field.type === 'boolean' ? '0' : '')]))
+  field_values: Object.fromEntries(item.fields.map(field => [field.id, field.value ?? '']))
 });
 const identityOf = item => ({ uuid: item.uuid, revision: item.edit_revision, schema: item.edit_schema, categoryName: item.category_name });
 
@@ -120,7 +121,8 @@ test('the export carries the identity and every value with its type, and a round
   // Unset values export as their empty value and read back unchanged too.
   const blank = create(setup, { name: 'Blank', condition_grade: null, purchase_date: '', purchase_price: null, field_values: {} });
   const second = open(setup.items, blank.id);
-  assert.deepEqual(second.document.item.customFields, { Author: '', Pages: null, Published: null, Signed: false, Cover: null });
+  // An unset yes/no field is null, never false.
+  assert.deepEqual(second.document.item.customFields, { Author: '', Pages: null, Published: null, Signed: null, Cover: null });
   assert.equal(second.document.item.purchaseDate, null);
   assert.deepEqual(second.document.item.purchasePrice, { amount: null, currency: 'UAH' });
   assert.ok(second.rows(JSON.parse(serializeItemEdit(second.document))).every(row => itemEditChange(row, row.proposed) === 'unchanged'));
@@ -176,7 +178,6 @@ test('the review selects only ordinary valid changes and reports invalid values 
   assert.deepEqual(errors, {
     name: 'ITEM_NAME_REQUIRED', conditionGrade: 'INVALID_CONDITION_GRADE', purchaseDate: 'INVALID_PURCHASE_DATE', sourceUrl: 'INVALID_SOURCE_URL',
     [`field:${setup.fields[published].id}`]: 'INVALID_CUSTOM_FIELD_DATE',
-    [`field:${setup.fields[signed].id}`]: 'ITEM_EDIT_BOOLEAN_NOT_CLEARABLE',
     [`field:${setup.fields[cover].id}`]: 'INVALID_CUSTOM_FIELD_COLOR'
   });
   // A proposal corrected in the review becomes valid; one edited back to the current value is no change.
@@ -186,6 +187,89 @@ test('the review selects only ordinary valid changes and reports invalid values 
   assert.equal(itemEditChange(date, date.proposed), 'modified');
   date.proposed = '2026-12-10';
   assert.equal(itemEditChange(date, date.proposed), 'unchanged');
+  // A yes/no field is nullable: null clears it, as a clearing that starts unselected.
+  assert.equal(itemEditChange(byKey[`field:${setup.fields[signed].id}`], ''), 'cleared');
+  assert.equal(byKey[`field:${setup.fields[signed].id}`].selected, false);
+});
+
+test('an invalid value is never unchanged, even when it compares equal to the current one', () => {
+  const setup = build();
+  const { document, rows } = open(setup.items, create(setup).id);
+  // 12.5 EUR is stored; leading zeros read as the same amount but the canonical rule refuses them.
+  const [price] = rows(revise(document, { purchasePrice: { amount: '00000000000000000012.5', currency: 'EUR' } }))
+    .filter(row => row.key === 'purchasePrice');
+  assert.equal(itemEditRowError(price, price.proposed)?.code, 'INVALID_PURCHASE_PRICE_AMOUNT');
+  assert.equal(itemEditChange(price, price.proposed), 'modified');
+  assert.equal(price.selected, false);
+  // Corrected to the current value in the review, it is unchanged again.
+  price.proposed = { amount: '12.5', currency: 'EUR' };
+  assert.equal(itemEditChange(price, price.proposed), 'unchanged');
+});
+
+test('a yes/no field keeps unset, false, and true apart through export, review, and save', () => {
+  const setup = build();
+  const unset = create(setup, { field_values: { [setup.fields[author].id]: 'Шевченко' } });
+  const stored = id => setup.items.get(id).fields.find(field => field.id === setup.fields[signed].id).value;
+  assert.equal(stored(unset.id), null);
+
+  // A description-only document, applied and saved through the form, leaves the unset field unset.
+  const opened = open(setup.items, unset.id);
+  assert.equal(opened.document.item.customFields.Signed, null);
+  const partial = { ...structuredClone(opened.document), item: { description: 'Only this' } };
+  const chosen = opened.rows(partial).filter(row => row.selected);
+  assert.deepEqual(chosen.map(row => row.key), ['description']);
+  applyItemEdit(opened.form, chosen.map(row => ({ key: row.key, value: row.proposed })));
+  setup.items.update(unset.id, { ...opened.form, expected_revision: opened.item.edit_revision });
+  assert.equal(stored(unset.id), null);
+  assert.equal(setup.items.get(unset.id).description, 'Only this');
+
+  // The round trip of each state changes nothing, and each proposal reads as its own kind of change.
+  for (const [value, exported] of [[null, null], ['0', false], ['1', true]]) {
+    const item = create(setup, { field_values: { [setup.fields[signed].id]: value } });
+    const { document, rows } = open(setup.items, item.id);
+    assert.equal(document.item.customFields.Signed, exported);
+    assert.ok(rows(document).every(row => itemEditChange(row, row.proposed) === 'unchanged'));
+    for (const [proposal, change] of [[null, value ? 'cleared' : 'unchanged'], ['', value ? 'cleared' : 'unchanged'],
+      [false, value === '0' ? 'unchanged' : value ? 'modified' : 'added'], [true, value === '1' ? 'unchanged' : value ? 'modified' : 'added']]) {
+      const row = rows(revise(document, { customFields: { Signed: proposal } })).find(entry => entry.key === `field:${setup.fields[signed].id}`);
+      assert.equal(row.proposed, proposal === null || proposal === '' ? '' : proposal ? '1' : '0');
+      assert.equal(itemEditChange(row, row.proposed), change, `${value} → ${JSON.stringify(proposal)}`);
+      assert.equal(itemEditRowError(row, row.proposed), null);
+      assert.equal(row.selected, change === 'added' || change === 'modified');
+    }
+  }
+});
+
+test('a repeated member or an empty unknown name refuses the document instead of being dropped', () => {
+  const setup = build();
+  const { document, current, fields } = open(setup.items, create(setup).id);
+  const context = { expected: identityOf(setup.items.get(document.itemUuid)), current, fields };
+  const parse = text => parseItemEditDocument(text, context);
+  const json = serializeItemEdit(document);
+  const duplicate = (text, property) => refused(() => parse(text), 'ITEM_EDIT_DUPLICATE_PROPERTY') && assert.throws(() => parse(text),
+    error => error.params.property === property);
+
+  duplicate(json.replace('"format":', '"format": "x", "format":'), 'format');
+  duplicate(json.replace('"name":', '"name": "first", "name":'), 'item.name');
+  duplicate(json.replace('"currency":', '"currency": "USD", "currency":'), 'item.purchasePrice.currency');
+  duplicate(json.replace('"Author":', '"Author": "Франко", "Author":'), 'item.customFields.Author');
+  // Names are compared decoded: an escaped spelling is the same name.
+  duplicate(json.replace('"name":', '"\\u006eame": "first", "name":'), 'item.name');
+  duplicate(json.replace('"Pages":', '"Pag\\u0065s": 1, "Pages":'), 'item.customFields.Pages');
+  // The same name in different objects, and a string value that looks like a name, are fine.
+  assert.deepEqual(Object.keys(parse(json.replace('"description": "Перше видання 🙂"', '"description": "\\"name\\": 1, {\\"name\\"}"'))), [
+    'name', 'new', 'conditionGrade', 'conditionNotes', 'location', 'locationDetail', 'description', 'transferredTo', 'purchaseDate', 'purchasePrice',
+    'serialNumber', 'sourceUrl', ...fields.map(field => `field:${field.id}`)
+  ]);
+  // Format JSON reads the text as strictly: a duplicate is never formatted away.
+  refused(() => readItemEditJson('{"a": 1, "a": 2}'), 'ITEM_EDIT_DUPLICATE_PROPERTY');
+  assert.deepEqual(readItemEditJson('{"a": {"a": [{"a": 1}, {"a": 2}]}}'), { a: { a: [{ a: 1 }, { a: 2 }] } });
+
+  // An empty name is an unknown property at every level, never skipped.
+  refused(() => parse(json.replace('"format":', '"": 1, "format":')), 'ITEM_EDIT_UNSUPPORTED_PROPERTY');
+  refused(() => parse(json.replace('"name":', '"": 1, "name":')), 'ITEM_EDIT_ITEM_UNSUPPORTED_PROPERTY');
+  refused(() => parse(json.replace('"currency":', '"": 1, "currency":')), 'ITEM_EDIT_PRICE_UNSUPPORTED_PROPERTY');
+  refused(() => parse(json.replace('"Author":', '"": 1, "Author":')), 'ITEM_EDIT_UNKNOWN_CUSTOM_FIELD');
 });
 
 test('applying writes only the chosen values into the form', () => {
@@ -350,6 +434,10 @@ test('over HTTP the item carries its revision, and a stale conditional save answ
 
     const saved = await request(`/api/items/${item.id}`, json('PUT', { ...form, description: 'Newer', name: 'Drill 2', expected_revision: after.edit_revision }));
     assert.equal(saved.name, 'Drill 2');
+    // The save answers with the revision it committed, so the form can go on from it.
+    assert.equal(saved.edit_revision, (await request(`/api/items/${item.id}`)).edit_revision);
+    const again = await request(`/api/items/${item.id}`, json('PUT', { ...form, description: 'Newer', name: 'Drill 2', expected_revision: saved.edit_revision }));
+    assert.equal(again.edit_revision, saved.edit_revision, 'saving the same values again keeps the revision');
     // A deleted item cannot be written through an old revision.
     await fetch(`${base}/api/items/${item.id}`, { method: 'DELETE' });
     const gone = await fetch(`${base}/api/items/${item.id}`, json('PUT', { ...form, expected_revision: after.edit_revision }));

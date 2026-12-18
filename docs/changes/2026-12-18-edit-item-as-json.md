@@ -42,13 +42,37 @@ form. Save item stays the only write. See [Edit as JSON](../features/item-edit-j
   English and Ukrainian (new section *Edit an item as JSON* and the More menu list), AGENTS.md, and the
   0.81.0 release-history entry.
 
+## Review changes (PR #137)
+
+- **Unset yes/no fields stay unset.** `draftFromItem()` keeps an item's unset custom values as
+  unset, so the edit form shows an unset yes/no field as **Not set** (instead of defaulting it to No)
+  and Save item no longer writes `"0"` into a field nobody chose. The JSON exports it as `null`; a
+  yes/no field can be set with `true`/`false` and cleared with `null` or `""` (a Cleared row,
+  never preselected). `draftFieldValue()` reads `""` of a yes/no or color field as empty (`""`),
+  never `null`. `ITEM_EDIT_BOOLEAN_NOT_CLEARABLE` is gone.
+- **Duplicate members are refused.** `readItemEditJson()` refuses a member name repeated in any
+  object (compared decoded) with `ITEM_EDIT_DUPLICATE_PROPERTY`, for Preview and Format JSON alike,
+  and an empty unknown name (`""`) is an unsupported property at every level.
+- **An invalid value is never "unchanged".** A proposal the canonical rules refuse is a Modified row
+  with its error even when it compares equal to the current value (such as a price amount with
+  leading zeros), and it cannot be applied.
+- **A failed photo upload after a saved item is recoverable.** `PUT /api/items/:id` answers with the
+  `edit_revision` it committed. When the item was saved but its photos or photo order were not, the
+  form says so (`itemForm.photosNotSaved`), keeps its photo work, and the next Save expects the
+  committed revision: no false conflict with the user's own save, no second upload, and a save by
+  anyone else in between is still refused.
+
 ## Verification
 
+After the review changes:
+
 - `npm run lint` — passed.
-- `npm test` — 535 tests: 532 passed, 1 skipped or todo, 2 failed: the two known guide tests of
+- `npm test` — 538 tests: 535 passed, 1 skipped or todo, 2 failed: the two known guide tests of
   `test/landing.test.js` that fail only on a Windows checkout with CRLF line endings (they pass with
-  LF, as in CI). The new `test/item-edit.test.js` (9 tests) passed.
+  LF, as in CI). `test/item-edit.test.js` (12 tests) passed.
 - `npm run build` — passed.
-- `npm run test:e2e` (with `APP_VERSION=0.81.0` and the local port overrides) — 395 passed, including
-  the new `test/e2e/edit-json.spec.js` (8 tests) and the updated `test/e2e/item-actions.spec.js`.
-- `npm run mcp:test` — 85 passed (the item details response gained two fields).
+- `npm run test:e2e` (with `APP_VERSION=0.81.0` and the local port overrides) — 397 passed and 2
+  failed in the full run (`condition-grading.spec.js`: the folded sidebar intercepted a click;
+  `settings-navigation.spec.js`: a navigation prompt count). Both specs passed when rerun on their own
+  (10 passed). `test/e2e/edit-json.spec.js` now has 12 tests.
+- `npm run mcp:test` — 85 passed.

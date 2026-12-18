@@ -53,6 +53,8 @@ const isPlainObject = value => !!value && typeof value === 'object' && !Array.is
 const own = (object, property) => Object.prototype.hasOwnProperty.call(object, property);
 const refuse = (code, params) => new AppError(code, params, 400);
 const nameKey = name => name.trim().toLowerCase();
+// The first property of `object` outside `allowed`, or undefined; "" is a property name like any other.
+const unknownProperty = (object, allowed) => Object.keys(object).find(property => !allowed.includes(property));
 export const customKey = field => `field:${field.id}`;
 
 /* --- Identity and revision ------------------------------------------------------------------- */
@@ -154,8 +156,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function readEnvelope(document, expected) {
   if (!isPlainObject(document)) throw refuse('ITEM_EDIT_NOT_OBJECT');
-  const unknown = Object.keys(document).find(property => !documentProperties.includes(property));
-  if (unknown) throw refuse('ITEM_EDIT_UNSUPPORTED_PROPERTY', { property: unknown, supported: documentProperties.join(', ') });
+  const unknown = unknownProperty(document, documentProperties);
+  if (unknown !== undefined) throw refuse('ITEM_EDIT_UNSUPPORTED_PROPERTY', { property: unknown, supported: documentProperties.join(', ') });
   if (document.format !== ITEM_EDIT_FORMAT) throw refuse('ITEM_EDIT_FORMAT_INVALID', { expected: ITEM_EDIT_FORMAT });
   if (document.version === undefined) throw refuse('DOCUMENT_VERSION_MISSING', { expected: ITEM_EDIT_VERSION });
   if (document.version !== ITEM_EDIT_VERSION) {
@@ -189,8 +191,8 @@ const readBaseValue = (field, value, current) => {
   // The price is one value: an omitted member keeps its current part, null clears the whole price.
   if (value === null) return { amount: '', currency: current.currency };
   if (!isPlainObject(value)) throw refuse('ITEM_EDIT_PRICE_NOT_OBJECT');
-  const unsupported = Object.keys(value).find(property => !priceProperties.includes(property));
-  if (unsupported) throw refuse('ITEM_EDIT_PRICE_UNSUPPORTED_PROPERTY', { property: unsupported, supported: priceProperties.join(', ') });
+  const unsupported = unknownProperty(value, priceProperties);
+  if (unsupported !== undefined) throw refuse('ITEM_EDIT_PRICE_UNSUPPORTED_PROPERTY', { property: unsupported, supported: priceProperties.join(', ') });
   if (own(value, 'amount') && value.amount !== null && !['number', 'string'].includes(typeof value.amount)) throw refuse('ITEM_EDIT_PRICE_AMOUNT_TYPE');
   if (own(value, 'currency') && value.currency !== null && typeof value.currency !== 'string') throw refuse('ITEM_EDIT_PRICE_CURRENCY_TYPE');
   return {
@@ -236,8 +238,8 @@ function readCustomFields(values, fields) {
 */
 export function readItemEditDocument(document, { expected, current, fields }) {
   readEnvelope(document, expected);
-  const unsupported = Object.keys(document.item).find(property => !itemProperties.includes(property));
-  if (unsupported) throw refuse('ITEM_EDIT_ITEM_UNSUPPORTED_PROPERTY', { property: unsupported, supported: itemProperties.join(', ') });
+  const unsupported = unknownProperty(document.item, itemProperties);
+  if (unsupported !== undefined) throw refuse('ITEM_EDIT_ITEM_UNSUPPORTED_PROPERTY', { property: unsupported, supported: itemProperties.join(', ') });
   const proposals = {};
   for (const property of Object.keys(document.item)) {
     if (property === 'customFields') continue;
@@ -248,17 +250,54 @@ export function readItemEditDocument(document, { expected, current, fields }) {
   return proposals;
 }
 
-export function parseItemEditDocument(text, context) {
+/*
+  JSON.parse keeps only the last of two members with the same name, so a document that names a
+  property twice would silently lose one of its values. Duplicates are found in the text itself,
+  after it parsed: names are compared decoded, so "name" and "\u006eame" are the same name. Throws
+  ITEM_EDIT_DUPLICATE_PROPERTY with the dotted path of the repeated member.
+*/
+function assertUniqueMembers(text) {
+  const stack = [];
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    const top = stack[stack.length - 1];
+    if (char === '"') {
+      let end = index + 1;
+      while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+      if (top?.names && top.expectName) {
+        const name = JSON.parse(text.slice(index, end + 1));
+        if (top.names.has(name)) throw refuse('ITEM_EDIT_DUPLICATE_PROPERTY', { property: [...top.path, name].join('.') });
+        top.names.add(name);
+        top.last = name;
+        top.expectName = false;
+      }
+      index = end;
+    } else if (char === '{' || char === '[') {
+      const path = top ? [...top.path, ...(top.names ? [top.last] : [])] : [];
+      stack.push(char === '{' ? { names: new Set(), expectName: true, path } : { path });
+    } else if (char === '}' || char === ']') stack.pop();
+    else if (char === ',' && top?.names) top.expectName = true;
+  }
+}
+
+/*
+  The text as a JSON value, read strictly: refused when it is too large, is not JSON, or repeats a
+  member name anywhere. Format JSON reads it the same way, so formatting never drops a duplicate.
+*/
+export function readItemEditJson(text) {
   if (text.length > MAX_ITEM_EDIT_JSON_LENGTH) throw refuse('ITEM_EDIT_TOO_LARGE', { max: MAX_ITEM_EDIT_JSON_LENGTH });
-  let document;
+  let value;
   try {
-    document = JSON.parse(text);
+    value = JSON.parse(text);
   } catch (error) {
     // The parser's wording comes from the JavaScript engine; it is kept as diagnostic context.
     throw Object.assign(refuse('INVALID_JSON', { detail: error.message }), { cause: error });
   }
-  return readItemEditDocument(document, context);
+  assertUniqueMembers(text);
+  return value;
 }
+
+export const parseItemEditDocument = (text, context) => readItemEditDocument(readItemEditJson(text), context);
 
 /* --- Review ---------------------------------------------------------------------------------- */
 
@@ -319,11 +358,8 @@ const VALIDATE = {
 // The problem of a proposed value as { code, params }, or null: the canonical rules the API applies.
 export function itemEditRowError(row, value) {
   try {
-    if (row.field) {
-      // A yes/no value of an item is always Yes or No in the form, so it is changed, never cleared.
-      if (row.field.type === 'boolean' && value === '' && row.current !== '') throw refuse('ITEM_EDIT_BOOLEAN_NOT_CLEARABLE', { field: row.field.name });
-      validateFieldValue(row.field.type, value, row.field.name);
-    } else VALIDATE[row.key]?.(value);
+    if (row.field) validateFieldValue(row.field.type, value, row.field.name);
+    else VALIDATE[row.key]?.(value);
     return null;
   } catch (error) {
     return error instanceof AppError ? errorBody(error) : { code: 'INVALID_REQUEST', params: {} };
@@ -332,13 +368,15 @@ export function itemEditRowError(row, value) {
 
 /*
   What a proposed value does to the current one: `unchanged`, `added` (to an empty value),
-  `cleared` (to empty), or `modified`.
+  `cleared` (to empty), or `modified`. A value the canonical rules refuse is never `unchanged`,
+  even where it reads as the current one (such as a price amount with leading zeros): it is shown
+  with its problem, not hidden as a no-op.
 */
 export function itemEditChange(row, value) {
   const before = comparable(row, row.current);
   const after = comparable(row, value);
-  if (before === after) return 'unchanged';
-  if (!before) return 'added';
+  if (before === after && !itemEditRowError(row, value)) return 'unchanged';
+  if (!before) return after ? 'added' : 'modified';
   return after ? 'modified' : 'cleared';
 }
 
@@ -384,7 +422,7 @@ const CUSTOM_TYPES = {
   text: 'string; "" clears it',
   number: 'number (or a numeric string); null clears it',
   date: 'string YYYY-MM-DD; null clears it',
-  boolean: 'true or false',
+  boolean: 'true or false; null leaves it unset',
   color: 'object { "key": <preset key or "custom">, "hex": "#RRGGBB" }; null clears it'
 };
 
