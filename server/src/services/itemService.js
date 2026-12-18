@@ -8,6 +8,7 @@ import { readFieldValues, readItemDetails, requiredText, validateIsNew, validate
 import { isConditionGrade } from '../../../shared/conditionGrades.js';
 import { COLOR_KEYS } from '../../../shared/colors.js';
 import { LIFECYCLE_FILTERS } from '../../../shared/itemLifecycle.js';
+import { itemEditRevision, itemEditSchema } from '../../../shared/itemEdit.js';
 
 const RETIREMENT_COLUMNS = ['retired_at', 'retired_reason', 'retired_recipient', 'retired_note', 'retired_location_snapshot',
   'retired_location_detail_snapshot', 'retired_parent_uuid_snapshot', 'retired_parent_name_snapshot'];
@@ -245,6 +246,9 @@ export class ItemService {
     // What a nested audit of this container would check: every item below it, not the item itself.
     item.descendant_count = item.children.length ? this.items.listSubtreeIds([item.id]).filter(id => id !== item.id).length : 0;
     item.open_transfer = this.history.openTransfer(item.id);
+    // The persisted revision and field schema that Edit as JSON exports and a conditional save checks.
+    item.edit_revision = itemEditRevision(item, item.fields);
+    item.edit_schema = itemEditSchema(item.category_id, item.category_name, item.fields);
     return this.present(item);
   }
 
@@ -445,9 +449,23 @@ export class ItemService {
     }).map(id => ({ ...this.present(this.items.findDetailed(id)), photos: this.photos.listMetadata(id) })));
   }
 
+  /*
+    An optional conditional save: `expected_revision` is the revision (shared/itemEdit.js) the client
+    reviewed its changes against. It is compared inside the update's transaction, so a newer write,
+    a changed field definition, or another item at this address refuses the save as a whole.
+  */
+  assertRevision(current, expected) {
+    if (expected === undefined) return;
+    if (typeof expected !== 'string') throw httpError(400, 'ITEM_EDIT_METADATA_INVALID', { property: 'expected_revision' });
+    if (itemEditRevision(current, this.items.listFieldValues(current.id, current.category_id)) !== expected) {
+      throw httpError(409, 'ITEM_EDIT_CONFLICT');
+    }
+  }
+
   update(id, body) {
     const updatedId = this.items.transaction(() => {
       const current = this.requireItem(id);
+      this.assertRevision(current, body?.expected_revision);
       const { values, attributes } = this.readAttributes(body, current);
       // History compares the item and everything inside it before and after the save.
       this.history.track('item_update', [current.id], () => {

@@ -115,7 +115,7 @@ in [`dashboard.md`](dashboard.md).
   (only for an active item without an open loan; a lent item is returned from its **Loan** card), and
   **QR Code**, then **More**. The **More** menu holds, in order: **Fill from URL** or **Refresh from
   Source** (URL import capability; Refresh when the item has a Source URL), **Translate with AI** (AI
-  capability), **Duplicate**, **Save as template**, a divider, **Retire item** or **Restore to
+  capability), **Edit as JSON** (see [Edit as JSON](item-edit-json.md)), **Duplicate**, **Save as template**, a divider, **Retire item** or **Restore to
   inventory** (retired items), a divider, and the red **Delete item**, which keeps its confirmation.
   Every entry keeps its former route or dialog; nothing is written until the opened form or dialog
   is saved.

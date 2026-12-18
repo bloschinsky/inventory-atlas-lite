@@ -58,7 +58,7 @@ export function itemImportTemplate(category, fields) {
   and colors (a { key, hex } object or its JSON text) their canonical JSON text; anything unreadable
   is kept as text so it stays visible next to its inline error.
 */
-const draftFieldValue = (type, value) => {
+export const draftFieldValue = (type, value) => {
   if (value === null || value === undefined) return '';
   if (type !== 'boolean' && type !== 'color') return String(value);
   try {

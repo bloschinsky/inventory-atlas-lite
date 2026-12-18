@@ -49,7 +49,7 @@ test.describe('on a desktop', () => {
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     // No duplicate Transfer shortcut in the menu; Delete is last, set apart, and red.
     expect(await menuLabels(page)).toEqual([
-      'Fill from URL', 'Translate with AI', 'Duplicate', 'Save as template', 'Retire item', 'Delete item'
+      'Fill from URL', 'Translate with AI', 'Edit as JSON', 'Duplicate', 'Save as template', 'Retire item', 'Delete item'
     ]);
     await expect(menu(page).getByRole('separator')).toHaveCount(2);
     await expect(menu(page).getByRole('button', { name: 'Delete item' })).toHaveClass(/text-danger/);
@@ -93,7 +93,7 @@ test.describe('on a desktop', () => {
     const plain = await newItem(request);
     await openItem(page, plain);
     await openItemActions(page);
-    expect(await menuLabels(page)).toEqual(['Duplicate', 'Save as template', 'Retire item', 'Delete item']);
+    expect(await menuLabels(page)).toEqual(['Edit as JSON', 'Duplicate', 'Save as template', 'Retire item', 'Delete item']);
 
     // A saved Source URL turns Fill from URL into Refresh from Source.
     await page.unroute('/api/capabilities');
@@ -121,7 +121,7 @@ test.describe('on a desktop', () => {
     expect(await barLabels(page)).toEqual(['Edit', 'QR Code', 'More']);
     await openItemActions(page);
     expect(await menuLabels(page)).toEqual([
-      'Fill from URL', 'Translate with AI', 'Duplicate', 'Save as template', 'Restore to inventory', 'Delete item'
+      'Fill from URL', 'Translate with AI', 'Edit as JSON', 'Duplicate', 'Save as template', 'Restore to inventory', 'Delete item'
     ]);
     await menu(page).getByRole('button', { name: 'Restore to inventory' }).click();
     await expect(page.getByRole('dialog', { name: `Restore ${retired.name}` })).toBeVisible();
@@ -144,7 +144,7 @@ test.describe('on a phone', () => {
 
       await toggle.tap();
       expect(await menuLabels(page)).toEqual([
-        'Transfer', 'Fill from URL', 'Translate with AI', 'Duplicate', 'Save as template', 'Retire item', 'Delete item'
+        'Transfer', 'Fill from URL', 'Translate with AI', 'Edit as JSON', 'Duplicate', 'Save as template', 'Retire item', 'Delete item'
       ]);
       const menuBox = await menu(page).boundingBox();
       expect(menuBox.x).toBeGreaterThanOrEqual(0);
@@ -181,7 +181,7 @@ test.describe('in Ukrainian on a dark phone', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
     await openItemActions(page, 'Більше дій');
     expect(await menuLabels(page)).toEqual([
-      'Передати', 'Заповнити з URL', 'Перекласти з AI', 'Дублювати', 'Зберегти як шаблон', 'Списати предмет', 'Видалити предмет'
+      'Передати', 'Заповнити з URL', 'Перекласти з AI', 'Редагувати як JSON', 'Дублювати', 'Зберегти як шаблон', 'Списати предмет', 'Видалити предмет'
     ]);
     await page.keyboard.press('Escape');
     await expect(menu(page)).toHaveCount(0);
