@@ -259,9 +259,10 @@ which moves the built release into place without copying it, and restarts it. If
 does not start or does not pass its `/api/health` check within the timeout, or anything else fails
 once the service is stopped, the previous code is restored and restarted automatically, together with
 the database backup it took before the update, because a failed release may already have migrated the
-schema. If that recovery fails (the database cannot be restored, or the previous version does not
-start), the updater says so, leaves the service stopped rather than starting old code on an
-unrestored database, and keeps the backup for a manual restore. The data directory and the
+schema. The recovery touches the code and the database only once systemd reports the service as
+stopped. If it fails (the service does not stop, the database cannot be restored, or the previous
+version does not start), the updater says so, never starts old code on an unrestored database, names
+the state the service is in, and keeps the backup for a manual restore. The data directory and the
 environment file are never replaced. Only one update runs at a time.
 
 At most the last 5 pre-update backups are kept, including the new one: right before writing it, the
@@ -298,6 +299,9 @@ needs all grow with use. At its peak an update needs room for:
   `/opt/inventory-atlas-lite/app` (on an installation from 0.81 about 700 MB, so about 1 GB);
 - the pre-update backup: the size of `inventory.sqlite` plus its `-wal` file;
 - 256 MiB to spare.
+
+A rollback needs room for a second copy of the database next to that backup, so with a database
+larger than the build, two copies of the database plus the margin are what counts.
 
 The updater measures these before it downloads anything. It counts as free what it removes itself
 before it needs the space: the previous release's code (`/opt/inventory-atlas-lite/previous`), work

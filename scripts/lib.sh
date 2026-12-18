@@ -284,9 +284,11 @@ ial_backups_to_prune() {
 # True when the next backup stays within IAL_KEEP_BACKUPS: there is no file the updater did not
 # write, so the rotation can run, or there are still fewer backups than the limit without it.
 ial_backup_rotation_ok() {
-  local count
+  local count=0 path
   ial_backups_to_prune >/dev/null && return 0
-  count=$(ls -A "$IAL_BACKUP_DIR" | grep -Ec "^$IAL_BACKUP_NAME$" || true)
+  for path in "$IAL_BACKUP_DIR"/inventory-*.sqlite; do
+    basename "$path" | grep -Eq "^$IAL_BACKUP_NAME$" && count=$((count + 1))
+  done
   [ "$count" -lt "$IAL_KEEP_BACKUPS" ]
 }
 
@@ -321,8 +323,9 @@ ial_space_fits() { # required-bytes available-bytes
   [ "$IAL_STATUS_AVAILABLE" -ge "$IAL_STATUS_REQUIRED" ]
 }
 
-# Succeeds when the update has room at both of its peaks: the build, and the backup next to the
-# built release. On failure IAL_STATUS_REQUIRED and IAL_STATUS_AVAILABLE describe the peak that
+# Succeeds when the update has room at all of its peaks: the build, the backup next to the built
+# release, and a rollback, which writes a copy of that backup next to the database while the backup
+# itself stays (the failed release's code is removed first). On failure IAL_STATUS_REQUIRED and IAL_STATUS_AVAILABLE describe the peak that
 # does not fit. Nothing is changed either way.
 ial_check_update_space() {
   local build backup code_free data_free reclaim_code reclaim_backups prune
@@ -342,16 +345,25 @@ ial_check_update_space() {
   code_free=$(( $(ial_free "$IAL_APP_ROOT") + reclaim_code ))
   data_free=$(( $(ial_free "$IAL_DATA_DIR") + reclaim_backups ))
   if [ "$(stat -c %d "$IAL_APP_ROOT")" = "$(stat -c %d "$IAL_DATA_DIR")" ]; then
-    ial_space_fits "$build" "$code_free" && ial_space_fits $((build + backup)) $((code_free + reclaim_backups))
+    ial_space_fits "$build" "$code_free" \
+      && ial_space_fits $((build + backup)) $((code_free + reclaim_backups)) \
+      && ial_space_fits $((backup * 2)) $((code_free + reclaim_backups))
   else
-    ial_space_fits "$build" "$code_free" && ial_space_fits "$backup" "$data_free"
+    ial_space_fits "$build" "$code_free" && ial_space_fits $((backup * 2)) "$data_free"
   fi
 }
 
-# Succeeds when the backup directory, as it is now, has room for the backup and the margin.
-ial_check_backup_space() {
-  ial_space_fits "$(ial_size "$IAL_DATA_DIR/inventory.sqlite" "$IAL_DATA_DIR/inventory.sqlite-wal")" \
-    "$(ial_free "$IAL_BACKUP_DIR")"
+# Succeeds when the disk, as it is now, has room for the backup and for the copy of it a rollback
+# writes, plus the margin. The built release, given as the argument, counts as free when it is on
+# the same filesystem, because a rollback removes it before it restores the database.
+ial_check_backup_space() { # built-release-directory
+  local backup freed=0
+  backup=$(ial_size "$IAL_DATA_DIR/inventory.sqlite" "$IAL_DATA_DIR/inventory.sqlite-wal")
+  if [ -n "${1:-}" ] && [ "$(stat -c %d "$1")" = "$(stat -c %d "$IAL_BACKUP_DIR")" ]; then
+    freed=$(ial_disk_usage "$1")
+  fi
+  ial_space_fits "$backup" "$(ial_free "$IAL_BACKUP_DIR")" \
+    && ial_space_fits $((backup * 2)) $(( $(ial_free "$IAL_BACKUP_DIR") + freed ))
 }
 
 ial_free_update_space() {
@@ -387,7 +399,7 @@ ial_build_app() { # source directory
   # told not to, and unpacking them is what the OOM killer stops in a default 1 GiB container. The
   # application only ever creates CPU sessions. The release also carries .npmrc for the same reason,
   # because an older installed updater runs this step from its own copy of this file.
-  ( cd "$1" && export npm_config_cache="$cache" && ONNXRUNTIME_NODE_INSTALL=skip npm ci --no-audit --no-fund ) \
+  ( cd "$1" && npm_config_cache="$cache" ONNXRUNTIME_NODE_INSTALL=skip npm ci --no-audit --no-fund ) \
     || ial_die "npm ci failed."
   rm -rf "$cache"
   ial_log "Building the production client"
@@ -395,7 +407,7 @@ ial_build_app() { # source directory
   ( cd "$1" && npm run build ) || ial_die "The production build failed."
   ial_log "Removing development-only dependencies"
   ial_update_step pruning_dependencies
-  ( cd "$1" && export npm_config_cache="$cache" && npm prune --omit=dev --no-audit --no-fund ) \
+  ( cd "$1" && npm_config_cache="$cache" npm prune --omit=dev --no-audit --no-fund ) \
     || ial_warn "Could not prune development dependencies."
   rm -rf "$cache" "$1/.git" "$1/test" "$1/test-results"
 }
@@ -417,12 +429,37 @@ ial_rollback_code() {
   mv "$IAL_APP_ROOT/previous" "$IAL_APP_DIR"
 }
 
+# True only when systemd reports the service as fully stopped, so no process holds the database.
+ial_service_stopped() {
+  case $(systemctl show -p ActiveState --value "$IAL_SERVICE" 2>/dev/null) in
+    inactive|failed) return 0 ;;
+  esac
+  return 1
+}
+
+IAL_DATABASE_FILES='inventory.sqlite inventory.sqlite-wal inventory.sqlite-shm'
+
+# Moves the database files set aside by ial_restore_database back into place.
+ial_put_back_database() { # aside-directory
+  local name kept=0
+  for name in $IAL_DATABASE_FILES; do
+    [ -e "$1/$name" ] || continue
+    if ! mv -f "$1/$name" "$IAL_DATA_DIR/$name"; then
+      kept=1
+      ial_warn "The replaced $name could not be put back and stays in $1."
+    fi
+  done
+  [ "$kept" = 1 ] || rmdir "$1" 2>/dev/null || true
+}
+
 # Restoring the code is not enough when the failed release already migrated the schema, so a
 # rollback puts the pre-update database back as well. The service must be stopped when this runs.
-# The copy is written next to the database and verified first, so a full disk or a failed copy
-# leaves the live database and its journal exactly as they were.
+# The copy is written next to the database and verified first. The replaced database and its
+# journal are then moved aside, not deleted, until the copy is in place, so a failure at any point
+# leaves them as they were, and the restored database never meets the old journal. Every step is
+# checked on its own, because callers run this as a condition, where errexit does not apply.
 ial_restore_database() { # backup file
-  local live=$IAL_DATA_DIR/inventory.sqlite tmp
+  local tmp aside name
   [ -s "$1" ] || return 1
   tmp=$(mktemp "$IAL_DATA_DIR/.inventory-restore.XXXXXX") || return 1
   if ! cp -f "$1" "$tmp" || ! cmp -s "$1" "$tmp" \
@@ -430,9 +467,24 @@ ial_restore_database() { # backup file
     rm -f "$tmp"
     return 1
   fi
-  # The restored file is a complete database, so the journal of the failed release must not survive.
-  rm -f "$live-wal" "$live-shm"
-  mv -f "$tmp" "$live"
+  if ! aside=$(mktemp -d "$IAL_DATA_DIR/.inventory-replaced.XXXXXX"); then
+    rm -f "$tmp"
+    return 1
+  fi
+  for name in $IAL_DATABASE_FILES; do
+    if [ -e "$IAL_DATA_DIR/$name" ] && ! mv -f "$IAL_DATA_DIR/$name" "$aside/$name"; then
+      rm -f "$tmp"
+      ial_put_back_database "$aside"
+      return 1
+    fi
+  done
+  if ! mv -f "$tmp" "$IAL_DATA_DIR/inventory.sqlite"; then
+    rm -f "$tmp"
+    ial_put_back_database "$aside"
+    return 1
+  fi
+  # The restored database is in place; the failed release's files are only taking up space now.
+  rm -rf "$aside" || ial_warn "Could not remove $aside, which holds the replaced database."
 }
 
 # --- privileged update trigger ---------------------------------------------

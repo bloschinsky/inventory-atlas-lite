@@ -47,6 +47,8 @@ fi
 
 # An installation updated from a release older than the status file still has that release's
 # lib.sh in place until the swap below replaces it.
+# shellcheck disable=SC2317 # the fallbacks only run with an older lib.sh, which shellcheck cannot see
+{
 command -v ial_update_status >/dev/null 2>&1 || ial_update_status() { :; }
 command -v ial_update_step >/dev/null 2>&1 || ial_update_step() { :; }
 command -v ial_check_update_space >/dev/null 2>&1 || ial_check_update_space() { :; }
@@ -55,6 +57,8 @@ command -v ial_out_of_space >/dev/null 2>&1 || ial_out_of_space() { return 1; }
 command -v ial_prune_backups >/dev/null 2>&1 || ial_prune_backups() { :; }
 command -v ial_backup_rotation_ok >/dev/null 2>&1 || ial_backup_rotation_ok() { :; }
 command -v ial_check_backup_space >/dev/null 2>&1 || ial_check_backup_space() { :; }
+command -v ial_service_stopped >/dev/null 2>&1 || ial_service_stopped() { ! systemctl is-active --quiet "$IAL_SERVICE"; }
+}
 
 ial_require_root
 [ -d "$IAL_APP_DIR" ] || ial_die "No installation found in $IAL_APP_DIR."
@@ -98,13 +102,15 @@ SERVICE_STOPPED=0
 SWAP_STARTED=0
 NEW_STARTED=0
 
-# Reports a recovery that could not bring the previous version back. The service stays stopped:
-# starting the old code on a database the new release may have migrated could damage it.
+# Reports a recovery that could not bring the previous version back, with the state the service is
+# really in. Old code is never started on a database the new release may have migrated.
 rollback_failed() { # message
+  local state
+  state=$(systemctl show -p ActiveState --value "$IAL_SERVICE" 2>/dev/null) || state=''
   IAL_STATUS_REASON=rollback_failed
-  ial_update_status failed "$1" rolling_back
+  ial_update_status failed "$1 The service is ${state:-in an unknown state}." rolling_back
   STATUS_REPORTED=1
-  ial_warn "$1 The pre-update backup is ${BACKUP_PATH:-missing}."
+  ial_warn "$1 The service is ${state:-in an unknown state}. The pre-update backup is ${BACKUP_PATH:-missing}."
 }
 
 # Puts the previous code back, and the pre-update database too once the new release has run, then
@@ -116,6 +122,18 @@ recover() {
   ial_warn "Restoring version $CURRENT_VERSION."
   ial_update_status installing "Restoring version $CURRENT_VERSION" rolling_back
   systemctl stop "$IAL_SERVICE" || true
+  # Nothing is touched while a process of the service may still hold the database.
+  if ! ial_service_stopped; then
+    if [ "$SWAP_STARTED" = 0 ]; then
+      # The code was never swapped, so the installation is unchanged; the failure keeps its reason.
+      ial_update_status failed "The service could not be stopped; the installation was not changed." "$failed_step"
+      STATUS_REPORTED=1
+      ial_warn "The service could not be stopped; the installation was not changed."
+      return 1
+    fi
+    rollback_failed "The update failed and the service could not be stopped, so nothing was rolled back."
+    return 1
+  fi
   if [ "$SWAP_STARTED" = 1 ] && [ -d "$IAL_APP_ROOT/previous" ]; then
     ial_rollback_code || { rollback_failed "The update failed and the previous code could not be put back."; return 1; }
   fi
@@ -194,9 +212,9 @@ backup_database() {
     ial_die "$IAL_BACKUP_DIR holds files the updater did not create, so no old backup may be removed for the new one. The installation was not changed."
   }
   # Measured after the rotation, on the disk as it really is, before the backup can fill it.
-  if ! ial_check_backup_space; then
+  if ! ial_check_backup_space "$STAGING"; then
     IAL_STATUS_REASON=disk_full
-    ial_die "Not enough free disk space for the pre-update backup: $(ial_mib "$IAL_STATUS_REQUIRED") needed, $(ial_mib "$IAL_STATUS_AVAILABLE") available. The installation was not changed."
+    ial_die "Not enough free disk space for the pre-update backup and a rollback: $(ial_mib "$IAL_STATUS_REQUIRED") needed, $(ial_mib "$IAL_STATUS_AVAILABLE") available. The installation was not changed."
   fi
   if ! output=$(cd "$IAL_APP_DIR" && runuser -u "$IAL_USER" -- env DATA_DIR="$IAL_DATA_DIR" \
     timeout 300 /usr/local/bin/node server/src/cli/backup.js "$target" 2>&1); then
@@ -261,6 +279,7 @@ ial_update_step stopping_service
 # From here on any failure goes through recover() in the exit trap.
 SERVICE_STOPPED=1
 systemctl stop "$IAL_SERVICE"
+ial_service_stopped || ial_die "$IAL_SERVICE did not stop."
 ial_update_step swapping_code
 SWAP_STARTED=1
 ial_install_code "$STAGING"

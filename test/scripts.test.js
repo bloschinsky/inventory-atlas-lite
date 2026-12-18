@@ -153,6 +153,14 @@ test('the updater reports progress and rolls the database back with the code', {
     ial_restore_database "$IAL_DATA_DIR/backup.sqlite" || echo "failed-copy-refused"
     unset -f cp
     echo "kept=$(cat "$IAL_DATA_DIR/inventory.sqlite") $(cat "$IAL_DATA_DIR/inventory.sqlite-wal") $(ls -A "$IAL_DATA_DIR" | grep -c restore)"
+    # A journal that cannot be moved aside, or a verified copy that cannot be renamed into place,
+    # leaves the replaced database together with its journal, and nothing reports success.
+    for fault in inventory.sqlite-wal .inventory-restore; do
+      mv() { case "$2" in *"$fault"*) return 1 ;; esac; command mv "$@"; }
+      ial_restore_database "$IAL_DATA_DIR/backup.sqlite" && echo "restored-despite-$fault"
+      unset -f mv
+      echo "after-$fault=$(cat "$IAL_DATA_DIR/inventory.sqlite") $(cat "$IAL_DATA_DIR/inventory.sqlite-wal") $(ls -A "$IAL_DATA_DIR" | grep -c -e restore -e replaced)"
+    done
 
     echo PORT=3000 >"$IAL_ENV_FILE"
     ial_ensure_env_value DEPLOYMENT_TYPE proxmox-lxc
@@ -178,6 +186,9 @@ test('the updater reports progress and rolls the database back with the code', {
   assert.match(result.stdout, /missing-backup-refused/);
   assert.match(result.stdout, /failed-copy-refused/);
   assert.match(result.stdout, /kept=migrated journal 0/);
+  assert.doesNotMatch(result.stdout, /restored-despite/);
+  assert.match(result.stdout, /after-inventory\.sqlite-wal=migrated journal 0/);
+  assert.match(result.stdout, /after-\.inventory-restore=migrated journal 0/);
 
   // The deployment type is added once and an existing setting is never overwritten.
   assert.match(result.stdout, /env=2 PORT=3000 DEPLOYMENT_TYPE=proxmox-lxc/);
@@ -407,7 +418,8 @@ test('the space check counts the build, the backup, and what the update may free
   // The previous code and the backups rotation will remove count as free, and nothing is deleted.
   const reclaimed = check({ free: 10, app: 8, database: 6, previous: 8, backups: ['20261201-120000', '20261202-120000', '20261203-120000'] });
   assert.match(reclaimed.stdout, /^fits$/m);
-  assert.match(reclaimed.stdout, /required=19 available=24/);
+  // When everything fits, the numbers are those of the last peak checked: the rollback, 2 x 6 + 1.
+  assert.match(reclaimed.stdout, /required=13 available=24/);
   assert.match(reclaimed.stdout, /previous/);
   assert.match(reclaimed.stdout, /inventory-20261201-120000\.sqlite/);
 
@@ -415,6 +427,13 @@ test('the space check counts the build, the backup, and what the update may free
   const build = check({ free: 10, app: 8, database: 6, backups: ['20261201-120000', '20261202-120000', '20261203-120000'] });
   assert.match(build.stdout, /^refused$/m);
   assert.match(build.stdout, /required=13 available=10/);
+
+  // A rollback writes a copy of the backup next to the database while the backup stays, so a
+  // database larger than the build needs room for two copies of it.
+  const rollback = check({ free: 48, app: 8, database: 24 });
+  assert.match(rollback.stdout, /^refused$/m);
+  assert.match(rollback.stdout, /required=49 available=48/);
+  assert.match(check({ free: 49, app: 8, database: 24 }).stdout, /^fits$/m);
 
   // A sparse remnant is long but occupies almost no blocks, so deleting it frees almost nothing.
   // Filesystems without sparse files (NTFS under Git Bash) allocate it in full, so this is skipped there.
@@ -424,6 +443,28 @@ test('the space check counts the build, the backup, and what the update may free
     assert.match(remnant.stdout, /^refused$/m);
     assert.match(remnant.stdout, /required=13 available=12/);
   }
+});
+
+test('the backup is only written when a rollback could restore it', { skip: !bashAvailable }, () => {
+  // Measured right before the backup: room for it and for the copy a rollback writes, where the
+  // built release counts as free because a rollback removes it first.
+  const check = free => sourced(`
+    root=$(mktemp -d)
+    IAL_DATA_DIR="$root/var"; IAL_BACKUP_DIR="$IAL_DATA_DIR/backups"
+    IAL_SPACE_MARGIN=1048576
+    mkdir -p "$IAL_BACKUP_DIR" "$root/built"
+    head -c $((24 * 1048576)) /dev/urandom >"$IAL_DATA_DIR/inventory.sqlite"
+    head -c $((8 * 1048576)) /dev/urandom >"$root/built/code"
+    ial_free() { echo $((${free} * 1048576)); }
+    if ial_check_backup_space "$root/built"; then echo fits; else echo refused; fi
+    echo "required=$((IAL_STATUS_REQUIRED / 1048576)) available=$((IAL_STATUS_AVAILABLE / 1048576))"
+    rm -rf "$root"
+  `);
+  const tight = check(40);
+  assert.equal(tight.status, 0, tight.stderr);
+  assert.match(tight.stdout, /^refused$/m);
+  assert.match(tight.stdout, /required=49 available=48/);
+  assert.match(check(41).stdout, /^fits$/m);
 });
 
 test('an update without the space it needs stops before the download and changes nothing', { skip: !bashAvailable }, () => {
@@ -457,7 +498,8 @@ systemctl() { echo reached-systemd >&2; return 1; }
       echo "status=$(cat "$root/var/update-status.json")"
     `);
     assert.match(result.stdout, /exit=1/);
-    assert.match(result.stderr, /Not enough free disk space for the update: \d+ MiB needed, 1 MiB available/);
+    // The empty previous directory counts with the block it occupies, which rounds up to 2 MiB on Linux.
+    assert.match(result.stderr, /Not enough free disk space for the update: \d+ MiB needed, [12] MiB available/);
     assert.doesNotMatch(result.stderr, /reached-/);
     assert.match(result.stdout, /^unchanged$/m, 'the refused update changed the installation');
     assert.ok(Number(/seconds=(\d+)/.exec(result.stdout)[1]) < 10);
@@ -465,7 +507,7 @@ systemctl() { echo reached-systemd >&2; return 1; }
     assert.equal(status.state, 'failed');
     assert.equal(status.step, 'checking_space');
     assert.equal(status.reason, 'disk_full');
-    assert.equal(status.availableBytes, 1048576);
+    assert.ok(status.availableBytes >= 1048576 && status.availableBytes < 1048576 + 65536, `available ${status.availableBytes}`);
     assert.ok(status.requiredBytes > 30 * 1048576, `required ${status.requiredBytes}`);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -506,15 +548,25 @@ ial_build_app() { ial_update_step installing_dependencies; ial_update_step pruni
 ial_install_update_units() { :; }
 ial_install_auth_command() { :; }
 systemctl() {
+  local stops
   echo "systemctl $*" >>"@ROOT@/calls"
-  [ "$1" = start ] || return 0
-  if [ "$(ial_app_version "$IAL_APP_DIR")" = 0.10.0 ]; then
-    # The new release migrates the schema as soon as it runs.
-    echo migrated >"$IAL_DATA_DIR/inventory.sqlite"
-    [ "@{FAIL:-none}" != start-new ]
-  else
-    [ "@{FAIL:-none}" != start-old ]
-  fi
+  case $1 in
+    show) cat "@ROOT@/state" ;;
+    stop)
+      # A stop that fails leaves the service running.
+      stops=$(grep -c 'systemctl stop' "@ROOT@/calls")
+      case @{FAIL:-none}:$stops in stop-first:1|stop-first:2|stop-recovery:2) return 1 ;; esac
+      echo inactive >"@ROOT@/state" ;;
+    start)
+      if [ "$(ial_app_version "$IAL_APP_DIR")" = 0.10.0 ]; then
+        # The new release migrates the schema as soon as it runs.
+        echo migrated >"$IAL_DATA_DIR/inventory.sqlite"
+        [ "@{FAIL:-none}" != start-new ] || { echo failed >"@ROOT@/state"; return 1; }
+      else
+        [ "@{FAIL:-none}" != start-old ] || { echo failed >"@ROOT@/state"; return 1; }
+      fi
+      echo active >"@ROOT@/state" ;;
+  esac
 }
 ial_wait_for_health() { [ "$3" = 0.9.0 ] || [ "@{FAIL:-none}" = none ]; }
 if [ "@{FAIL:-none}" = restore ]; then ial_restore_database() { return 1; }; fi
@@ -530,6 +582,7 @@ if [ "@{FAIL:-none}" = restore ]; then ial_restore_database() { return 1; }; fi
       echo before >"$root/var/inventory.sqlite"
       echo PORT=3000 >"$root/env"
       touch "$root/calls"
+      echo active >"$root/state"
       ${setup}
       FAIL=${fail} IAL_LIB="$root/lib.sh" bash scripts/update.sh --version ${version}; echo "exit=$?"
       echo "status=$(cat "$root/var/update-status.json")"
@@ -551,7 +604,7 @@ if [ "@{FAIL:-none}" = restore ]; then ial_restore_database() { return 1; }; fi
       backups: value('backups').split(' ').filter(Boolean),
       starts: Number(value('starts')),
       resolved: Number(value('resolved')),
-      left: value('left')
+      left: value('left').split(' ').filter(name => name && name !== '.update-lock').sort().join(' ')
     };
   } finally {
     rmSync(temp, { recursive: true, force: true });
@@ -565,7 +618,7 @@ test('the updater installs a release and keeps one backup of it', { skip: !bashA
   assert.equal(run.code, '"version": "0.10.0"');
   assert.equal(run.backups.length, 1);
   // Only the new code and the replaced one for a later rollback remain: no work directory.
-  assert.match(run.left, /^app previous( \.update-lock)?$/);
+  assert.equal(run.left, 'app previous');
 });
 
 test('a failed download, checksum or unpack reports the step it failed in', { skip: !bashAvailable }, () => {
@@ -583,7 +636,7 @@ test('a failed download, checksum or unpack reports the step it failed in', { sk
     assert.equal(run.code, '"version": "0.9.0"');
     assert.equal(run.starts, 0);
     assert.deepEqual(run.backups, []);
-    assert.match(run.left, /^app( \.update-lock)?$/, `${fail} left its work directory behind`);
+    assert.equal(run.left, 'app', `${fail} left its work directory behind`);
   }
 });
 
@@ -620,6 +673,26 @@ test('a rollback that cannot restore the database or start the old version says 
   assert.deepEqual(restart.state, { state: 'failed', step: 'rolling_back', reason: 'rollback_failed' });
   assert.equal(restart.database, 'before');
   assert.equal(restart.backups.length, 1);
+});
+
+test('recovery touches nothing while the service may still hold the database', { skip: !bashAvailable }, () => {
+  // The service does not stop for the recovery after a failed health check: no code rollback, no
+  // restore, no start of the old version, and no claim of a rollback.
+  const stuck = runUpdater('stop-recovery');
+  assert.equal(stuck.exit, '1', stuck.result.stderr);
+  assert.deepEqual(stuck.state, { state: 'failed', step: 'rolling_back', reason: 'rollback_failed' });
+  assert.equal(stuck.code, '"version": "0.10.0"');
+  assert.equal(stuck.database, 'migrated');
+  assert.equal(stuck.starts, 1);
+  assert.equal(stuck.backups.length, 1);
+
+  // The service never stops for the swap: the installation is unchanged and says why.
+  const first = runUpdater('stop-first');
+  assert.equal(first.exit, '1', first.result.stderr);
+  assert.deepEqual(first.state, { state: 'failed', step: 'stopping_service', reason: 'install_failed' });
+  assert.equal(first.code, '"version": "0.9.0"');
+  assert.equal(first.database, 'before');
+  assert.equal(first.starts, 0);
 });
 
 test('an update never brings the backups above the limit when foreign files block the rotation', { skip: !bashAvailable }, () => {

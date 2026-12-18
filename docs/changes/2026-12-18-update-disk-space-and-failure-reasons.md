@@ -21,7 +21,8 @@ backups within the limit, and reports why it failed. See
   when code and data are on different ones). What deleting frees is counted in disk blocks, without
   blocks shared through hard links, so a sparse remnant cannot make up free space; the code is
   measured in disk blocks too, the database by its logical size. The updater measures again after
-  removing the previous code, and checks the real free space before writing the backup. A refusal
+  removing the previous code, and checks the real free space before writing the backup. Both checks
+  also reserve the rollback's peak: a copy of the backup next to the database while the backup stays. A refusal
   happens before the download, changes nothing, and reports `disk_full` with `requiredBytes` and
   `availableBytes`.
 - **One copy of the release.** The release is built in `/opt/inventory-atlas-lite/.update.*` on the
@@ -44,10 +45,14 @@ backups within the limit, and reports why it failed. See
 - **Recovery.** Every failure once the service is being stopped (stop, swap, units, start of the new
   version, health check) goes through one recovery, also from the exit trap: the previous code comes
   back, the pre-update database too once the new version has been started, and `rolled_back` is
-  reported, with the original step and reason, only when the previous version is healthy again. The
-  restore writes a verified copy beside the database and renames it into place, so a failed copy
-  leaves the live database alone. A failed restore, restart, or health check of the previous version
-  reports `rollback_failed` at `rolling_back` and never starts old code on an unrestored database.
+  reported, with the original step and reason, only when the previous version is healthy again. It
+  touches code and database only once systemd reports the service `inactive` or `failed`. The
+  restore writes and verifies a copy beside the database, moves the replaced database and its journal
+  aside, and renames the copy into place, putting everything back if any step fails. A service that
+  does not stop, a failed restore, or a failed restart or health check of the previous version reports
+  `rollback_failed` at `rolling_back` (or, before the swap, the original failure with the
+  installation unchanged), names the service's real state, and never starts old code on an
+  unrestored database.
   The download runs in the updater's own shell instead of `$( )`, so a failed download, checksum, or
   unpack reports its own step.
 - **Failure status.** The status file carries `reason`, `requiredBytes`, and `availableBytes`. A final
@@ -114,7 +119,12 @@ container for this change.
   health check and a failed start rolled back with the database; a failed restore and a failed
   restart of the old version as `rollback_failed` without starting it; the backup limit with a
   foreign file), plus the space check with real files and a sparse remnant (on filesystems with
-  sparse files) and a restore whose copy fails. After these fixes: `npm run lint` passed, `npm test` 549 tests (548
+  sparse files) and a restore whose copy fails. Second review round: a service that does not stop
+  (for the swap, and for the recovery), a journal that cannot be moved aside and a final rename that
+  fails, and the rollback's space peak with a database larger than the code. `test/scripts.test.js`
+  also ran on Linux (node:24-bookworm in Docker) with shellcheck 0.9.0: 28/28 passed. After the second
+  round: `npm run lint` passed, `npm test` passed apart from three unrelated Windows flakes that pass
+  on rerun (auth, cloud backup, color field), `npm run build` passed, and `npm run test:e2e` 403 passed. After these fixes: `npm run lint` passed, `npm test` 549 tests (548
   passed, 1 skipped: shellcheck), `npm run build` passed, and `test/e2e/about.spec.js` 11 passed.
 - Not done here: a real update on a Proxmox container (or disposable LXC) with a nearly full disk,
   refused cleanly and successful with just enough space, and a measured peak. That needs a Linux

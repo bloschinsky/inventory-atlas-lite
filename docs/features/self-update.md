@@ -161,15 +161,25 @@ checksum, back up SQLite, stop the service, swap the code, reinstall the units, 
 
 Every failure once the service is being stopped goes through the same recovery (`recover` in
 `scripts/update.sh`, also run from the exit trap): a failed stop, swap, unit reload, or start of the
-new version, not only a failed health check. It puts the previous code back when the swap has begun,
+new version, not only a failed health check. It first stops the service and goes on only once
+systemd reports it `inactive` or `failed`, so no process can still hold the database; the main flow
+checks the same after its own stop, before the swap. A service that does not stop is never worked
+around: when the code was not swapped yet, the installation is unchanged and the update reports
+`failed` with the original step and reason (`install_failed` for the stop); after the swap it
+reports `rollback_failed` and touches neither the code nor the database. Then it puts the previous code back when the swap has begun,
 restores the pre-update database once the new version has been started (it may have migrated the
 schema even if the start then failed), starts the previous version, and reports `rolled_back` with
 the step and reason of the original failure only when that version passes its health check. The
-restore writes a verified copy next to the database and renames it into place, so a failed copy, for
-example on a full disk, leaves the live database and its journal untouched. When the code cannot be
+restore writes a copy of the backup next to the database and verifies it with `cmp`, then moves the
+replaced database and its `-wal`/`-shm` aside into a directory of their own and renames the copy
+into place. Every step is checked on its own; if any fails (the copy, for example on a full disk,
+moving a journal aside, or the final rename), whatever was moved aside is put back, so the live
+database keeps its own journal and the restored one never meets a stale one. Only after the rename
+is the set-aside directory removed. When the code cannot be
 put back, the database cannot be restored, or the previous version does not start or stay healthy,
 the updater reports `failed` with the step `rolling_back` and the reason `rollback_failed`, keeps
-the pre-update backup, and does not start the previous version on a database it could not restore.
+the pre-update backup, and does not start the previous version on a database it could not restore. The status message and
+the journal name the state systemd reports for the service, rather than assuming it is stopped.
 
 ## Disk space, rotation, and failure reasons
 
@@ -187,9 +197,13 @@ before it downloads anything and keeps its own peak low:
    blocks they share through hard links with the code or the database), so a sparse remnant cannot
    make up free space. After removing the previous code and the work directories the updater measures
    again, and after the rotation it checks the real free space for the backup before writing it, so
-   storage sharing that `du` cannot see is caught before anything fills the disk. Both peaks are checked: the build alone (before
-   the rotation has freed anything) and the build plus the backup. When the code and the data are
-   on different filesystems, each is checked on its own. A refusal changes nothing and reports
+   storage sharing that `du` cannot see is caught before anything fills the disk. Three peaks are
+   checked: the build alone (before the rotation has freed anything), the build plus the backup, and
+   a rollback, which writes a copy of the backup next to the database while the backup itself stays
+   (two copies of the database; the failed release's code is removed first). When the code and the
+   data are on different filesystems, each is checked on its own, and the data filesystem needs room
+   for the two copies. The check right before the backup also asks for room for the backup and its
+   rollback copy, counting the built release as free when it shares the filesystem. A refusal changes nothing and reports
    `disk_full` with the space needed and available of the peak that does not fit.
 2. **One copy of the release.** The release is downloaded, unpacked, and built in
    `/opt/inventory-atlas-lite/.update.*`, on the code's own filesystem; the archive is removed once it
