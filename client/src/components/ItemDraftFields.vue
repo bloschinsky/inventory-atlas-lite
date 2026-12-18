@@ -13,9 +13,9 @@ import { CONDITION_GRADES_BEST_FIRST } from '../conditionGrades.js';
 /*
   The item values shared by the item form and the template editor, bound to the form state of
   useItemDraftForm. For a template every value is an optional default: the item name may stay empty
-  and a yes/no field may stay unset. An existing item's yes/no field that has no value yet (and a
-  copy of one) shows as Not set until a value is chosen, so the form never sets it unasked; a new
-  item's starts at No. A duplicated item only gets a hint next to its copied serial
+  and a yes/no field may stay unset. An existing item's yes/no field that has no value (and a copy
+  of one, or one cleared through Edit as JSON) offers and shows Not set, so the form never sets it
+  unasked; a new item's starts at No. A duplicated item only gets a hint next to its copied serial
   number. The default slot sits before the description, for the item's container picker.
   `translatable` adds the Translate action to the text fields; the item form passes it while AI is
   enabled, and the template editor never does.
@@ -31,11 +31,16 @@ const form = defineModel('form', { type: Object, required: true });
 const currencies = Intl.supportedValuesOf('currency');
 const conditionHelpOpen = ref(false);
 
-// The yes/no fields that were unset when they appeared; they keep their Not set choice.
+/*
+  The yes/no fields that are or have been unset since their category's fields appeared, such as one
+  cleared through Edit as JSON; they keep their Not set choice, so the select never shows a blank.
+*/
 const unsetBooleans = ref(new Set());
-watch(() => props.fields, fields => {
-  unsetBooleans.value = new Set(fields.filter(field => field.type === 'boolean' && form.value.field_values[field.id] === '').map(field => field.id));
-}, { immediate: true });
+const unsetNow = () => props.fields.filter(field => field.type === 'boolean' && form.value.field_values[field.id] === '').map(field => field.id);
+watch(() => props.fields, () => { unsetBooleans.value = new Set(unsetNow()); }, { immediate: true });
+watch(unsetNow, ids => {
+  if (ids.some(id => !unsetBooleans.value.has(id))) unsetBooleans.value = new Set([...unsetBooleans.value, ...ids]);
+});
 
 /*
   The field being translated: `key` is a core field name or `field:<id>` for a custom text field, as

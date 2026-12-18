@@ -10,7 +10,7 @@ import { startServer, stopServer } from './serverProcess.js';
 process.env.DATA_DIR = await mkdtemp(path.join(os.tmpdir(), 'item-edit-test-'));
 
 const {
-  ITEM_EDIT_FORMAT, ITEM_EDIT_VERSION, MAX_ITEM_EDIT_JSON_LENGTH, applyItemEdit, itemEditAiPrompt, itemEditChange, itemEditDocument,
+  ITEM_EDIT_FORMAT, ITEM_EDIT_VERSION, MAX_ITEM_EDIT_DEPTH, MAX_ITEM_EDIT_JSON_LENGTH, applyItemEdit, itemEditAiPrompt, itemEditChange, itemEditDocument,
   itemEditFileName, itemEditRowError, itemEditRows, itemEditValues, parseItemEditDocument, readItemEditDocument, readItemEditJson, serializeItemEdit
 } = await import('../shared/itemEdit.js');
 const { applySchema } = await import('../server/src/db.js');
@@ -270,6 +270,23 @@ test('a repeated member or an empty unknown name refuses the document instead of
   refused(() => parse(json.replace('"name":', '"": 1, "name":')), 'ITEM_EDIT_ITEM_UNSUPPORTED_PROPERTY');
   refused(() => parse(json.replace('"currency":', '"": 1, "currency":')), 'ITEM_EDIT_PRICE_UNSUPPORTED_PROPERTY');
   refused(() => parse(json.replace('"Author":', '"": 1, "Author":')), 'ITEM_EDIT_UNKNOWN_CUSTOM_FIELD');
+  // A repeated name below an array is named by its objects' path.
+  assert.throws(() => readItemEditJson('{"a": {"b": [{"c": 1, "c": 2}]}}'), error => error.params.property === 'a.b.c');
+});
+
+test('deeply nested text far below the size limit is refused cheaply before it is read as a document', () => {
+  // Every valid document fits well inside the depth limit, color values included.
+  assert.ok(MAX_ITEM_EDIT_DEPTH >= 8);
+  const nested = (depth, open = '{"a":', close = '}') => `${open.repeat(depth)}0${close.repeat(depth)}`;
+  assert.deepEqual(readItemEditJson(nested(MAX_ITEM_EDIT_DEPTH)).a.a.a !== undefined, true);
+  for (const text of [nested(MAX_ITEM_EDIT_DEPTH + 1), nested(4000), nested(40000), nested(100000, '[', ']')]) {
+    assert.ok(text.length <= MAX_ITEM_EDIT_JSON_LENGTH);
+    const heap = process.memoryUsage().heapUsed;
+    const started = performance.now();
+    refused(() => readItemEditJson(text), 'ITEM_EDIT_TOO_DEEP');
+    assert.ok(performance.now() - started < 1000, 'refused quickly');
+    assert.ok(process.memoryUsage().heapUsed - heap < 32 * 1024 * 1024, 'without allocating a path per level');
+  }
 });
 
 test('applying writes only the chosen values into the form', () => {

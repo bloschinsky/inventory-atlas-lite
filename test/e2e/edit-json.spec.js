@@ -311,7 +311,9 @@ test('an unset yes/no field stays unset through the JSON and Save item, and a re
   await expect(applyRow(again, 'Signed')).toBeChecked();
   await applyRow(again, 'Boxed').check();
   await again.getByRole('button', { name: 'Apply 2 changes' }).click();
+  // The cleared field shows Not set, not a blank select.
   await expect(page.locator(`#field-${boxedId}`)).toHaveValue('');
+  await expect(page.locator(`#field-${boxedId} option:checked`)).toHaveText('Not set');
   await page.getByRole('button', { name: 'Save item' }).click();
   await expect(page).toHaveURL(`/items/${item.id}`);
   expect(await stored()).toEqual({ Signed: '1', Boxed: null });
@@ -367,6 +369,63 @@ test('when the item is saved but its photos are not, Save item retries the photo
     `PUT /api/items/${item.id}`, `POST /api/items/${item.id}/photos`, `PUT /api/items/${item.id}/photos/order`,
     `PUT /api/items/${item.id}`, `PUT /api/items/${item.id}/photos/order`
   ]);
+});
+
+/*
+  The upload reaches the server and is stored, but its answer never reaches the browser. The next Save
+  reads the item's photos back and recognizes the stored file by its bytes instead of sending it again;
+  when photos changed elsewhere meanwhile, nothing is sent until the user removes the queued file.
+*/
+test('an upload whose answer was lost is recognized on the next Save, never uploaded twice', async ({ page, request }) => {
+  const { item } = await setup(request);
+  const sent = [];
+  page.on('request', call => { if (call.url().includes('/api/items/') && call.method() !== 'GET') sent.push(`${call.method()} ${new URL(call.url()).pathname}`); });
+  await page.goto(`/items/${item.id}/edit`);
+  await page.getByLabel('Add photos').setInputFiles({ name: 'front.png', mimeType: 'image/png', buffer: samplePhoto });
+  await page.route(`**/api/items/${item.id}/photos`, async route => {
+    await route.fetch();
+    await route.abort();
+  }, { times: 1 });
+  await page.getByRole('button', { name: 'Save item' }).click();
+  await expect(page.getByText('The item was saved, but its photos were not', { exact: false })).toBeVisible();
+  expect((await itemOf(request, item.id)).photos).toHaveLength(1);
+
+  await page.getByRole('button', { name: 'Save item' }).click();
+  await expect(page).toHaveURL(`/items/${item.id}`);
+  expect((await itemOf(request, item.id)).photos.map(photo => photo.filename)).toEqual(['front.png']);
+  expect(sent).toEqual([`PUT /api/items/${item.id}`, `POST /api/items/${item.id}/photos`, `PUT /api/items/${item.id}`]);
+});
+
+test('a lost upload answer is never guessed when photos changed elsewhere, and the queued file stays until removed', async ({ page, request }) => {
+  const { item } = await setup(request);
+  const posts = [];
+  page.on('request', call => { if (call.method() === 'POST' && call.url().includes('/photos')) posts.push(call.url()); });
+  await page.goto(`/items/${item.id}/edit`);
+  await page.getByLabel('Add photos').setInputFiles({ name: 'front.png', mimeType: 'image/png', buffer: samplePhoto });
+  await page.route(`**/api/items/${item.id}/photos`, async route => {
+    await route.fetch();
+    await route.abort();
+  }, { times: 1 });
+  await page.getByRole('button', { name: 'Save item' }).click();
+  await expect(page.getByText('The item was saved, but its photos were not', { exact: false })).toBeVisible();
+  // Someone else adds a photo with the same name before the retry.
+  expect((await request.post(`/api/items/${item.id}/photos`, {
+    multipart: { photos: { name: 'front.png', mimeType: 'image/png', buffer: samplePhoto } }
+  })).ok()).toBeTruthy();
+
+  await page.getByRole('button', { name: 'Save item' }).click();
+  await expect(page.getByText('The last photo upload may already be stored', { exact: false })).toBeVisible();
+  await expect(page).toHaveURL(`/items/${item.id}/edit`);
+  await expect(page.getByRole('button', { name: 'Delete photo front.png' })).toBeVisible();
+  expect(posts).toHaveLength(1);
+  expect((await itemOf(request, item.id)).photos).toHaveLength(2);
+
+  // Removing the queued file is the user's decision: the next Save sends nothing of it.
+  await page.getByRole('button', { name: 'Delete photo front.png' }).click();
+  await page.getByRole('button', { name: 'Save item' }).click();
+  await expect(page).toHaveURL(`/items/${item.id}`);
+  expect(posts).toHaveLength(1);
+  expect((await itemOf(request, item.id)).photos).toHaveLength(2);
 });
 
 // A save by someone else between the failed photos and the retry is still refused.

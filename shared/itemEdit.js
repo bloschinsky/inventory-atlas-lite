@@ -255,28 +255,45 @@ export function readItemEditDocument(document, { expected, current, fields }) {
   property twice would silently lose one of its values. Duplicates are found in the text itself,
   after it parsed: names are compared decoded, so "name" and "\u006eame" are the same name. Throws
   ITEM_EDIT_DUPLICATE_PROPERTY with the dotted path of the repeated member.
+
+  Each open object or array is one frame that links to its parent and keeps only its own names, so
+  the scan holds memory in proportion to the depth, and a path is built only for the error. A valid
+  document is four levels deep at most (the item, its custom fields, and a color); nesting beyond
+  MAX_ITEM_EDIT_DEPTH is refused with ITEM_EDIT_TOO_DEEP before anything else is read.
 */
+export const MAX_ITEM_EDIT_DEPTH = 16;
+
+const memberPath = (frame, name) => {
+  const names = [name];
+  for (let current = frame; current.parent; current = current.parent) {
+    if (current.parent.names) names.unshift(current.parent.last);
+  }
+  return names.join('.');
+};
+
 function assertUniqueMembers(text) {
-  const stack = [];
+  let top = null;
+  let depth = 0;
   for (let index = 0; index < text.length; index++) {
     const char = text[index];
-    const top = stack[stack.length - 1];
     if (char === '"') {
       let end = index + 1;
       while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
       if (top?.names && top.expectName) {
         const name = JSON.parse(text.slice(index, end + 1));
-        if (top.names.has(name)) throw refuse('ITEM_EDIT_DUPLICATE_PROPERTY', { property: [...top.path, name].join('.') });
+        if (top.names.has(name)) throw refuse('ITEM_EDIT_DUPLICATE_PROPERTY', { property: memberPath(top, name) });
         top.names.add(name);
         top.last = name;
         top.expectName = false;
       }
       index = end;
     } else if (char === '{' || char === '[') {
-      const path = top ? [...top.path, ...(top.names ? [top.last] : [])] : [];
-      stack.push(char === '{' ? { names: new Set(), expectName: true, path } : { path });
-    } else if (char === '}' || char === ']') stack.pop();
-    else if (char === ',' && top?.names) top.expectName = true;
+      if (++depth > MAX_ITEM_EDIT_DEPTH) throw refuse('ITEM_EDIT_TOO_DEEP', { max: MAX_ITEM_EDIT_DEPTH });
+      top = char === '{' ? { parent: top, names: new Set(), expectName: true, last: null } : { parent: top, names: null };
+    } else if (char === '}' || char === ']') {
+      top = top.parent;
+      depth--;
+    } else if (char === ',' && top?.names) top.expectName = true;
   }
 }
 

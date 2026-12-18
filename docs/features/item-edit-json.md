@@ -71,12 +71,14 @@ not a backup format, an item creation flow, or a second update API.
 `parseItemEditDocument()` reads the text with `readItemEditJson()`, which refuses a text over 256 KiB
 before parsing and, after parsing, any object that names a member twice (JSON.parse would keep only the
 last one; names are compared decoded, so `"name"` and `"\u006eame"` are the same). **Format JSON**
-reads the text the same way, so it never drops a duplicate. Then `readItemEditDocument()` checks, in
+reads the text the same way, so it never drops a duplicate. The scan keeps memory in proportion to the
+nesting depth, and text nested deeper than `MAX_ITEM_EDIT_DEPTH` (16; a valid document has at most
+four levels) is refused with `ITEM_EDIT_TOO_DEEP`. Then `readItemEditDocument()` checks, in
 order, with an `AppError` code each:
 
 | Check | Code |
 | --- | --- |
-| Not JSON / too large / a repeated member anywhere | `INVALID_JSON` / `ITEM_EDIT_TOO_LARGE` / `ITEM_EDIT_DUPLICATE_PROPERTY` |
+| Not JSON / too large / too deep / a repeated member anywhere | `INVALID_JSON` / `ITEM_EDIT_TOO_LARGE` / `ITEM_EDIT_TOO_DEEP` / `ITEM_EDIT_DUPLICATE_PROPERTY` |
 | Not an object, unknown top-level property, wrong `format` | `ITEM_EDIT_NOT_OBJECT`, `ITEM_EDIT_UNSUPPORTED_PROPERTY`, `ITEM_EDIT_FORMAT_INVALID` |
 | Missing or other `version` | `DOCUMENT_VERSION_MISSING`, `UNSUPPORTED_DOCUMENT_VERSION` |
 | Missing or malformed `itemUuid`, `revision`, `schema`, `category` | `ITEM_EDIT_METADATA_INVALID` |
@@ -92,7 +94,8 @@ order, with an `AppError` code each:
   (its review row shows `ITEM_NAME_REQUIRED`). `false` and `0` are values, never empty.
 - A yes/no custom field is nullable, as stored: an item without a value exports it as `null`, never as
   `false`, and the edit form keeps it **Not set** (`draftFromItem()` keeps unset values), so saving the
-  form never sets it. `true`/`false` set it, and `null` or `""` clear it, which is a **Cleared** row.
+  form never sets it. `true`/`false` set it, and `null` or `""` clear it, which is a **Cleared** row;
+  a field cleared this way also shows **Not set** in the form.
 - Custom fields match by exact name, or else by the single field whose name differs only in case or
   surrounding spaces; values are read with the batch import's reader (`draftFieldValue()` in
   `shared/itemImport.js`), whose batch-create semantics are unchanged. No field definition is ever
@@ -145,6 +148,13 @@ the item was saved but its photos were not, the form stays open with the message
 `itemForm.photosNotSaved`, its uploaded files become saved photos (so a retry never uploads them
 twice), and the next conditional save expects the committed revision, so retrying is not refused by the
 user's own save while a save by anyone else in between still is.
+
+An upload whose answer never arrived may still have been stored. Before sending anything again, the
+form reads the item's photos back: no new photo means nothing was stored and the files are uploaded;
+exactly as many new photos as files, with the same bytes in the same order, means they were stored and
+they become saved photos without a second upload. Anything else (such as photos added elsewhere
+meanwhile) is never guessed: nothing is sent, the form shows `itemForm.photosUncertain`, and the files
+stay queued until the user removes them. Names are never used to match photos.
 
 ## Copy for AI and clipboard
 

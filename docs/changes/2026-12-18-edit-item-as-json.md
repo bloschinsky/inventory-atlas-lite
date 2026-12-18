@@ -62,17 +62,27 @@ form. Save item stays the only write. See [Edit as JSON](../features/item-edit-j
   committed revision: no false conflict with the user's own save, no second upload, and a save by
   anyone else in between is still refused.
 
+## Second review changes
+
+- **Bounded duplicate scan.** The duplicate-member scan links each open object to its parent instead
+  of copying its path, builds a path only for the error, and refuses nesting deeper than 16 levels with
+  `ITEM_EDIT_TOO_DEEP`, so deeply nested text below the size limit is refused cheaply.
+- **Lost upload answers.** An upload whose answer never arrived is settled before anything is sent
+  again: the item's photos are read back and compared by bytes with the queued files. A stored upload
+  becomes saved photos without a second upload; when photos changed elsewhere, nothing is sent
+  (`itemForm.photosUncertain`) and the files stay queued until the user removes them.
+- **Not set after a JSON clear.** A yes/no field that becomes unset in the form, such as one cleared
+  through Edit as JSON, shows Not set instead of a blank select.
+
 ## Verification
 
-After the review changes:
+After the second review changes:
 
 - `npm run lint` — passed.
-- `npm test` — 538 tests: 535 passed, 1 skipped or todo, 2 failed: the two known guide tests of
+- `npm test` — 539 tests: 536 passed, 1 skipped or todo, 2 failed: the two known guide tests of
   `test/landing.test.js` that fail only on a Windows checkout with CRLF line endings (they pass with
-  LF, as in CI). `test/item-edit.test.js` (12 tests) passed.
+  LF, as in CI). `test/item-edit.test.js` (13 tests) passed.
 - `npm run build` — passed.
-- `npm run test:e2e` (with `APP_VERSION=0.81.0` and the local port overrides) — 397 passed and 2
-  failed in the full run (`condition-grading.spec.js`: the folded sidebar intercepted a click;
-  `settings-navigation.spec.js`: a navigation prompt count). Both specs passed when rerun on their own
-  (10 passed). `test/e2e/edit-json.spec.js` now has 12 tests.
+- `npm run test:e2e` (with `APP_VERSION=0.81.0` and the local port overrides) — 401 passed,
+  including `test/e2e/edit-json.spec.js` (14 tests).
 - `npm run mcp:test` — 85 passed.

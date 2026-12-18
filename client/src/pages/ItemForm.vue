@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { IconChevronLeft, IconChevronRight, IconStar, IconStarFilled, IconTrash } from '@tabler/icons-vue';
-import { api, jsonOptions, photoUrl } from '../api.js';
+import { api, apiBlob, jsonOptions, photoUrl } from '../api.js';
 import ItemDraftFields from '../components/ItemDraftFields.vue';
 import ItemEditJsonDialog from '../components/ItemEditJsonDialog.vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -169,15 +169,61 @@ function applyJsonEdit(entries) {
   jsonNotice.value = t('editJson.appliedNotice', entries.length);
 }
 
+/*
+  An upload whose answer never arrived may or may not be stored. `pendingUpload` remembers it: the
+  saved photo ids before it, and the keys and files it sent. Before anything is sent again, the item's
+  photos are read back. No new photo means nothing was stored, and the files are uploaded as usual;
+  exactly as many new photos as files, each with the same bytes in the same order, means the upload
+  was stored, and those files become saved photos without a second upload. Anything else, such as
+  photos added elsewhere meanwhile, cannot be matched safely: nothing is sent, and the files stay in
+  the form; once the user removes them, nothing of that upload is sent again. Names are never
+  compared: a name is neither unique nor kept exactly.
+*/
+let pendingUpload = null;
+const sameBytes = async (blob, file) => {
+  if (blob.size !== file.size) return false;
+  const [a, b] = await Promise.all([blob.arrayBuffer(), file.arrayBuffer()]).then(buffers => buffers.map(buffer => new Uint8Array(buffer)));
+  return a.every((byte, index) => byte === b[index]);
+};
+function becomeSaved(entries) {
+  const uploaded = new Map(entries.map(({ key, photo }) => [key, savedPhoto(photo)]));
+  const kept = photos.value.map(photo => {
+    if (!uploaded.has(photo.key)) return photo;
+    releasePreview(photo);
+    const saved = uploaded.get(photo.key);
+    uploaded.delete(photo.key);
+    return saved;
+  });
+  // A stored file the user removed from the form meanwhile is shown again, to be deleted on purpose.
+  photos.value = [...kept, ...uploaded.values()];
+}
+async function settleUpload(id) {
+  const { before, files } = pendingUpload;
+  const stored = (await api(`/api/items/${id}`)).photos;
+  const added = stored.filter(photo => !before.includes(photo.id));
+  if (added.length === files.length) {
+    const matches = await Promise.all(added.map(async (photo, index) => sameBytes(await apiBlob(`/api/photos/${photo.id}`), files[index].file)));
+    if (matches.every(Boolean)) {
+      becomeSaved(files.map(({ key }, index) => ({ key, photo: added[index] })));
+      savedOrder.value = stored.map(photo => photo.id);
+      pendingUpload = null;
+      return;
+    }
+  }
+  const queued = files.some(({ key }) => photos.value.some(photo => photo.key === key));
+  if (added.length && queued) throw new Error(t('itemForm.photosUncertain'));
+  pendingUpload = null;
+}
 async function savePhotos(id) {
+  if (pendingUpload) await settleUpload(id);
   const selected = photos.value.filter(photo => photo.file);
   if (selected.length) {
     const data = new FormData(); for (const photo of selected) data.append('photos', photo.file);
+    pendingUpload = { before: [...savedOrder.value], files: selected.map(({ key, file }) => ({ key, file })) };
     const created = await api(`/api/items/${id}/photos`, { method: 'POST', body: data });
+    pendingUpload = null;
     // An uploaded file becomes a saved photo, so a failed reorder never uploads it twice.
-    const uploaded = new Map(selected.map((photo, index) => [photo.key, savedPhoto(created[index])]));
-    selected.forEach(releasePreview);
-    photos.value = photos.value.map(photo => uploaded.get(photo.key) || photo);
+    becomeSaved(selected.map((photo, index) => ({ key: photo.key, photo: created[index] })));
     savedOrder.value = [...savedOrder.value, ...created.map(photo => photo.id)];
   }
   const order = photos.value.map(photo => photo.id);
@@ -188,8 +234,9 @@ async function savePhotos(id) {
 }
 /*
   Save writes the item first and its new photos and photo order after it, in separate requests. When
-  an edited item was saved but its photos were not, the form says so and stays open with its photo work: the uploaded
-  files are already saved photos, so another Save never uploads them twice, and a conditional save
+  an edited item was saved but its photos were not, the form says so and stays open with its photo
+  work: uploaded files are already saved photos, an upload whose answer was lost is settled first
+  (see pendingUpload), so another Save never uploads a file twice, and a conditional save
   continues from the revision that this save committed, never from one a newer write replaced. A
   later Save of the form then writes the same values again, which changes nothing, and retries the
   photos.
