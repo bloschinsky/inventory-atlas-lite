@@ -75,6 +75,9 @@ export const ROUTE_POLICY = [
   ['GET', '/api/photos/:id', R],
   // Label sheets only read the chosen items; POST carries the selection.
   ['POST', '/api/items/labels', R],
+  // Reports only read the matching items; POST carries the query and the options.
+  ['POST', '/api/items/report/fields', R],
+  ['POST', '/api/items/report', R],
   // Items: writes, including the previews of bulk writes, which exist only to prepare them.
   ['POST', '/api/items', W],
   ['POST', '/api/items/batch', W],

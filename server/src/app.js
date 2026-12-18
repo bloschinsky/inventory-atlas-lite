@@ -57,6 +57,7 @@ import { HierarchyService } from './services/hierarchyService.js';
 import { ItemTransferService } from './services/itemTransferService.js';
 import { ItemTemplateService } from './services/itemTemplateService.js';
 import { PhotoService } from './services/photoService.js';
+import { ReportService } from './services/reportService.js';
 import { ResetService } from './services/resetService.js';
 import { RestoreService } from './services/restoreService.js';
 import { UpdateService } from './services/updateService.js';
@@ -163,6 +164,7 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   const checklistService = new ChecklistService({ checklistRepository, checklistRunRepository, itemRepository });
   const checklistRunService = new ChecklistRunService({ checklistRepository, checklistRunRepository, itemRepository });
   const photoService = new PhotoService({ itemRepository, itemPhotoRepository });
+  const reportService = new ReportService({ itemRepository, customFieldRepository, categoryRepository, itemService });
   const dashboardService = new DashboardService({ dashboardRepository, categoryRepository });
   const imageService = new ImageService({ removeBackground });
   const aiItemAnalysisService = new AiItemAnalysisService({ aiProviderService, categoryRepository, customFieldRepository });
@@ -226,7 +228,7 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   app.use(createDashboardRoutes({ dashboardService }));
   app.use(createDatabaseMetadataRoutes({ databaseMetadataService }));
   app.use(createFieldRoutes({ customFieldService, aiFieldService }));
-  app.use(createItemRoutes({ itemService, hierarchyService, bulkReplaceService, itemTransferService, itemLifecycleService, batchItemUpload: createBatchItemUpload() }));
+  app.use(createItemRoutes({ itemService, hierarchyService, bulkReplaceService, itemTransferService, itemLifecycleService, reportService, batchItemUpload: createBatchItemUpload() }));
   app.use(createUrlImportRoutes({ urlImportService, urlImportAiService }));
   app.use(createBatchPhotoSourceRoutes({ batchPhotoSourceService }));
   app.use(createItemTemplateRoutes({ itemTemplateService }));

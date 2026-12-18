@@ -94,6 +94,17 @@ const lifecycleWhere = lifecycle => (Object.hasOwn(LIFECYCLE_WHERE, lifecycle) ?
 const RETIREMENT_COLUMNS = `i.lifecycle_status, i.retired_at, i.retired_reason, i.retired_recipient, i.retired_note,
   i.retired_location_snapshot, i.retired_location_detail_snapshot, i.retired_parent_uuid_snapshot, i.retired_parent_name_snapshot`;
 
+// The columns and joins of a listed item, shared by the Items page and the report; it needs ROOTS_CTE.
+const LISTED_COLUMNS = `i.id, i.uuid, i.name, i.is_new, i.condition_grade, i.condition_notes, i.location, i.location_detail, i.purchase_date,
+  i.purchase_price_amount, i.purchase_price_currency, i.serial_number, i.transferred_to, i.created_at, i.updated_at,
+  ${RETIREMENT_COLUMNS}, c.id AS category_id, c.name AS category_name,
+  parent.id AS parent_id, parent.name AS parent_name,
+  root.id AS root_id, root.uuid AS root_uuid, root.name AS root_name, root.location AS root_location,
+  root.location_detail AS root_location_detail`;
+const LISTED_FROM = `FROM items i JOIN categories c ON c.id = i.category_id
+  LEFT JOIN items parent ON parent.id = i.parent_item_id
+  ${ROOT_JOINS}`;
+
 export class ItemRepository {
   constructor(db) {
     this.db = db;
@@ -223,15 +234,14 @@ export class ItemRepository {
   }
 
   /*
-    `sort` is either { core: key } or { fieldIds, type } of a merged custom column; unknown keys fall
-    back to the name. Empty values always come last, and the item id keeps equal values in a stable
-    order, so pagination never repeats or skips a row. `conditionGrade` is a grade key, or null for
-    items whose Condition is not set; leaving it undefined applies no Condition filter. `lifecycle` is
-    a lifecycle view, applied to the count and the page alike. `color` is { fieldIds, key } of a merged
-    Color column: a group key (`custom` matches every custom shade, whatever its HEX), or null for the
-    items of the column's categories that have no color there.
+    The WHERE clause of the Items criteria, shared by the list, its count, and the report, so every
+    reader of a filtered inventory applies exactly the same rules. `conditionGrade` is a grade key, or
+    null for items whose Condition is not set; leaving it undefined applies no Condition filter.
+    `lifecycle` is a lifecycle view. `color` is { fieldIds, key } of a merged Color column: a group key
+    (`custom` matches every custom shade, whatever its HEX), or null for the items of the column's
+    categories that have no color there.
   */
-  search({ search, categoryId, conditionGrade, color, lifecycle, sort = {}, direction, limit, offset }) {
+  #criteria({ search, categoryId, conditionGrade, color, lifecycle }) {
     const where = [lifecycleWhere(lifecycle)].filter(Boolean);
     const params = {};
     if (search) {
@@ -257,32 +267,70 @@ export class ItemRepository {
         params.colorKey = color.key;
       }
     }
-    const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
-    // Only a search reads the effective Specific location, so only a search makes the count walk the roots.
-    const total = this.db.prepare(search
-      ? `${ROOTS_CTE} SELECT COUNT(*) AS count FROM items i ${ROOT_JOINS} ${clause}`
-      : `SELECT COUNT(*) AS count FROM items i ${clause}`).get(params).count;
+    // Only a search reads the effective Specific location, so only a search needs the roots walk.
+    return { clause: where.length ? `WHERE ${where.join(' AND ')}` : '', params, roots: Boolean(search) };
+  }
+
+  /*
+    `sort` is either { core: key } or { fieldIds, type } of a merged custom column; unknown keys fall
+    back to the name. Empty values always come last, and the item id keeps equal values in a stable
+    order, so pagination never repeats or skips a row.
+  */
+  #order({ sort = {}, direction }, params) {
     let column = CORE_SORT[sort.core] || CORE_SORT.name;
     if (sort.fieldIds) {
       column = CUSTOM_SORT[sort.type] || CUSTOM_SORT.text;
       params.sortFieldIds = JSON.stringify(sort.fieldIds);
     }
-    const order = direction === 'desc' ? 'DESC' : 'ASC';
+    return `ORDER BY (${column}) IS NULL, ${column} ${direction === 'desc' ? 'DESC' : 'ASC'}, i.id ASC`;
+  }
+
+  // How many items match the criteria.
+  count(criteria) {
+    const { clause, params, roots } = this.#criteria(criteria);
+    return this.db.prepare(roots
+      ? `${ROOTS_CTE} SELECT COUNT(*) AS count FROM items i ${ROOT_JOINS} ${clause}`
+      : `SELECT COUNT(*) AS count FROM items i ${clause}`).get(params).count;
+  }
+
+  // One page of the Items list and the total it is cut from; see #criteria and #order.
+  search({ limit, offset, ...criteria }) {
+    const total = this.count(criteria);
+    const { clause, params } = this.#criteria(criteria);
+    const order = this.#order(criteria, params);
     const rows = this.db.prepare(`
       ${ROOTS_CTE}
-      SELECT i.id, i.uuid, i.name, i.is_new, i.condition_grade, i.condition_notes, i.location, i.location_detail, i.purchase_date,
-        i.purchase_price_amount, i.purchase_price_currency, i.serial_number, i.transferred_to, i.created_at, i.updated_at,
-        ${RETIREMENT_COLUMNS}, c.id AS category_id, c.name AS category_name,
-        parent.id AS parent_id, parent.name AS parent_name,
-        root.id AS root_id, root.uuid AS root_uuid, root.name AS root_name, root.location AS root_location,
-        root.location_detail AS root_location_detail,
-        ${coverPhotoIdSql('i.id')} AS thumbnail_id
-      FROM items i JOIN categories c ON c.id = i.category_id
-      LEFT JOIN items parent ON parent.id = i.parent_item_id
-      ${ROOT_JOINS} ${clause}
-      ORDER BY (${column}) IS NULL, ${column} ${order}, i.id ASC LIMIT @limit OFFSET @offset
+      SELECT ${LISTED_COLUMNS}, ${coverPhotoIdSql('i.id')} AS thumbnail_id
+      ${LISTED_FROM} ${clause}
+      ${order} LIMIT @limit OFFSET @offset
     `).all({ ...params, limit, offset });
     return { rows, total };
+  }
+
+  /*
+    One batch of a report: the rows of the list in the same order, plus the text attributes the list
+    does not carry. No photo is read. A report reads its batches inside one transaction, so they all
+    come from one snapshot of the data.
+  */
+  listReportRows({ limit, offset, ...criteria }) {
+    const { clause, params } = this.#criteria(criteria);
+    const order = this.#order(criteria, params);
+    return this.db.prepare(`
+      ${ROOTS_CTE}
+      SELECT ${LISTED_COLUMNS}, i.description, i.source_url
+      ${LISTED_FROM} ${clause}
+      ${order} LIMIT @limit OFFSET @offset
+    `).all({ ...params, limit, offset });
+  }
+
+  // The categories of the matching items, with how many match in each, in one grouped statement.
+  listMatchingCategoryCounts(criteria) {
+    const { clause, params, roots } = this.#criteria(criteria);
+    return this.db.prepare(`
+      ${roots ? ROOTS_CTE : ''}
+      SELECT i.category_id, COUNT(*) AS item_count FROM items i ${roots ? ROOT_JOINS : ''} ${clause}
+      GROUP BY i.category_id
+    `).all(params);
   }
 
   // The values of the requested custom fields for one page of items, in a single statement.

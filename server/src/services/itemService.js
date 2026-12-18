@@ -51,6 +51,12 @@ export const readLifecycleFilter = value => {
   return value;
 };
 
+// The page of a list request: 1-based, with 1..100 items per page (12 by default).
+export const readListPage = query => ({
+  page: Math.max(1, Number.parseInt(query.page) || 1),
+  pageSize: Math.min(100, Math.max(1, Number.parseInt(query.pageSize) || 12))
+});
+
 export const presentLocation = value => (value && value.trim() ? value : null);
 
 /*
@@ -67,7 +73,7 @@ const withEffectiveLocation = (item, root) => ({
 });
 
 // The list query labels every row with its root in one pass, so no extra query is made per item.
-const listedItemResponse = row => {
+export const listedItemResponse = row => {
   const { root_id: id, root_uuid: uuid, root_name: name, root_location: location, root_location_detail: detail, ...rest } = row;
   return withEffectiveLocation(itemResponse(rest), id ? { id, uuid, name, location, location_detail: detail } : null);
 };
@@ -106,34 +112,46 @@ export class ItemService {
   }
 
   /*
-    `sort` and `fields` carry column keys from the columns catalog. They are only ever resolved to
-    known field ids here; an unknown key is ignored, and an unknown sort falls back to the name.
-    `condition` filters by one grade key, or by "unset" for items without a grade; anything else is ignored.
+    The filter and sort of an Items request, without its page or its columns: the one query contract
+    that the list and the report share. `sort` carries a column key from the columns catalog and is
+    only ever resolved to known field ids here; an unknown sort falls back to the name. `condition`
+    filters by one grade key, or by "unset" for items without a grade; anything else is ignored.
     `colorField` names a Color column and `color` one of its group keys, or "unset" for the items of
-    its categories without a color; an unknown column or group applies no color filter.
-    Only the requested custom columns get values, loaded for the whole page in one query.
+    its categories without a color; an unknown column or group applies no color filter. `customColumns`
+    is the merged custom column catalog, when the caller already has it.
   */
-  list(query = {}) {
-    const page = Math.max(1, Number.parseInt(query.page) || 1);
-    const pageSize = Math.min(100, Math.max(1, Number.parseInt(query.pageSize) || 12));
-    const requestedKeys = String(query.fields || '').split(',').filter(isCustomColumnKey);
-    const customColumns = requestedKeys.length || isCustomColumnKey(query.sort) || isCustomColumnKey(query.colorField)
-      ? new Map(buildItemColumns(this.fields.listAll()).filter(column => !column.core).map(column => [column.key, column]))
-      : new Map();
-    const sortColumn = customColumns.get(query.sort);
-    const colorColumn = customColumns.get(query.colorField);
+  listCriteria(query = {}, customColumns = null) {
+    const columns = customColumns ?? (isCustomColumnKey(query.sort) || isCustomColumnKey(query.colorField) ? this.customColumns() : new Map());
+    const sortColumn = columns.get(query.sort);
+    const colorColumn = columns.get(query.colorField);
     const colorKey = query.color === 'unset' ? null : COLOR_KEYS.includes(query.color) ? query.color : undefined;
-    const { rows, total } = this.items.search({
+    return {
       search: String(query.search || '').trim(),
       categoryId: Number.parseInt(query.categoryId) || null,
       conditionGrade: query.condition === 'unset' ? null : isConditionGrade(query.condition) ? query.condition : undefined,
       color: colorColumn?.type === 'color' && colorKey !== undefined ? { fieldIds: colorColumn.fieldIds, key: colorKey } : null,
       lifecycle: readLifecycleFilter(query.lifecycle),
       sort: sortColumn ? { fieldIds: sortColumn.fieldIds, type: sortColumn.type } : { core: query.sort },
-      direction: query.direction,
-      limit: pageSize,
-      offset: (page - 1) * pageSize
-    });
+      direction: query.direction
+    };
+  }
+
+  // The merged custom columns of the Items view by key.
+  customColumns() {
+    return new Map(buildItemColumns(this.fields.listAll()).filter(column => !column.core).map(column => [column.key, column]));
+  }
+
+  /*
+    One page of the Items view. `fields` lists the custom column keys to load; an unknown key is
+    ignored. Only the requested custom columns get values, loaded for the whole page in one query.
+  */
+  list(query = {}) {
+    const { page, pageSize } = readListPage(query);
+    const requestedKeys = String(query.fields || '').split(',').filter(isCustomColumnKey);
+    const customColumns = requestedKeys.length || isCustomColumnKey(query.sort) || isCustomColumnKey(query.colorField)
+      ? this.customColumns()
+      : new Map();
+    const { rows, total } = this.items.search({ ...this.listCriteria(query, customColumns), limit: pageSize, offset: (page - 1) * pageSize });
     const columnByFieldId = new Map(requestedKeys.map(key => customColumns.get(key)).filter(Boolean)
       .flatMap(column => column.fieldIds.map(id => [id, column.key])));
     const values = new Map(rows.map(row => [row.id, {}]));

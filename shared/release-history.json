@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.83.0",
+    "date": "2026-12-19",
+    "changes": [
+      "A new report engine turns the complete result of an Items search, with its filters, Active/All/Retired view, and sort, into a plain-text or Markdown document: a simple list, a table, or one block per item, with every page included in the same order. It has no button yet; programs with an API token can already use it, and the Items page will offer it in a coming version.",
+      "Plain-text reports draw aligned ASCII tables at 80 or 132 characters or at the width the content needs, measured correctly for Cyrillic, accented letters, Chinese and Japanese characters, and emoji, and wrap long values instead of cutting them. Markdown reports keep every value as literal text.",
+      "Prices, serial numbers, places, notes, addresses, and the search text appear in a report only when they are asked for, and a report never changes the inventory."
+    ]
+  },
+  {
     "version": "0.81.2",
     "date": "2026-12-18",
     "changes": [

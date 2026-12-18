@@ -1786,6 +1786,43 @@
       "retired": "{n} retired item is not counted | {n} retired items are not counted"
     }
   },
+  "report": {
+    "defaultTitle": "Inventory report",
+    "number": "#",
+    "empty": "No items match this report.",
+    "recordCount": "{count} record | {count} records",
+    "footer": "End of report · {count} record | End of report · {count} records",
+    "previewNote": "Preview: the first {shown} of {count} record. The full report includes every record. | Preview: the first {shown} of {count} records. The full report includes every record.",
+    "groupHeading": "{name} · {count} record | {name} · {count} records",
+    "header": {
+      "generated": "Generated",
+      "records": "Records",
+      "scope": "Scope",
+      "sort": "Sort",
+      "filters": "Filters"
+    },
+    "scope": {
+      "all": "all matching records",
+      "page": "page {page} of {pages}, {pageSize} per page"
+    },
+    "lifecycle": {
+      "active": "Active items",
+      "all": "All items, active and retired",
+      "retired": "Retired items"
+    },
+    "direction": {
+      "asc": "ascending",
+      "desc": "descending"
+    },
+    "filters": {
+      "search": "Search",
+      "none": "none"
+    },
+    "fields": {
+      "lifecycle": "Status",
+      "retiredNote": "Retirement note"
+    }
+  },
   "auth": {
     "roles": {
       "admin": "Administrator",
@@ -2407,7 +2444,14 @@
     "ITEM_EDIT_TOO_DEEP": "The JSON is nested more than {max} levels deep. An item edit document is only a few levels deep: export it again.",
     "ITEM_EDIT_DUPLICATE_PROPERTY": "\"{property}\" is written more than once. Keep one of them.",
     "ITEM_EDIT_CONFLICT": "The item changed elsewhere after you opened it, so nothing was saved. Your edits are still in the form: copy what you need, reload the item, and apply the changes again.",
-    "ITEM_EDIT_FORM_STALE": "The item changed elsewhere after this form was opened. Reload the item before editing it as JSON."
+    "ITEM_EDIT_FORM_STALE": "The item changed elsewhere after this form was opened. Reload the item before editing it as JSON.",
+    "REPORT_OPTION_INVALID": "The report option {option} is not valid.",
+    "REPORT_QUERY_INVALID": "The report query parameter {param} is not valid.",
+    "REPORT_FIELDS_INVALID": "Choose between 1 and {max} different report fields, including Name.",
+    "REPORT_FIELD_NOT_FOUND": "The report field {key} no longer exists. It may have been deleted; choose the fields again.",
+    "REPORT_TOO_MANY_RECORDS": "The report would contain {count} records, more than the limit of {max}. Narrow the search or filters, or export one page at a time.",
+    "REPORT_TOO_LARGE": "The report is larger than {max} MB. Choose fewer fields, or narrow the search or filters.",
+    "REPORT_LAYOUT_TOO_WIDE": "The table needs at least {required} characters, but the width is {width}. Choose fewer fields, a wider width, or the Record Blocks layout."
   },
   "notices": {
     "AI_CONNECTED": "Connected to {provider}. {count} model is available. | Connected to {provider}. {count} models are available.",

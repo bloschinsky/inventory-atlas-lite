@@ -199,6 +199,8 @@ test('a viewer browses the inventory and is refused every change, export, settin
         assert.equal((await viewer(`${base}${url}`)).status, 200, `GET ${url}`);
       }
       assert.equal((await viewer(`${base}/api/items/labels`, json('POST', { uuids: [item.uuid] }))).status, 200, 'label data is a read');
+      assert.equal((await viewer(`${base}/api/items/report`, json('POST', { format: 'md' }))).status, 200, 'a report is a read');
+      assert.equal((await viewer(`${base}/api/items/report/fields`, json('POST', {}))).status, 200, 'report fields are a read');
 
       const refused = [
         ['POST', '/api/items', { name: 'X', category_id: category.id }],
@@ -270,6 +272,10 @@ test('API tokens: scoped, shown once, stored hashed, revocable, expiring, and ne
 
       const bearer = (token, url, options = {}) => fetch(`${base}${url}`, { ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` } });
       assert.equal((await bearer(read.token, '/api/items')).status, 200);
+      // A report is a read-only POST: a read token needs no CSRF header for it.
+      const report = await bearer(read.token, '/api/items/report', json('POST', { preset: 'quick' }));
+      assert.equal(report.status, 200);
+      assert.equal(typeof (await report.json()).content, 'string');
       // A token can read its own effective access, never its secret; a browser session cannot use this.
       const described = await (await bearer(read.token, '/api/auth/token')).text();
       assert.deepEqual(JSON.parse(described), { id: read.apiToken.id, scopes: ['inventory:read'], permissions: ['inventory:read'], expiresAt: read.apiToken.expiresAt });

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { httpError } from '../httpError.js';
 import { BATCH_REQUEST_FIELD } from '../../../shared/batchPhotos.js';
 
-export const createItemRoutes = ({ itemService, hierarchyService, bulkReplaceService, itemTransferService, itemLifecycleService, batchItemUpload }) => {
+export const createItemRoutes = ({ itemService, hierarchyService, bulkReplaceService, itemTransferService, itemLifecycleService, reportService, batchItemUpload }) => {
   const router = Router();
 
   router.get('/api/items', (req, res) => res.json(itemService.list(req.query)));
@@ -34,6 +34,9 @@ export const createItemRoutes = ({ itemService, hierarchyService, bulkReplaceSer
   });
   // A POST because a print job can name hundreds of UUIDs, more than a query string should carry.
   router.post('/api/items/labels', (req, res) => res.json(itemService.labels(req.body)));
+  // Reports only read; POST carries the structured query and options. See docs/features/item-reports.md.
+  router.post('/api/items/report/fields', (req, res) => res.json(reportService.fieldsFor(req.body)));
+  router.post('/api/items/report', (req, res) => res.json(reportService.generate(req.body)));
   /*
     One atomic create for a whole reviewed import document; the browser never sends N separate creates.
     A JSON body is { categoryId, document }. A multipart body carries the same object, plus the photo

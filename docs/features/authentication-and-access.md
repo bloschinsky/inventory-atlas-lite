@@ -161,6 +161,8 @@ has no entry or an entry names no route. "own" means the person's own account or
 | GET | `/api/items/:id/history` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Read only. |
 | GET | `/api/photos/:id` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | Original photo bytes of the inventory. |
 | POST | `/api/items/labels` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | POST only carries the selection; reads label data. |
+| POST | `/api/items/report/fields` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | POST only carries the query; lists the [report](item-reports.md) fields of the matching items. |
+| POST | `/api/items/report` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | POST only carries the query and options; renders a read-only [report](item-reports.md) of the matching items. |
 | POST | `/api/items` | `items:write` | yes | — | `items:write` | Changes items or their photos. |
 | POST | `/api/items/batch` | `items:write` | yes | — | `items:write` | Changes items or their photos. |
 | POST | `/api/items/batch/photo-source` | `items:write` | yes | — | `items:write` | Downloads one image address for a Batch Add photo; external server work bounded per window, needed only to add photos. |
