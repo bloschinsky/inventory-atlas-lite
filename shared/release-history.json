@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.81.2",
+    "date": "2026-12-18",
+    "changes": [
+      "Version 0.81.1 was not published, so its improvements to updating from About arrive with this version.",
+      "The Proxmox installer and the updater now read the output of their checks to the end, so a check that found what it was looking for can no longer be reported as failed."
+    ]
+  },
+  {
     "version": "0.81.1",
     "date": "2026-12-18",
     "changes": [

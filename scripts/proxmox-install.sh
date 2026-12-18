@@ -61,7 +61,7 @@ RAW_BASE="https://raw.githubusercontent.com/${IAL_REPO_OWNER:-bloschinsky}/${IAL
 fetch_script() { # url destination
   curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 60 -o "$2" "$1" \
     || { echo "[x] Could not download $1" >&2; exit 1; }
-  head -n 1 "$2" | grep -q '^#!/usr/bin/env bash$' \
+  head -n 1 "$2" | grep '^#!/usr/bin/env bash$' >/dev/null \
     || { echo "[x] $1 did not return a shell script." >&2; exit 1; }
 }
 
@@ -100,7 +100,7 @@ pick_storage() { # content type, preferred names in order
   available=$(active_storages "$content")
   [ -n "$available" ] || return 1
   for preferred in "$@"; do
-    if printf '%s\n' "$available" | grep -qx "$preferred"; then
+    if printf '%s\n' "$available" | grep -x "$preferred" >/dev/null; then
       printf '%s' "$preferred"
       return 0
     fi
@@ -198,7 +198,7 @@ if [ -z "$TEMPLATE" ] && [ "$OS_VERSION" = 13 ]; then
 fi
 [ -n "$TEMPLATE" ] || ial_die "No Debian $OS_VERSION $HOST_ARCH LXC template is available on this node."
 
-if pveam list "$TEMPLATE_STORAGE" 2>/dev/null | grep -qF "$TEMPLATE"; then
+if pveam list "$TEMPLATE_STORAGE" 2>/dev/null | grep -F "$TEMPLATE" >/dev/null; then
   ial_log "Template $TEMPLATE is already present"
 else
   ial_log "Downloading template $TEMPLATE to $TEMPLATE_STORAGE"
