@@ -150,6 +150,18 @@ test('the status store only trusts states the updater can write', async () => {
   assert.equal(new UpdateStatusStore({ file: await statusFile(JSON.stringify(building)) }).read().step, 'building_client');
   const unknown = { state: 'preparing', step: '<script>' };
   assert.equal(new UpdateStatusStore({ file: await statusFile(JSON.stringify(unknown)) }).read().step, null);
+
+  // A failure keeps its reason code, and a full disk its sizes, only when they are well-formed.
+  const full = { state: 'failed', step: 'checking_space', reason: 'disk_full', requiredBytes: 2254857830, availableBytes: 1932735283 };
+  const failed = new UpdateStatusStore({ file: await statusFile(JSON.stringify(full)) }).read();
+  assert.deepEqual(
+    { step: failed.step, reason: failed.reason, requiredBytes: failed.requiredBytes, availableBytes: failed.availableBytes },
+    { step: 'checking_space', reason: 'disk_full', requiredBytes: 2254857830, availableBytes: 1932735283 }
+  );
+  const forged = { ...full, reason: '<b>', requiredBytes: -1, availableBytes: '1932735283' };
+  const refused = new UpdateStatusStore({ file: await statusFile(JSON.stringify(forged)) }).read();
+  assert.deepEqual([refused.reason, refused.requiredBytes, refused.availableBytes], [null, null, null]);
+  assert.equal(reported.reason, null);
 });
 
 test('the update check compares the running version with the latest stable release', async () => {
@@ -226,6 +238,7 @@ test('an updater that never starts is reported instead of waiting forever', asyn
   clock += 120_000;
   const failed = stuck.status();
   assert.equal(failed.state, 'failed');
+  assert.equal(failed.reason, 'not_started');
   assert.equal(failed.message, 'The update service did not start.');
 });
 
@@ -247,7 +260,9 @@ test('an updater killed before its final state no longer blocks the next update'
   clock += 60 * 60 * 1000;
   const interrupted = orphaned.status();
   assert.equal(interrupted.state, 'failed');
-  assert.equal(interrupted.step, null);
+  // The step it was stopped in stays, with a reason the About dialog explains.
+  assert.equal(interrupted.step, 'installing_dependencies');
+  assert.equal(interrupted.reason, 'interrupted');
   assert.equal(interrupted.message, 'The update was interrupted before it finished.');
   await orphaned.apply();
   assert.equal(started, 1);

@@ -41,7 +41,8 @@ try {
   fs.renameSync(partial, target);
   console.log(`Backup written to ${target}`);
 } catch (error) {
-  fs.rmSync(partial, { force: true });
+  // SQLite may leave a journal beside the partial copy, for example when the disk is full.
+  for (const file of [partial, `${partial}-journal`, `${partial}-wal`, `${partial}-shm`]) fs.rmSync(file, { force: true });
   console.error(`Backup failed: ${error.message}`);
   process.exitCode = 1;
 }

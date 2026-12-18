@@ -197,3 +197,55 @@ test('a failed update reports the version that was restored', async ({ page }) =
   await expect(dialog.getByText('Update failed.')).toBeVisible();
   await expect(dialog.getByText('Inventory Atlas Lite was restored to version 0.9.0. Your database was preserved.')).toBeVisible();
 });
+
+const failedOnFullDisk = {
+  state: 'failed', step: 'checking_space', reason: 'disk_full',
+  requiredBytes: 2254857830, availableBytes: 1932735283, fromVersion: '0.9.0', toVersion: '9.9.9'
+};
+const updateAvailable = {
+  currentVersion: '0.9.0', latestVersion: '9.9.9', updateAvailable: true,
+  releaseUrl, publishedAt: '2026-09-19T12:00:00Z', deploymentType: 'proxmox-lxc', canSelfUpdate: true
+};
+
+test('a failed update explains its reason, the failed step, and the space it needs', async ({ page }) => {
+  await answerUpdateApi(page, { check: updateAvailable, status: [failedOnFullDisk] });
+  const dialog = await openAbout(page);
+
+  await dialog.getByRole('button', { name: 'Check for updates' }).click();
+  await dialog.getByRole('button', { name: 'Update to 9.9.9' }).click();
+  await dialog.getByRole('button', { name: 'Update', exact: true }).click();
+
+  await expect(dialog.getByRole('alert')).toHaveText('Update failed.');
+  await expect(dialog.getByText(/^There is not enough free disk space for the update\./)).toBeVisible();
+  await expect(dialog.getByText(/^The update needs 2\.1\sGB of free disk space; 1\.8\sGB is available\.$/)).toBeVisible();
+  await expect(dialog.getByText('Failed step: Checking the free disk space')).toBeVisible();
+  await expect(dialog.getByText('journalctl -u inventory-atlas-lite-update', { exact: true })).toBeVisible();
+
+  // Another failure says what failed without any space figures.
+  await page.unroute('**/api/update/status');
+  await page.unroute('**/api/update/apply');
+  await answerUpdateApi(page, { status: [{ state: 'failed', step: 'installing_dependencies', reason: 'npm_ci_failed', fromVersion: '0.9.0', toVersion: '9.9.9' }] });
+  await dialog.getByRole('button', { name: 'Check for updates' }).click();
+  await dialog.getByRole('button', { name: 'Update to 9.9.9' }).click();
+  await dialog.getByRole('button', { name: 'Update', exact: true }).click();
+  await expect(dialog.getByText('Installing the dependencies of the new version failed. The installation was left as it was.')).toBeVisible();
+  await expect(dialog.getByText('Failed step: Installing dependencies with npm ci')).toBeVisible();
+  await expect(dialog.getByText(/free disk space/)).toHaveCount(0);
+});
+
+test('a full disk is explained in Ukrainian too', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('inventory-atlas.locale', 'uk'));
+  await answerUpdateApi(page, { check: updateAvailable, status: [failedOnFullDisk] });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Про програму' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Про програму' });
+
+  await dialog.getByRole('button', { name: 'Перевірити оновлення' }).click();
+  await dialog.getByRole('button', { name: 'Оновити до 9.9.9' }).click();
+  await dialog.getByRole('button', { name: 'Оновити', exact: true }).click();
+
+  await expect(dialog.getByText(/^Для оновлення бракує вільного місця на диску\./)).toBeVisible();
+  await expect(dialog.getByText(/^Для оновлення потрібно 2,1\sГБ вільного місця на диску; доступно 1,8\sГБ\.$/)).toBeVisible();
+  await expect(dialog.getByText('Крок, на якому сталася помилка: Перевірка вільного місця на диску')).toBeVisible();
+  await expect(dialog.getByText('journalctl -u inventory-atlas-lite-update', { exact: true })).toBeVisible();
+});

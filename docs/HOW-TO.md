@@ -1618,6 +1618,17 @@ browser, newest first — skipped releases included.
    memory — it cannot report a result. After an hour, the updater's own time limit, **About** reports
    the update as failed and a new one can be started. A container with 2048 MiB of memory has room
    for the build; see [`proxmox.md`](proxmox.md#updating).
+8. Any other failed update leaves the installation as it was. The panel reports *Update failed.*,
+   why it failed (for example too little disk space, a failed download, or a failed build), the step
+   that failed, and the command that shows the details. The update checks the free disk space first:
+   when the build of the new version and the database backup would not fit, it stops within seconds,
+   before downloading anything, and the panel shows how much space the update needs and how much is
+   available. Check the space with `df -h` in the container and grow its disk on the Proxmox host
+   with `pct resize <CTID> rootfs +8G`; see
+   [Disk space for updates](proxmox.md#disk-space-for-updates). The updater keeps at most the 5 newest
+   pre-update backups in `/var/lib/inventory-atlas-lite/backups`. When that folder also holds files
+   the updater did not create and already 5 backups, the update stops before downloading anything and
+   asks you to move those files out.
 
 Only published stable releases are ever installed, and only from the official repository. Updating
 from the container shell with `/usr/local/sbin/inventory-atlas-lite-update` still works exactly as

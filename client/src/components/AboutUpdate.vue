@@ -1,9 +1,10 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { formatFileSize } from '../i18n/index.js';
 import { UPDATE_PHASES } from '../../../shared/updateSteps.js';
 import {
-  cancelUpdate, checkForUpdates, confirmUpdate, message, phase, progress, release, stage, startUpdate,
+  cancelUpdate, checkForUpdates, confirmUpdate, failure, message, phase, progress, release, stage, startUpdate,
   startedAt, step, unreachableSince
 } from '../update.js';
 
@@ -33,6 +34,16 @@ const hint = computed(() => {
 const messageText = computed(() => (message.value?.key ? t(message.value.key, message.value.params) : message.value?.text ?? ''));
 // The shared phase names are identifiers such as "Back up"; their keys drop the space.
 const phaseLabel = name => t(`update.phases.${name.toLowerCase().replace(/\s+/g, '')}`);
+
+// The updater's own journal keeps its full output; the dialog names the command, never the output.
+const JOURNAL_COMMAND = 'journalctl -u inventory-atlas-lite-update';
+const failedStep = computed(() => (failure.value?.step ? t(`update.steps.${failure.value.step}.label`) : ''));
+const space = computed(() => {
+  const { requiredBytes, availableBytes } = failure.value ?? {};
+  return Number.isFinite(requiredBytes) && Number.isFinite(availableBytes)
+    ? t('update.space', { required: formatFileSize(requiredBytes), available: formatFileSize(availableBytes) })
+    : '';
+});
 
 // Deployments that cannot update themselves say why, so the answer is not mistaken for a failure.
 const unsupported = computed(() => t(release.value?.deploymentType === 'docker' ? 'update.unsupportedDocker' : 'update.unsupported'));
@@ -194,6 +205,28 @@ const unsupported = computed(() => t(release.value?.deploymentType === 'docker' 
       <p class="text-secondary">
         {{ messageText }}
       </p>
+      <p
+        v-if="space"
+        class="text-secondary"
+      >
+        {{ space }}
+      </p>
+      <p
+        v-if="failedStep"
+        class="small text-secondary mb-1"
+      >
+        {{ $t('update.failedStep', { step: failedStep }) }}
+      </p>
+      <i18n-t
+        v-if="failure"
+        keypath="update.journal"
+        tag="p"
+        class="small text-secondary"
+      >
+        <template #command>
+          <code>{{ JOURNAL_COMMAND }}</code>
+        </template>
+      </i18n-t>
       <button
         type="button"
         class="btn w-100"
