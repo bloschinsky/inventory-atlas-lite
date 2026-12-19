@@ -3,8 +3,11 @@
   text is escaped so it stays literal text: no heading, list, emphasis, code, link, image, table cell
   break, or raw HTML can be injected through a value. A value's line breaks are written as `<br>`,
   the only markup the renderer adds inside text, so multiline values never break a table row or a
-  list item and nothing is dropped.
+  list item and nothing is dropped. Every line goes through one ReportLines, so rendering stops as
+  soon as the report passes its size limit.
 */
+
+import { ReportLines } from './reportLines.js';
 
 /*
   The inline characters that can open Markdown syntax inside a line: emphasis, code, links and
@@ -26,43 +29,36 @@ const headingText = text => inline(text).replace(/#/g, '\\#');
 
 const cellText = cell => (cell.state === 'na' ? '' : inline(cell.text));
 
-function renderList(model, records) {
-  return records.map(record => {
+function renderList(lines, model, records) {
+  for (const record of records) {
     const marker = model.numbering ? `${record.number}.` : '-';
     const others = record.cells
       .filter(cell => !cell.primary && cell.state !== 'na' && !(model.hideEmpty && cell.state === 'missing'))
       .map(cell => `${inline(cell.label)}: ${inline(cell.text)}`);
-    return `${marker} **${inline(record.title)}**${others.length ? ` — ${others.join(' · ')}` : ''}`;
-  });
+    lines.push(`${marker} **${inline(record.title)}**${others.length ? ` — ${others.join(' · ')}` : ''}`);
+  }
 }
 
-function renderRecords(model, records) {
-  const lines = [];
+function renderRecords(lines, model, records) {
   for (const record of records) {
     lines.push(`${model.groupedHeadings ? '###' : '##'} ${model.numbering ? `${record.number}\\. ` : ''}${headingText(record.title)}`, '');
     const rows = record.cells.filter(cell => !cell.primary && cell.state !== 'na' && !(model.hideEmpty && cell.state === 'missing'));
     for (const cell of rows) lines.push(`- **${inline(cell.label)}:** ${inline(cell.text)}`);
     if (rows.length) lines.push('');
   }
-  return lines;
 }
 
-function renderTable(model, records) {
+function renderTable(lines, model, records) {
   const header = [...(model.numbering ? [model.numberLabel] : []), ...model.columns.map(column => inline(column.label))];
   const align = [...(model.numbering ? ['right'] : []), ...model.columns.map(column => column.align)];
   const row = cells => `| ${cells.join(' | ')} |`;
-  return [
-    row(header),
-    row(align.map(side => (side === 'right' ? '---:' : '---'))),
-    ...records.map(record => row([...(model.numbering ? [String(record.number)] : []), ...record.cells.map(cellText)]))
-  ];
+  lines.push(row(header), row(align.map(side => (side === 'right' ? '---:' : '---'))));
+  for (const record of records) lines.push(row([...(model.numbering ? [String(record.number)] : []), ...record.cells.map(cellText)]));
 }
 
-// Appends `more` without spreading it into one call, which a 10,000-record report would overflow.
-const append = (lines, more) => { for (const line of more) lines.push(line); };
-
-export function renderMarkdown(model) {
-  const lines = [];
+// `maxBytes` bounds the rendered size; see ReportLines.
+export function renderMarkdown(model, { maxBytes = Infinity } = {}) {
+  const lines = new ReportLines(maxBytes);
   if (model.header) {
     lines.push(`# ${headingText(model.title)}`, '');
     for (const row of model.header) lines.push(`- **${inline(row.label)}:** ${inline(row.value)}`);
@@ -71,12 +67,13 @@ export function renderMarkdown(model) {
   if (!model.recordCount) lines.push(inline(model.emptyText), '');
   for (const group of model.groups) {
     if (group.heading) lines.push(`## ${headingText(group.heading)}`, '');
-    if (model.layout === 'list') append(lines, [...renderList(model, group.records), '']);
-    else if (model.layout === 'table') append(lines, [...renderTable(model, group.records), '']);
-    else append(lines, renderRecords(model, group.records));
+    if (model.layout === 'list') renderList(lines, model, group.records);
+    else if (model.layout === 'table') renderTable(lines, model, group.records);
+    else renderRecords(lines, model, group.records);
+    if (model.layout !== 'records') lines.push('');
   }
   if (model.previewNote) lines.push(`> ${inline(model.previewNote)}`, '');
   if (model.footer) lines.push('---', '', `*${inline(model.footer)}*`, '');
-  while (lines.at(-1) === '') lines.pop();
-  return `${lines.join('\n')}\n`;
+  while (lines.last === '') lines.pop();
+  return lines.text();
 }

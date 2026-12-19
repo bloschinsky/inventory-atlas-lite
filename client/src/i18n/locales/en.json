@@ -1793,6 +1793,7 @@
     "recordCount": "{count} record | {count} records",
     "footer": "End of report · {count} record | End of report · {count} records",
     "previewNote": "Preview: the first {shown} of {count} record. The full report includes every record. | Preview: the first {shown} of {count} records. The full report includes every record.",
+    "previewNoteOverLimit": "Preview: the first {shown} of {count} records. A full export allows at most {max} records: narrow the search or filters to export them.",
     "groupHeading": "{name} · {count} record | {name} · {count} records",
     "header": {
       "generated": "Generated",

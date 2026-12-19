@@ -25,7 +25,8 @@ const { ReportService, REPORT_BATCH_SIZE, reportFileName } = await import('../se
 const { REPORT_LIMITS, REPORT_CORE_FIELDS } = await import('../shared/reportOptions.js');
 const { COLOR_PRESETS } = await import('../shared/colors.js');
 const { normalizeText, textWidth, wrapText, graphemes } = await import('../server/src/reports/textLayout.js');
-const { escapeMarkdown } = await import('../server/src/reports/markdownRenderer.js');
+const { escapeMarkdown, renderMarkdown } = await import('../server/src/reports/markdownRenderer.js');
+const { renderTxt } = await import('../server/src/reports/txtRenderer.js');
 const { createDemoServices } = await import('../client/src/demo/services.js');
 const { seedDemoInventory } = await import('../client/src/demo/seed.js');
 const { photoFiles } = await import('../client/src/demo/fixture.js');
@@ -362,6 +363,13 @@ function listAll(itemService, query) {
 const tableCells = content => content.split('\n').filter(line => line.startsWith('| ')).slice(2)
   .map(line => line.slice(2, -2).split(' | '));
 
+// The report rows of a TXT table without numbering, as arrays of trimmed cell texts.
+const txtCells = content => {
+  const lines = content.split('\n');
+  return lines.slice(lines.findIndex(line => line.startsWith('+=')) + 1).filter(line => line.startsWith('|'))
+    .map(line => line.slice(1, -1).split('|').map(cell => cell.trim()));
+};
+
 test('the full report matches the Items list exactly, page after page, for every filter, view, and sort', () => {
   const env = parityInventory();
   const { itemService, reports, cameras, audio, cameraColor, note } = env;
@@ -562,7 +570,7 @@ test('a preview uses the same formatter, says it is partial, and a full export n
   const env = parityInventory();
   const full = env.reports.generate({ format: 'txt', layout: 'list', fields: ['core:name'], numbering: true });
   const preview = env.reports.generate({ format: 'txt', layout: 'list', fields: ['core:name'], numbering: true, preview: { limit: 3 } });
-  assert.deepEqual(preview.preview, { shown: 3, count: full.count, truncated: true });
+  assert.deepEqual(preview.preview, { shown: 3, count: full.count, truncated: true, exportable: true });
   assert.equal(full.preview, null);
   const body = content => content.split('\n').filter(line => /^\s*\d+\. /.test(line));
   assert.deepEqual(body(preview.content), body(full.content).slice(0, 3));
@@ -692,6 +700,129 @@ test('a full export above the record or size limit fails with guidance instead o
   failure(() => large.reports.generate({ layout: 'records', fields: ['core:name', 'core:description'] }), 'REPORT_TOO_LARGE', { max: 8 });
 });
 
+test('two fields of one category whose names differ only in Unicode case keep separate columns and values', () => {
+  const env = build();
+  const { categoryService, customFieldService, itemService, reports } = env;
+  const books = categoryService.create({ name: 'Books' });
+  const films = categoryService.create({ name: 'Films' });
+  // SQLite NOCASE folds only ASCII, so the ordinary create service accepts both names in one category.
+  const upper = customFieldService.create(books.id, { name: 'Рік', type: 'number' });
+  const lower = customFieldService.create(books.id, { name: 'рік', type: 'number' });
+  const filmYear = customFieldService.create(films.id, { name: 'РІК', type: 'number' });
+  itemService.create({ name: 'Only lower', category_id: books.id, field_values: { [lower.id]: '1840' } });
+  itemService.create({ name: 'Both', category_id: books.id, field_values: { [upper.id]: '1912', [lower.id]: '1913' } });
+  itemService.create({ name: 'Film', category_id: films.id, field_values: { [filmYear.id]: '1966' } });
+  const fields = ['core:name', `field:${upper.id}`, `field:${lower.id}`, `field:${filmYear.id}`];
+  for (const format of ['md', 'txt']) {
+    const report = reports.generate({ format, layout: 'table', fields, header: false, footer: false, query: { sort: 'name' } });
+    // The film's field joins the first column (another category); the second field of Books keeps its own.
+    assert.deepEqual(report.columns.map(column => column.fieldIds ?? []), [[], [upper.id, filmYear.id], [lower.id]]);
+    assert.deepEqual(report.columns.map(column => column.label), ['Name', `Рік (Number) #${upper.id}`, `рік (Number) #${lower.id}`]);
+    const missing = format === 'md' ? '—' : '-';
+    assert.deepEqual((format === 'md' ? tableCells : txtCells)(report.content), [
+      ['Both', '1912', '1913'], ['Film', '1966', ''], ['Only lower', missing, '1840']
+    ]);
+  }
+});
+
+// Whether text holds a control character other than a line break, or a bidirectional control.
+const hasControls = text => [...text].some(character => {
+  const code = character.codePointAt(0);
+  return (code < 0x20 && code !== 0x0a) || (code >= 0x7f && code <= 0x9f) || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
+});
+
+test('custom labels are normalized for the report: tabs, escape sequences, controls, and line breaks never reach it', () => {
+  const env = build();
+  const { categoryService, customFieldService, itemService, reports } = env;
+  const category = categoryService.create({ name: 'Cat\u001b[31megory\tname' });
+  const tabbed = customFieldService.create(category.id, { name: 'Serial\tcode', type: 'text' });
+  const coloured = customFieldService.create(category.id, { name: '\u001b[31mRed\u001b[0m \u202ELabel', type: 'text' });
+  const broken = customFieldService.create(category.id, { name: 'Two\nlines', type: 'text' });
+  const blank = customFieldService.create(category.id, { name: '\u001b[0m\u0007', type: 'text' });
+  itemService.create({ name: 'Thing', category_id: category.id, field_values: { [tabbed.id]: 'A1', [coloured.id]: 'B2', [broken.id]: 'C3', [blank.id]: 'D4' } });
+  const fields = ['core:name', 'core:category', ...[tabbed, coloured, broken, blank].map(field => `field:${field.id}`)];
+  const labels = ['Name', 'Category', 'Serial code', 'Red Label', 'Two lines', `Text #${blank.id}`];
+  for (const format of ['txt', 'md']) {
+    for (const layout of ['list', 'table', 'records']) {
+      for (const groupByCategory of [false, true]) {
+        const report = reports.generate({ format, layout, fields, groupByCategory, width: 132 });
+        assert.deepEqual(report.columns.map(column => column.label), labels);
+        assert.equal(hasControls(report.content), false, `${format} ${layout}`);
+        if (format === 'txt' && layout === 'table') assertAlignedTables(report.content);
+      }
+    }
+  }
+  const table = reports.generate({ format: 'txt', layout: 'table', fields, width: 132, header: false, footer: false });
+  assert.match(table.content, /\| Name +\| Category +\| Serial code +\| Red Label +\| Two lines +\| Text #\d+ +\|/);
+});
+
+test('a report reads only the long text it shows and measures its size before it reads a row', () => {
+  const env = syntheticInventory(30, 'd'.repeat(5000));
+  const prepare = env.db.prepare.bind(env.db);
+  const statements = [];
+  env.db.prepare = sql => { statements.push(sql); return prepare(sql); };
+  const quick = env.reports.generate({ preset: 'quick', layout: 'list' });
+  env.db.prepare = prepare;
+  assert.equal(quick.content.includes('ddd'), false);
+  const batch = statements.find(sql => sql.includes('null AS description'));
+  assert.ok(batch, 'the batch leaves out the description it does not show');
+  assert.ok(statements.findIndex(sql => sql.includes('AS printed')) < statements.indexOf(batch), 'the measurement runs first');
+  assert.ok(env.reports.generate({ layout: 'list', fields: ['core:name', 'core:description'] }).content.includes('d'.repeat(50)));
+
+  // Oversized text is refused from the measurement alone: not a single batch is read.
+  const large = syntheticInventory(1200, 'x'.repeat(8000));
+  const before = large.db.prepare.bind(large.db);
+  const read = [];
+  large.db.prepare = sql => { read.push(sql); return before(sql); };
+  failure(() => large.reports.generate({ layout: 'list', fields: ['core:name', 'core:description'] }), 'REPORT_TOO_LARGE', { max: 8 });
+  large.db.prepare = before;
+  assert.equal(read.some(sql => sql.includes('i.description') && sql.includes('LIMIT @limit') && !sql.includes('AS printed')), false);
+  // The same items without their description are reported, and a preview measures only what it shows.
+  assert.equal(large.reports.generate({ preset: 'quick' }).count, 1200);
+  assert.equal(large.reports.generate({ layout: 'list', fields: ['core:name', 'core:description'], preview: { limit: 5 } }).preview.shown, 5);
+});
+
+test('a custom text value too long for the report is refused before it is read', () => {
+  const env = syntheticInventory(3);
+  const field = env.customFieldService.create(env.categoryService.list()[0].id, { name: 'Notes', type: 'text' });
+  const item = env.db.prepare('SELECT id FROM items WHERE category_id = ? LIMIT 1').get(env.categoryService.list()[0].id);
+  env.db.prepare('INSERT INTO item_field_values (item_id, field_id, value) VALUES (?, ?, ?)').run(item.id, field.id, 'n'.repeat(REPORT_LIMITS.maxBytes + 1));
+  failure(() => env.reports.generate({ fields: ['core:name', `field:${field.id}`] }), 'REPORT_TOO_LARGE', { max: 8 });
+  assert.equal(env.reports.generate({ preset: 'quick' }).count, 3);
+});
+
+test('padding and wrapping stop at the size limit: rendering is bounded by its output, not only by its input', () => {
+  // Text that fits the measurement but expands past the limit once it is wrapped into a narrow column.
+  const model = {
+    title: 'R', format: 'txt', layout: 'table', width: 240, numbering: false, hideEmpty: false, numberLabel: '#', groupedHeadings: false,
+    header: null, footer: null, previewNote: null, emptyText: '',
+    columns: [{ key: 'a', label: 'A', align: 'left' }, ...Array.from({ length: 20 }, (_, index) => ({ key: `c${index}`, label: 'Wide column', align: 'left' }))],
+    groups: [{ heading: null, records: [{ number: 1, title: 'x', cells: [
+      { text: 'w '.repeat(20000), state: 'value', label: 'A' },
+      ...Array.from({ length: 20 }, () => ({ text: 'v', state: 'value', label: 'Wide column' }))
+    ] }] }],
+    recordCount: 1, lastNumber: 1
+  };
+  assert.throws(() => renderTxt(model, { maxBytes: 100000 }), error => error.code === 'REPORT_TOO_LARGE');
+  assert.ok(renderTxt(model).length > 100000, 'unbounded, the same model renders far more than its input');
+  const markdown = { ...model, format: 'md', groups: [{ heading: null, records: [{ ...model.groups[0].records[0],
+    cells: [{ text: '| '.repeat(60000), state: 'value', label: 'A' }] }] }], columns: [model.columns[0]] };
+  assert.throws(() => renderMarkdown(markdown, { maxBytes: 150000 }), error => error.code === 'REPORT_TOO_LARGE');
+});
+
+test('the response tells the rendered columns from the selected ones, and an over-limit preview says it cannot be exported', () => {
+  const env = goldenInventory();
+  const report = env.reports.generate({ format: 'txt', layout: 'table', hideEmpty: true, fields: ['core:name', 'core:serialNumber', 'core:condition'] });
+  assert.deepEqual(report.columns.map(column => [column.key, column.shown]), [['core:name', true], ['core:serialNumber', false], ['core:condition', true]]);
+  assert.equal(report.content.includes(report.columns[1].label), false);
+
+  const many = syntheticInventory(REPORT_LIMITS.maxRecords + 1);
+  const preview = many.reports.generate({ preset: 'quick', preview: { limit: 2 } });
+  assert.deepEqual(preview.preview, { shown: 2, count: REPORT_LIMITS.maxRecords + 1, truncated: true, exportable: false });
+  assert.ok(preview.content.replace(/\s+/g, ' ').includes('A full export allows at most 10,000 records'));
+  assert.equal(preview.content.includes('The full report includes every record'), false);
+});
+
 // ---------- Demo and HTTP ----------
 
 test('the public demo runs the same report engine over its in-browser database', async () => {
@@ -703,7 +834,13 @@ test('the public demo runs the same report engine over its in-browser database',
   const report = services.reportService.generate({ format: 'md', layout: 'table', fields: ['core:name', 'core:location'], query: { sort: 'name' }, header: false, footer: false });
   assert.ok(list.length > 0);
   assert.deepEqual(tableCells(report.content).map(([name]) => name), list.map(item => item.name.replace(/[\\`*_[\]<>|~&$]/g, '\\$&')));
-  assert.ok(services.reportService.fieldsFor({}).customFields.length > 0);
+  const custom = services.reportService.fieldsFor({}).customFields;
+  assert.ok(custom.length > 0);
+  // The size measurement and the projected batches run on sql.js too.
+  const keys = ['core:name', 'core:description', ...custom.slice(0, 5).map(field => field.key)];
+  const records = services.reportService.generate({ format: 'txt', layout: 'records', fields: keys, query: { sort: 'name' } });
+  assert.equal(records.count, list.length);
+  assert.deepEqual(records.columns.flatMap(column => column.keys ?? [column.key]), keys);
 });
 
 test('HTTP: POST /api/items/report and /fields answer JSON, refuse bad input with codes, and leave the database alone', async () => {

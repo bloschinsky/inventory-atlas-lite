@@ -8,6 +8,7 @@ import { REPORT_LOCALES, createTranslator } from '../reports/reportMessages.js';
 import { singleLine } from '../reports/textLayout.js';
 import { renderTxt } from '../reports/txtRenderer.js';
 import { renderMarkdown } from '../reports/markdownRenderer.js';
+import { reportTooLarge } from '../reports/reportLines.js';
 
 /*
   The read-only report engine of the Items list (POST /api/items/report). A report is described by
@@ -25,6 +26,14 @@ const OPTION_KEYS = ['query', 'scope', 'preset', 'fields', 'format', 'layout', '
   'numbering', 'hideEmpty', 'groupByCategory', 'locale', 'timeZone', 'preview'];
 const MAX_QUERY_VALUE = 1000;
 const MIME = { txt: 'text/plain; charset=utf-8', md: 'text/markdown; charset=utf-8' };
+
+/*
+  A report is measured before it reads a row. The text of its columns must fit the export size, since
+  every character it prints takes at least one byte; everything a batch reads, printed or not (such as
+  the root container's name for the effective location), must fit twice that.
+*/
+export const REPORT_MAX_READ_TEXT = 2 * REPORT_LIMITS.maxBytes;
+
 const CORE_BY_KEY = new Map(REPORT_CORE_FIELDS.map(field => [field.key, field]));
 
 const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -138,9 +147,11 @@ export class ReportService {
     Resolves the requested field keys to report columns. Core keys come from the allowlist; a custom
     key names one field id, and a field that no longer exists is refused, never replaced. Selected
     custom fields with the same name (ignoring case) and type, from different categories, share one
-    column; a remaining clash of names is told apart by the translated type.
+    column, which holds at most one field of each category. Labels are normalized onto one line, and a
+    remaining clash of labels is told apart by the translated type, then by the first field id.
   */
   resolveColumns(keys, allFields, t) {
+    const typeLabel = field => t(`fieldTypes.${field.type}`);
     if (!Array.isArray(keys) || !keys.length || keys.length > REPORT_LIMITS.maxFields
       || keys.some(key => typeof key !== 'string') || new Set(keys).size !== keys.length || !keys.includes(NAME_FIELD)) {
       throw httpError(400, 'REPORT_FIELDS_INVALID', { max: REPORT_LIMITS.maxFields });
@@ -158,22 +169,31 @@ export class ReportService {
       const field = fieldById.get(customFieldIdOf(key));
       if (!field) throw httpError(400, 'REPORT_FIELD_NOT_FOUND', { key: key.slice(0, 40) });
       const mergeKey = customColumnKey(field.type, field.name);
-      const column = merged.get(mergeKey);
+      if (!merged.has(mergeKey)) merged.set(mergeKey, []);
+      // An item has one category, so a column holds at most one field of each: that is the field it shows.
+      const column = merged.get(mergeKey).find(candidate => !candidate.categoryIds.has(field.category_id));
       if (column) {
         column.fieldIds.push(field.id);
         column.keys.push(key);
+        column.categoryIds.add(field.category_id);
         continue;
       }
-      const created = { key, keys: [key], label: field.name.trim(), type: field.type, align: field.type === 'number' ? 'right' : 'left', fieldIds: [field.id] };
-      merged.set(mergeKey, created);
+      const created = {
+        key, keys: [key], label: singleLine(field.name) || `${typeLabel(field)} #${field.id}`, type: field.type,
+        align: field.type === 'number' ? 'right' : 'left', fieldIds: [field.id], categoryIds: new Set([field.category_id])
+      };
+      merged.get(mergeKey).push(created);
       columns.push(created);
     }
-    const labelCounts = new Map();
-    for (const column of columns) labelCounts.set(column.label.toLowerCase(), (labelCounts.get(column.label.toLowerCase()) ?? 0) + 1);
-    for (const column of columns) {
-      if (column.fieldIds && labelCounts.get(column.label.toLowerCase()) > 1) column.label = `${column.label} (${t(`fieldTypes.${column.type}`)})`;
-    }
-    return columns;
+    // Custom labels that clash, ignoring case, are told apart by the type, then by the first field id.
+    const clashing = () => {
+      const counts = new Map();
+      for (const column of columns) counts.set(column.label.toLowerCase(), (counts.get(column.label.toLowerCase()) ?? 0) + 1);
+      return columns.filter(column => column.fieldIds && counts.get(column.label.toLowerCase()) > 1);
+    };
+    for (const column of clashing()) column.label = `${column.label} (${typeLabel(column)})`;
+    for (const column of clashing()) column.label = `${column.label} #${column.fieldIds[0]}`;
+    return columns.map(({ categoryIds: _categoryIds, ...column }) => column);
   }
 
   // The header rows: when, how many, which records, in what order, and (only when asked) the filters.
@@ -270,9 +290,12 @@ export class ReportService {
       }
       const take = options.preview ? Math.min(count, options.preview) : count;
       const fieldIds = columns.flatMap(column => column.fieldIds ?? []);
+      const attributes = columns.filter(column => column.core).map(column => column.core);
+      const size = this.items.measureReportText({ ...criteria, limit: take, offset, attributes, fieldIds });
+      if (size.printed > REPORT_LIMITS.maxBytes || size.read > REPORT_MAX_READ_TEXT) throw reportTooLarge(REPORT_LIMITS.maxBytes);
       const items = [];
       for (let done = 0; done < take; done += REPORT_BATCH_SIZE) {
-        const rows = this.items.listReportRows({ ...criteria, limit: Math.min(REPORT_BATCH_SIZE, take - done), offset: offset + done });
+        const rows = this.items.listReportRows({ ...criteria, attributes, limit: Math.min(REPORT_BATCH_SIZE, take - done), offset: offset + done });
         const values = new Map(rows.map(row => [row.id, new Map()]));
         if (fieldIds.length && rows.length) {
           for (const value of this.items.listColumnValues(rows.map(row => row.id), fieldIds)) values.get(value.item_id).set(value.field_id, value.value);
@@ -290,6 +313,11 @@ export class ReportService {
 
     const { columns, items, categoryFields, count, scope } = data;
     const truncated = items.length < count;
+    const exportable = count <= REPORT_LIMITS.maxRecords;
+    const previewNote = options.preview
+      ? (exportable ? t('report.previewNote', { shown: items.length, count }, count)
+        : t('report.previewNoteOverLimit', { shown: items.length, count, max: REPORT_LIMITS.maxRecords }))
+      : null;
     const model = buildReportModel({
       columns,
       items,
@@ -299,13 +327,15 @@ export class ReportService {
       t,
       header: options.header ? this.headerRows({ options, criteria, customColumns, count, scope, t, generatedAt }) : null,
       footer: options.footer ? t('report.footer', { count }, count) : null,
-      previewNote: options.preview ? t('report.previewNote', { shown: items.length, count }, count) : null,
+      previewNote,
       emptyText: t('report.empty')
     });
-    const content = options.format === 'md' ? renderMarkdown(model) : renderTxt(model);
+    const render = options.format === 'md' ? renderMarkdown : renderTxt;
+    const content = render(model, { maxBytes: REPORT_LIMITS.maxBytes });
     // TextEncoder, not Buffer: the public demo runs this service in the browser.
     const bytes = new TextEncoder().encode(content).length;
-    if (bytes > REPORT_LIMITS.maxBytes) throw httpError(400, 'REPORT_TOO_LARGE', { max: Math.floor(REPORT_LIMITS.maxBytes / 1024 / 1024) });
+    if (bytes > REPORT_LIMITS.maxBytes) throw reportTooLarge(REPORT_LIMITS.maxBytes);
+    const shown = new Set(model.columns.map(column => column.key));
     return {
       format: options.format,
       layout: options.layout,
@@ -318,8 +348,12 @@ export class ReportService {
       lifecycle: criteria.lifecycle,
       count,
       total: data.total,
-      preview: options.preview ? { shown: items.length, count, truncated } : null,
-      columns: columns.map(column => ({ key: column.key, label: column.label, ...(column.fieldIds && { keys: column.keys, fieldIds: column.fieldIds }) })),
+      preview: options.preview ? { shown: items.length, count, truncated, exportable } : null,
+      // Every selected column; `shown` is false for one that Hide empty left out of this table.
+      columns: columns.map(column => ({
+        key: column.key, label: column.label, shown: shown.has(column.key),
+        ...(column.fieldIds && { keys: column.keys, fieldIds: column.fieldIds })
+      })),
       bytes,
       content
     };

@@ -72,14 +72,20 @@ Every option is validated; an unknown property or value is refused with `REPORT_
   "fileName": "Inventory-report-2026-12-19.txt", "generatedAt": "2026-12-19T12:00:00.000Z",
   "timeZone": "UTC", "locale": "en", "scope": "all", "lifecycle": "active",
   "count": 42, "total": 42, "preview": null,
-  "columns": [{ "key": "core:name", "label": "Name" }, { "key": "field:12", "label": "Brand", "keys": ["field:12", "field:31"], "fieldIds": [12, 31] }],
+  "columns": [{ "key": "core:name", "label": "Name", "shown": true },
+    { "key": "field:12", "label": "Brand", "shown": true, "keys": ["field:12", "field:31"], "fieldIds": [12, 31] }],
   "bytes": 5120, "content": "…"
 }
 ```
 
 `count` is the number of records in the report (the whole matching set, or the page), `total` the
-number of matching items. A preview answers `preview: { shown, count, truncated }` and its text ends
-with a localized marker (*Preview: the first 25 of 1,234 records …*). The file name is the title
+number of matching items. `columns` lists every selected column in order; `shown` is `false` for a
+column that `hideEmpty` left out of a table because no rendered record has a value in it. A preview
+decides this from the records it shows, so a column it hides may still appear in the full export.
+A preview answers `preview: { shown, count, truncated, exportable }` and its text ends with a
+localized marker (*Preview: the first 25 of 1,234 records …*). When the result is above the
+full-export record limit, `exportable` is `false` and the marker says so and asks to narrow the
+search or filters instead of promising the full report. The file name is the title
 with path and reserved characters removed, plus the date in the report's time zone; `.txt` and `.md`
 are always UTF-8 with `\n` line endings and a final newline.
 
@@ -106,8 +112,15 @@ a report: its fields are chosen separately.
   field of the same name. The Items view's merged column keys (`custom:<type>:<name>`) are derived
   from names and are not accepted.
 - Selected custom fields of different categories with the same name (ignoring case) and type share
-  one column labeled with the oldest field's name; `columns[].fieldIds` lists them. A label shared by
-  fields of different types gets the translated type: *Year (Number)*, *Year (Text)*.
+  one column labeled with the first selected field's name; `columns[].fieldIds` lists them. A column
+  holds at most one field of each category, so every item shows the one field of its own category.
+  Two fields of one category never share a column, even when their names differ only in case (the
+  database folds the case of ASCII names only, so *Рік* and *рік* can coexist in one category).
+- Labels that clash, ignoring case, get the translated type: *Year (Number)*, *Year (Text)*; labels
+  that still clash also get the first field id: *Рік (Number) #12*, *рік (Number) #13*.
+- Custom labels are normalized like values and folded onto one line, at the column boundary and
+  without renaming the stored field: escape sequences, controls, and bidirectional overrides go,
+  tabs and line breaks become spaces. A label left empty is shown as its type and id (*Text #14*).
 - **Sensitive fields** — description, Condition Notes, Location, Specific location, Stored inside,
   purchase date and price, serial number, Transferred To, Source URL, and the retirement recipient
   and note — are marked `sensitive` and are never part of a system configuration; they appear only
@@ -172,13 +185,24 @@ draw it; a preview and a full export go through the same model and renderer.
 ## Limits, consistency, and errors
 
 - A full export refuses more than 10,000 records with `REPORT_TOO_MANY_RECORDS` (`count`, `max`) and
-  a rendered document above 8 MiB with `REPORT_TOO_LARGE`; narrowing the query, the page scope, or a
-  preview still works. A partial result is never presented as complete.
+  a document above 8 MiB with `REPORT_TOO_LARGE`; narrowing the query, the page scope, fewer fields,
+  or a preview still works. A partial result is never presented as complete.
+- The size is enforced before the work, in three steps, each refusing with `REPORT_TOO_LARGE`:
+  1. **Before a row is read**, one statement measures the range the report covers (the whole result,
+     the page, or the preview) with SQL `LENGTH()`, without loading any text. The text of the chosen
+     columns must not exceed 8 Mi characters, since every printed character takes at least one byte;
+     all the text the batches will read, printed or not, must not exceed twice that.
+  2. **While reading**, a batch loads only the long free-text columns the report shows (description,
+     Condition Notes, Source URL, retirement note); the others are not selected. Custom values are
+     read only for the chosen fields.
+  3. **While rendering**, every line goes through one running size; padding, wrapping, and Markdown
+     escaping stop as soon as the report passes 8 MiB, instead of building the rest. The exact UTF-8
+     size of the finished text is checked last.
 - Rows are read in batches of 500 in the list's order, and the custom values of each batch in one
   statement, all inside one read transaction, so every batch comes from the same snapshot. Nothing
   is read per item. Measured in `test/report.test.js` (in-memory SQLite, a 132-wide table of six
-  fields): 500 records in 5 statements (~0.1 s, 28 KB), 1,000 in 7 (~0.2 s, 56 KB), and 10,000 in 43
-  (~1.2 s, 570 KB).
+  fields): 500 records in 6 statements (~0.1 s, 28 KB), 1,000 in 8 (~0.1 s, 56 KB), and 10,000 in 44
+  (~1.5 s, 570 KB).
 - Generation is synchronous and bounded by these limits; a request that is abandoned simply has its
   answer discarded. The report text is never logged or stored.
 - Validation codes: `REPORT_OPTION_INVALID`, `REPORT_QUERY_INVALID`, `REPORT_FIELDS_INVALID`,
@@ -194,9 +218,10 @@ draw it; a preview and a full export go through the same model and renderer.
 - `server/src/services/itemService.js` — `listCriteria()`, `customColumns()`, `readListPage()`, and
   `listedItemResponse()`, shared by the Items list and the report.
 - `server/src/repositories/itemRepository.js` — the shared `#criteria()` and `#order()`, `count()`,
-  `search()`, `listReportRows()`, and `listMatchingCategoryCounts()`.
+  `search()`, `measureReportText()`, `listReportRows()`, and `listMatchingCategoryCounts()`.
 - `server/src/reports/` — `reportModel.js` (values, states, grouping, numbering), `textLayout.js`
-  (normalization, display width, wrapping), `txtRenderer.js`, `markdownRenderer.js`, and
+  (normalization, display width, wrapping), `txtRenderer.js`, `markdownRenderer.js`,
+  `reportLines.js` (the running output size), and
   `reportMessages.js`, which reads the labels from the interface locale files
   (`client/src/i18n/locales/*.json`, under `report.*` and the existing field, grade, color, and
   lifecycle keys).
@@ -212,8 +237,11 @@ hostile values, the six format/layout golden outputs in `test/fixtures/reports/`
 alignment at 80, 132, and Auto, the width refusal, exact parity with the paged Items list for search,
 category, Condition, color, lifecycle, core and custom sorts, ties, the effective location, and an
 empty result, the page scope, a clean installation, field discovery, merged and told-apart labels,
-rename and delete, missing, not applicable, false, zero, money, dates, time zones, and multiline
+rename and delete, fields whose names differ only in Unicode case, labels with tabs, escape
+sequences, controls, and line breaks, missing, not applicable, false, zero, money, dates, time zones, and multiline
 values, sensitive defaults and opt-in filters, grouping, Ukrainian, preview consistency, strict
 validation and injection attempts, no writes, the 500/1,000/10,000-record measurements, the record
-and size limits, the demo, and the HTTP contract with CSRF. `test/auth.test.js` checks the Viewer and
+and size limits (refused from the measurement before any batch is read, unshown long text never
+read, rendering stopped by its output size), selected versus rendered columns, the over-limit
+preview, the demo, and the HTTP contract with CSRF. `test/auth.test.js` checks the Viewer and
 a read-only token.

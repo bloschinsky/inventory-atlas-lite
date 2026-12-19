@@ -1,12 +1,14 @@
 import { httpError } from '../httpError.js';
 import { REPORT_LIMITS } from '../../../shared/reportOptions.js';
 import { blockWidth, longestWordWidth, padEnd, padStart, textWidth, wrapText } from './textLayout.js';
+import { ReportLines } from './reportLines.js';
 
 /*
   The fixed-width plain-text renderer of a report model (see reportModel.js). Every border is ASCII
   (+ - | =), every width is measured in display cells, and every value wraps inside its column or
   after its label instead of being clipped. A table that cannot fit the chosen width even with its
-  narrowest columns is refused with the width it needs, never cut.
+  narrowest columns is refused with the width it needs, never cut. Every line goes through one
+  ReportLines, so padding and wrapping stop as soon as the report passes its size limit.
 */
 
 // A column never shrinks below this (or its content, when narrower), nor below its header's longest word up to the cap.
@@ -15,8 +17,6 @@ const HEADER_WORD_CAP = 10;
 // No column is wider than this; longer values wrap.
 const MAX_COLUMN = 60;
 
-// Appends `more` without spreading it into one call, which a 10,000-record report would overflow.
-const append = (lines, more) => { for (const line of more) lines.push(line); };
 // The largest of `values` (0 when empty), without spreading them into Math.max.
 const largest = values => values.reduce((max, value) => (value > max ? value : max), 0);
 
@@ -28,11 +28,10 @@ function heading(text, underline, width) {
 }
 
 // `Label:  value` rows with one value column; a wrapped value continues under its first line.
-function labelled(rows, width, indent = '') {
-  if (!rows.length) return [];
+function labelled(lines, rows, width, indent = '') {
+  if (!rows.length) return;
   const labelWidth = Math.min(largest(rows.map(row => textWidth(row.label))), Math.floor((width - indent.length) * 0.4));
   const valueWidth = Math.max(1, width - indent.length - labelWidth - 3);
-  const lines = [];
   for (const row of rows) {
     const labels = wrapText(row.label, labelWidth);
     const values = wrapText(row.value, valueWidth);
@@ -42,14 +41,12 @@ function labelled(rows, width, indent = '') {
       lines.push(`${indent}${label}${separator}${values[index] ?? ''}`.trimEnd());
     }
   }
-  return lines;
 }
 
 const numberLabel = (number, digits) => `${padStart(String(number), digits)}. `;
 
-function renderList(model, records, width) {
+function renderList(lines, model, records, width) {
   const digits = String(model.lastNumber).length;
-  const lines = [];
   for (const record of records) {
     const prefix = model.numbering ? numberLabel(record.number, digits) : '- ';
     const others = record.cells
@@ -59,12 +56,10 @@ function renderList(model, records, width) {
     const indent = ' '.repeat(prefix.length);
     wrapText(text, Math.max(1, width - prefix.length)).forEach((line, index) => lines.push(`${index ? indent : prefix}${line}`.trimEnd()));
   }
-  return lines;
 }
 
-function renderRecords(model, records, width) {
+function renderRecords(lines, model, records, width) {
   const digits = String(model.lastNumber).length;
-  const lines = [];
   records.forEach((record, position) => {
     if (position) lines.push('');
     const prefix = model.numbering ? numberLabel(record.number, digits) : '';
@@ -74,9 +69,8 @@ function renderRecords(model, records, width) {
     const rows = record.cells
       .filter(cell => !cell.primary && cell.state !== 'na' && !(model.hideEmpty && cell.state === 'missing'))
       .map(cell => ({ label: cell.label, value: cell.text }));
-    append(lines, labelled(rows, width, indent));
+    labelled(lines, rows, width, indent);
   });
-  return lines;
 }
 
 /*
@@ -116,17 +110,15 @@ function columnWidths(columns, rows, target, auto) {
   return { widths };
 }
 
-function renderTableRows(columns, rows, widths, border, separate) {
+function renderTableRows(output, columns, rows, widths, border, separate) {
   const line = cells => `|${cells.map((cell, index) => ` ${columns[index].align === 'right'
     ? padStart(cell, widths[index]) : padEnd(cell, widths[index])} `).join('|')}|`;
-  const output = [];
   rows.forEach((row, position) => {
     if (separate && position) output.push(border);
     const wrapped = row.map((text, index) => wrapText(text, widths[index]));
     const height = largest(wrapped.map(cell => cell.length));
     for (let index = 0; index < height; index += 1) output.push(line(wrapped.map(cell => cell[index] ?? '')));
   });
-  return output;
 }
 
 function tableColumns(model) {
@@ -139,8 +131,9 @@ const tableRow = (model, record) => [
   ...record.cells.map(cell => (cell.state === 'na' ? '' : cell.text))
 ];
 
-export function renderTxt(model) {
-  const lines = [];
+// `maxBytes` bounds the rendered size; see ReportLines.
+export function renderTxt(model, { maxBytes = Infinity } = {}) {
+  const lines = new ReportLines(maxBytes);
   // Headings and notes wrap at the chosen width (Auto: its bound); a table fits its own columns into it.
   const width = lineWidth(model.width);
   let table = null;
@@ -152,9 +145,9 @@ export function renderTxt(model) {
   }
 
   if (model.header) {
-    append(lines, heading(model.title, '=', width));
+    lines.append(heading(model.title, '=', width));
     lines.push('');
-    append(lines, labelled(model.header, width));
+    labelled(lines, model.header, width);
     lines.push('');
   }
 
@@ -162,24 +155,24 @@ export function renderTxt(model) {
   model.groups.forEach((group, position) => {
     if (group.heading) {
       if (position) lines.push('');
-      append(lines, heading(group.heading, '-', width));
+      lines.append(heading(group.heading, '-', width));
       lines.push('');
     }
-    if (model.layout === 'list') append(lines, renderList(model, group.records, width));
-    else if (model.layout === 'records') append(lines, renderRecords(model, group.records, width));
+    if (model.layout === 'list') renderList(lines, model, group.records, width);
+    else if (model.layout === 'records') renderRecords(lines, model, group.records, width);
     else {
       const border = `+${table.widths.map(value => '-'.repeat(value + 2)).join('+')}+`;
       const rows = group.records.map(record => tableRow(model, record));
       const separate = rows.some(row => row.some((text, index) => wrapText(text, table.widths[index]).length > 1));
       lines.push(border);
-      append(lines, renderTableRows(table.columns, [table.columns.map(column => column.label)], table.widths, border, false));
+      renderTableRows(lines, table.columns, [table.columns.map(column => column.label)], table.widths, border, false);
       lines.push(`+${table.widths.map(value => '='.repeat(value + 2)).join('+')}+`);
-      append(lines, renderTableRows(table.columns, rows, table.widths, border, separate));
+      renderTableRows(lines, table.columns, rows, table.widths, border, separate);
       lines.push(border);
     }
   });
 
-  if (model.previewNote) append(lines, ['', ...wrapText(model.previewNote, width)]);
-  if (model.footer) append(lines, ['', ...wrapText(model.footer, width)]);
-  return `${lines.join('\n')}\n`;
+  if (model.previewNote) lines.append(['', ...wrapText(model.previewNote, width)]);
+  if (model.footer) lines.append(['', ...wrapText(model.footer, width)]);
+  return lines.text();
 }

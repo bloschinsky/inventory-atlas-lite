@@ -90,17 +90,51 @@ const LIFECYCLE_WHERE = {
 };
 const lifecycleWhere = lifecycle => (Object.hasOwn(LIFECYCLE_WHERE, lifecycle) ? LIFECYCLE_WHERE[lifecycle] : LIFECYCLE_WHERE.active);
 
-// The retirement columns every item response carries; the service folds them into one object.
-const RETIREMENT_COLUMNS = `i.lifecycle_status, i.retired_at, i.retired_reason, i.retired_recipient, i.retired_note,
-  i.retired_location_snapshot, i.retired_location_detail_snapshot, i.retired_parent_uuid_snapshot, i.retired_parent_name_snapshot`;
+/*
+  The free-text columns whose length no item rule bounds tightly (or at all). The Items page always
+  reads them; a report reads each one only when it shows it, so a report that does not show a
+  long description never loads it.
+*/
+const LONG_TEXT_COLUMNS = ['description', 'condition_notes', 'source_url', 'retired_note'];
+const LONG_TEXT_BY_ATTRIBUTE = { description: 'description', conditionNotes: 'condition_notes', sourceUrl: 'source_url', retiredNote: 'retired_note' };
+// The long text columns a report of these core attributes shows.
+const longTextFor = attributes => attributes.filter(attribute => Object.hasOwn(LONG_TEXT_BY_ATTRIBUTE, attribute))
+  .map(attribute => LONG_TEXT_BY_ATTRIBUTE[attribute]);
 
 // The columns and joins of a listed item, shared by the Items page and the report; it needs ROOTS_CTE.
-const LISTED_COLUMNS = `i.id, i.uuid, i.name, i.is_new, i.condition_grade, i.condition_notes, i.location, i.location_detail, i.purchase_date,
+// The retirement columns are folded into one `retirement` object by the service.
+const LISTED_BASE = `i.id, i.uuid, i.name, i.is_new, i.condition_grade, i.location, i.location_detail, i.purchase_date,
   i.purchase_price_amount, i.purchase_price_currency, i.serial_number, i.transferred_to, i.created_at, i.updated_at,
-  ${RETIREMENT_COLUMNS}, c.id AS category_id, c.name AS category_name,
+  i.lifecycle_status, i.retired_at, i.retired_reason, i.retired_recipient, i.retired_location_snapshot,
+  i.retired_location_detail_snapshot, i.retired_parent_uuid_snapshot, i.retired_parent_name_snapshot,
+  c.id AS category_id, c.name AS category_name,
   parent.id AS parent_id, parent.name AS parent_name,
   root.id AS root_id, root.uuid AS root_uuid, root.name AS root_name, root.location AS root_location,
   root.location_detail AS root_location_detail`;
+const LISTED_COLUMNS = `${LISTED_BASE}, i.condition_notes, i.retired_note`;
+// The text columns of LISTED_BASE that no rule bounds to a few characters, which a report always reads.
+const READ_TEXT_COLUMNS = ['i.name', 'i.location', 'i.location_detail', 'i.serial_number', 'i.transferred_to',
+  'i.retired_recipient', 'i.retired_location_snapshot', 'i.retired_location_detail_snapshot', 'i.retired_parent_name_snapshot',
+  'c.name', 'parent.name', 'root.name', 'root.location', 'root.location_detail'];
+
+/*
+  The text a report column prints, by core attribute, for measuring a report before it is read.
+  The location is the effective one, as printed.
+*/
+const REPORT_TEXT_LENGTH = {
+  name: 'i.name',
+  category: 'c.name',
+  description: 'i.description',
+  conditionNotes: 'i.condition_notes',
+  location: effective('location'),
+  locationDetail: effective('location_detail'),
+  storedInside: 'parent.name',
+  serialNumber: 'i.serial_number',
+  transferredTo: 'i.transferred_to',
+  sourceUrl: 'i.source_url',
+  retiredRecipient: 'i.retired_recipient',
+  retiredNote: 'i.retired_note'
+};
 const LISTED_FROM = `FROM items i JOIN categories c ON c.id = i.category_id
   LEFT JOIN items parent ON parent.id = i.parent_item_id
   ${ROOT_JOINS}`;
@@ -308,19 +342,51 @@ export class ItemRepository {
   }
 
   /*
-    One batch of a report: the rows of the list in the same order, plus the text attributes the list
-    does not carry. No photo is read. A report reads its batches inside one transaction, so they all
-    come from one snapshot of the data.
+    One batch of a report: the rows of the list in the same order. Of the long text columns only
+    those the core `attributes` show are read (the others are NULL), and no photo is read. A report reads
+    its batches inside one transaction, so they all come from one snapshot of the data.
   */
-  listReportRows({ limit, offset, ...criteria }) {
+  listReportRows({ limit, offset, attributes = [], ...criteria }) {
+    const longText = longTextFor(attributes);
     const { clause, params } = this.#criteria(criteria);
     const order = this.#order(criteria, params);
+    const optional = LONG_TEXT_COLUMNS.map(column => `${longText.includes(column) ? 'i.' : 'null AS '}${column}`).join(', ');
     return this.db.prepare(`
       ${ROOTS_CTE}
-      SELECT ${LISTED_COLUMNS}, i.description, i.source_url
+      SELECT ${LISTED_BASE}, ${optional}
       ${LISTED_FROM} ${clause}
       ${order} LIMIT @limit OFFSET @offset
     `).all({ ...params, limit, offset });
+  }
+
+  /*
+    The size of one range of a report, measured in one statement without loading any text. `printed`
+    counts the characters of the chosen columns: `attributes` are core attributes (those without
+    text are ignored) and `fieldIds` custom fields. `read` counts every text a batch of this range
+    reads (see listReportRows), printed or not. A report measures itself first and refuses an
+    oversized request before it reads a row.
+  */
+  measureReportText({ limit, offset, attributes, fieldIds, ...criteria }) {
+    const { clause, params } = this.#criteria(criteria);
+    const order = this.#order(criteria, params);
+    const length = sql => `COALESCE(LENGTH(${sql}), 0)`;
+    const printed = attributes.filter(attribute => Object.hasOwn(REPORT_TEXT_LENGTH, attribute))
+      .map(attribute => length(REPORT_TEXT_LENGTH[attribute]));
+    const read = [...READ_TEXT_COLUMNS, ...longTextFor(attributes).map(column => `i.${column}`)].map(length);
+    if (fieldIds.length) {
+      const values = `COALESCE((SELECT SUM(LENGTH(v.value)) FROM item_field_values v
+        WHERE v.item_id = i.id AND v.field_id IN (SELECT value FROM json_each(@reportFieldIds))), 0)`;
+      printed.push(values);
+      read.push(values);
+    }
+    return this.db.prepare(`
+      ${ROOTS_CTE}
+      SELECT COALESCE(SUM(printed), 0) AS printed, COALESCE(SUM(read), 0) AS read FROM (
+        SELECT ${printed.length ? printed.join(' + ') : '0'} AS printed, ${read.join(' + ')} AS read
+        ${LISTED_FROM} ${clause}
+        ${order} LIMIT @limit OFFSET @offset
+      )
+    `).get({ ...params, reportFieldIds: JSON.stringify(fieldIds), limit, offset });
   }
 
   // The categories of the matching items, with how many match in each, in one grouped statement.
