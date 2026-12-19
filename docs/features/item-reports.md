@@ -189,9 +189,11 @@ draw it; a preview and a full export go through the same model and renderer.
   or a preview still works. A partial result is never presented as complete.
 - The size is enforced before the work, in three steps, each refusing with `REPORT_TOO_LARGE`:
   1. **Before a row is read**, one statement measures the range the report covers (the whole result,
-     the page, or the preview) with SQL `LENGTH()`, without loading any text. The text of the chosen
-     columns must not exceed 8 Mi characters, since every printed character takes at least one byte;
-     all the text the batches will read, printed or not, must not exceed twice that.
+     the page, or the preview) in stored UTF-8 bytes, without loading any text. The text of the chosen
+     columns must not exceed 8 MiB, since the report prints it in UTF-8 (less the controls that
+     normalization removes); all the text the batches will read, printed or not, must not exceed
+     twice that. Sizes are `LENGTH(CAST(value AS BLOB))`: `LENGTH()` of a text counts characters only
+     up to the first NUL, which stored text may contain, and would undercount it.
   2. **While reading**, a batch loads only the long free-text columns the report shows (description,
      Condition Notes, Source URL, retirement note); the others are not selected. Custom values are
      read only for the chosen fields.

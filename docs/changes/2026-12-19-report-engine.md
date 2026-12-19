@@ -51,8 +51,8 @@ The first review of the pull request found three problems, fixed before the merg
 - **The 8 MiB limit did not bound the work.** Every batch read the description and other long text
   whether or not it was printed, and the size was only checked on the finished text, so a Viewer
   could make the server build gigabytes for a Quick list of items with very long descriptions. Now
-  `ItemRepository.measureReportText()` measures the covered range with `LENGTH()` before a row is
-  read (printed text at most 8 Mi characters, all read text at most twice that), `listReportRows()`
+  `ItemRepository.measureReportText()` measures the covered range in stored bytes before a row is
+  read (printed text at most 8 MiB, all read text at most twice that), `listReportRows()`
   selects only the long text columns the report shows, and both renderers write through
   `ReportLines`, which stops at the size limit instead of padding and wrapping the rest.
 - **Two distinct fields could share a column and lose a value.** The database folds only ASCII case,
@@ -66,9 +66,17 @@ The first review of the pull request found three problems, fixed before the merg
   Hide empty leaves a column out, `preview.exportable` and the preview marker say when the result is
   above the full-export record limit, and the feature document describes both.
 
+The second review found one more gap in the first fix:
+
+- **The measurement undercounted text with an embedded NUL.** SQLite's `LENGTH()` of a text counts
+  characters only up to the first U+0000, and descriptions and text custom values may store one, so
+  text led by NUL measured as empty and was read in full. The measurement now counts stored UTF-8
+  bytes, `LENGTH(CAST(value AS BLOB))`, for core, read, and custom-value sizes alike, which also
+  measures multibyte text by its real encoded size.
+
 ## Verification
 
-- `test/report.test.js` (34 tests): display width, normalization, lossless wrapping, Markdown escaping
+- `test/report.test.js` (36 tests): display width, normalization, lossless wrapping, Markdown escaping
   and hostile values, the six golden outputs in `test/fixtures/reports/`, TXT alignment at 80, 132, and
   Auto, exact parity with the paged Items list over 26 queries, the page scope, an empty installation,
   field identity, rename and delete, value states and time zones, sensitive defaults, grouping,
@@ -76,7 +84,9 @@ The first review of the pull request found three problems, fixed before the merg
   after the review also fields whose names differ only in Unicode case, labels with tabs and escape
   sequences in every format and layout, the size refused from the measurement before any batch,
   unshown long text never read, an oversized custom value, rendering stopped by its output size,
-  selected versus rendered columns, the over-limit preview, and the measurement on sql.js.
+  selected versus rendered columns, the over-limit preview, the measurement on sql.js, and after
+  the second review descriptions and custom values led by NUL refused with no batch or value read,
+  and multibyte text measured in bytes.
   Measured on in-memory SQLite: 500 records in 6 statements (~0.1 s, 28 KB), 1,000 in 8 (~0.1 s,
   56 KB), 10,000 in 44 (~1.5 s, 570 KB).
 - `test/auth.test.js`: the Viewer and a read-only token can generate reports.

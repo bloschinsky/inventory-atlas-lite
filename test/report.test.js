@@ -823,6 +823,56 @@ test('the response tells the rendered columns from the selected ones, and an ove
   assert.equal(preview.content.includes('The full report includes every record'), false);
 });
 
+/*
+  SQLite's LENGTH() of a TEXT stops at the first NUL, which stored text may hold, so the measurement
+  counts stored bytes instead. A text led by NUL would otherwise measure as empty and be read in full.
+*/
+test('text with embedded NUL characters is measured in full and refused before any batch or value is read', () => {
+  const env = syntheticInventory(1);
+  const [category] = env.categoryService.list();
+  const notes = env.customFieldService.create(category.id, { name: 'Notes', type: 'text' });
+  // The ordinary services store a NUL inside a description and a text custom value.
+  const stored = env.itemService.create({ name: 'Real', category_id: category.id, description: '\u0000desc', field_values: { [notes.id]: '\u0000note' } });
+  assert.equal(env.db.prepare('SELECT description FROM items WHERE id = ?').get(stored.id).description, '\u0000desc');
+  assert.equal(env.db.prepare('SELECT LENGTH(description) AS size FROM items WHERE id = ?').get(stored.id).size, 0, 'LENGTH() alone would see nothing');
+
+  const huge = '\u0000' + 'x'.repeat(8000);
+  env.db.transaction(() => {
+    const insert = env.db.prepare(`INSERT INTO items (uuid, name, category_id, description) VALUES (lower(hex(randomblob(16))), ?, ?, ?)`);
+    const value = env.db.prepare('INSERT INTO item_field_values (item_id, field_id, value) VALUES (?, ?, ?)');
+    for (let index = 0; index < 1200; index += 1) value.run(insert.run(`NUL ${index}`, category.id, huge).lastInsertRowid, notes.id, huge);
+  })();
+  const repository = env.reports.items;
+  const calls = { rows: 0, values: 0 };
+  const { listReportRows, listColumnValues } = repository;
+  repository.listReportRows = function (...args) { calls.rows += 1; return listReportRows.apply(this, args); };
+  repository.listColumnValues = function (...args) { calls.values += 1; return listColumnValues.apply(this, args); };
+  for (const fields of [['core:name', 'core:description'], ['core:name', `field:${notes.id}`]]) {
+    for (const format of ['txt', 'md']) {
+      failure(() => env.reports.generate({ format, layout: 'list', fields }), 'REPORT_TOO_LARGE', { max: 8 });
+    }
+  }
+  assert.deepEqual(calls, { rows: 0, values: 0 }, 'refused from the measurement alone');
+  // The Quick preset still leaves the long text out, and a preview measures only what it shows.
+  assert.equal(env.reports.generate({ preset: 'quick' }).count, 1202);
+  assert.equal(env.reports.generate({ layout: 'list', fields: ['core:name', 'core:description', `field:${notes.id}`], preview: { limit: 3 } }).preview.shown, 3);
+  assert.ok(calls.rows > 0);
+});
+
+test('multibyte text is measured in UTF-8 bytes, not characters', () => {
+  const env = syntheticInventory(1);
+  const [category] = env.categoryService.list();
+  // 4.5 Mi characters, 9 MiB in UTF-8: under the limit in characters, over it in bytes.
+  env.db.prepare(`INSERT INTO items (uuid, name, category_id, description) VALUES (lower(hex(randomblob(16))), 'Ukrainian', ?, ?)`)
+    .run(category.id, 'ї'.repeat(4.5 * 1024 * 1024));
+  const repository = env.reports.items;
+  let rows = 0;
+  const { listReportRows } = repository;
+  repository.listReportRows = function (...args) { rows += 1; return listReportRows.apply(this, args); };
+  failure(() => env.reports.generate({ layout: 'list', fields: ['core:name', 'core:description'] }), 'REPORT_TOO_LARGE', { max: 8 });
+  assert.equal(rows, 0);
+});
+
 // ---------- Demo and HTTP ----------
 
 test('the public demo runs the same report engine over its in-browser database', async () => {

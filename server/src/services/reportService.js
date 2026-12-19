@@ -28,9 +28,10 @@ const MAX_QUERY_VALUE = 1000;
 const MIME = { txt: 'text/plain; charset=utf-8', md: 'text/markdown; charset=utf-8' };
 
 /*
-  A report is measured before it reads a row. The text of its columns must fit the export size, since
-  every character it prints takes at least one byte; everything a batch reads, printed or not (such as
-  the root container's name for the effective location), must fit twice that.
+  A report is measured in stored UTF-8 bytes before it reads a row. The text of its columns must fit
+  the export size, since what it prints is that text in UTF-8 (less the controls normalization
+  removes); everything a batch reads, printed or not (such as the root container's name for the
+  effective location), must fit twice that. Embedded NUL characters count like any other.
 */
 export const REPORT_MAX_READ_TEXT = 2 * REPORT_LIMITS.maxBytes;
 

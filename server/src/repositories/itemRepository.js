@@ -118,7 +118,8 @@ const READ_TEXT_COLUMNS = ['i.name', 'i.location', 'i.location_detail', 'i.seria
   'c.name', 'parent.name', 'root.name', 'root.location', 'root.location_detail'];
 
 /*
-  The text a report column prints, by core attribute, for measuring a report before it is read.
+  The text a report column prints, by core attribute, for measuring a report before it is read
+  (in stored bytes; see measureReportText).
   The location is the effective one, as printed.
 */
 const REPORT_TEXT_LENGTH = {
@@ -361,20 +362,22 @@ export class ItemRepository {
 
   /*
     The size of one range of a report, measured in one statement without loading any text. `printed`
-    counts the characters of the chosen columns: `attributes` are core attributes (those without
-    text are ignored) and `fieldIds` custom fields. `read` counts every text a batch of this range
-    reads (see listReportRows), printed or not. A report measures itself first and refuses an
+    counts the UTF-8 bytes of the chosen columns: `attributes` are core attributes (those without
+    text are ignored) and `fieldIds` custom fields. `read` counts the bytes of every text a batch of
+    this range reads (see listReportRows), printed or not. Sizes are stored bytes, LENGTH() of the
+    value cast to a BLOB: LENGTH() of a TEXT counts characters only up to the first NUL, which stored
+    text may contain, so it would undercount. A report measures itself first and refuses an
     oversized request before it reads a row.
   */
   measureReportText({ limit, offset, attributes, fieldIds, ...criteria }) {
     const { clause, params } = this.#criteria(criteria);
     const order = this.#order(criteria, params);
-    const length = sql => `COALESCE(LENGTH(${sql}), 0)`;
+    const length = sql => `COALESCE(LENGTH(CAST(${sql} AS BLOB)), 0)`;
     const printed = attributes.filter(attribute => Object.hasOwn(REPORT_TEXT_LENGTH, attribute))
       .map(attribute => length(REPORT_TEXT_LENGTH[attribute]));
     const read = [...READ_TEXT_COLUMNS, ...longTextFor(attributes).map(column => `i.${column}`)].map(length);
     if (fieldIds.length) {
-      const values = `COALESCE((SELECT SUM(LENGTH(v.value)) FROM item_field_values v
+      const values = `COALESCE((SELECT SUM(LENGTH(CAST(v.value AS BLOB))) FROM item_field_values v
         WHERE v.item_id = i.id AND v.field_id IN (SELECT value FROM json_each(@reportFieldIds))), 0)`;
       printed.push(values);
       read.push(values);
