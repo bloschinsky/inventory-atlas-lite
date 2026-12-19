@@ -22,7 +22,7 @@ const { CategoryService } = await import('../server/src/services/categoryService
 const { CustomFieldService } = await import('../server/src/services/customFieldService.js');
 const { ItemService } = await import('../server/src/services/itemService.js');
 const { ReportService, REPORT_BATCH_SIZE, reportFileName } = await import('../server/src/services/reportService.js');
-const { REPORT_LIMITS, REPORT_CORE_FIELDS } = await import('../shared/reportOptions.js');
+const { REPORT_LIMITS, REPORT_CORE_FIELDS, REPORT_CONTEXT_KEYS, coreFieldLabelKey, reportQueryOf } = await import('../shared/reportOptions.js');
 const { COLOR_PRESETS } = await import('../shared/colors.js');
 const { normalizeText, textWidth, wrapText, graphemes } = await import('../server/src/reports/textLayout.js');
 const { escapeMarkdown, renderMarkdown } = await import('../server/src/reports/markdownRenderer.js');
@@ -874,6 +874,32 @@ test('multibyte text is measured in UTF-8 bytes, not characters', () => {
 });
 
 // ---------- Demo and HTTP ----------
+
+test('the Report Generator builds its query from the Items context and refuses anything it would drop', async () => {
+  const { readReportQuery } = await import('../server/src/services/reportService.js');
+  const context = { search: 'lens', categoryId: 3, condition: '', colorField: '', color: '', lifecycle: 'retired', sort: 'name', direction: 'desc' };
+  const query = reportQueryOf(context);
+  // Empty values are left out, as the Items list leaves them out of its own request.
+  assert.deepEqual(query, { search: 'lens', categoryId: 3, lifecycle: 'retired', sort: 'name', direction: 'desc' });
+  // Every context key is a query parameter the report engine accepts.
+  assert.deepEqual(readReportQuery(Object.fromEntries(REPORT_CONTEXT_KEYS.map(key => [key, 'x']))), Object.fromEntries(REPORT_CONTEXT_KEYS.map(key => [key, 'x'])));
+  assert.deepEqual(reportQueryOf({}), {});
+  // Rows, visible columns, the page, and malformed values never travel silently.
+  for (const bad of [{ fields: 'custom:text:brand' }, { page: 2 }, { items: [] }, { search: true }, { categoryId: Number.NaN }, { sort: { key: 'name' } }]) {
+    assert.throws(() => reportQueryOf(bad), TypeError, JSON.stringify(bad));
+  }
+  for (const bad of [null, undefined, 'search=lens', []]) assert.throws(() => reportQueryOf(bad), TypeError);
+});
+
+test('every core report field has an interface label in both locales', () => {
+  for (const locale of ['en', 'uk']) {
+    const messages = JSON.parse(fs.readFileSync(`client/src/i18n/locales/${locale}.json`, 'utf8'));
+    for (const field of REPORT_CORE_FIELDS) {
+      const label = coreFieldLabelKey(field.attribute).split('.').reduce((node, key) => node?.[key], messages);
+      assert.equal(typeof label, 'string', `${locale} ${field.key}`);
+    }
+  }
+});
 
 test('the public demo runs the same report engine over its in-browser database', async () => {
   const SQL = await initSqlJs();

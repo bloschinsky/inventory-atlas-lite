@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { IconChevronDown, IconCopy, IconDownload } from '@tabler/icons-vue';
 import { api } from '../api.js';
 import { downloadJson, loadInventorySchema } from '../inventorySchema.js';
+import { writeClipboard } from '../textExport.js';
 import { INVENTORY_SCHEMA_FILE_NAME } from '../../../shared/inventorySchemaExport.js';
 
 /*
@@ -68,32 +69,12 @@ function fail(request, loadError) {
   if (count.value === null) showCount(request, null, loadError.message);
 }
 
-/*
-  The clipboard write starts inside the click, before the schema is read, because Safari refuses a
-  write that comes after an awaited request; the browser waits for the promised text instead. The
-  clipboard is checked before the promised text is made, and that promise is always handled, so a
-  failed read never becomes an unhandled rejection when the browser refuses or never reads it.
-*/
-function writeClipboard(loading) {
-  const clipboard = navigator.clipboard;
-  try {
-    if (typeof ClipboardItem === 'function' && typeof clipboard?.write === 'function') {
-      const blob = loading.then(result => new Blob([result.json], { type: 'text/plain' }));
-      blob.catch(() => {});
-      return clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
-    }
-    if (typeof clipboard?.writeText === 'function') return loading.then(result => clipboard.writeText(result.json));
-    return Promise.reject(new Error('Clipboard unavailable'));
-  } catch (clipboardError) {
-    return Promise.reject(clipboardError);
-  }
-}
-
+// The clipboard write starts inside the click, before the schema is read (see writeClipboard()).
 async function copy() {
   start('copy');
   const request = ++countRequest;
   const loading = loadInventorySchema();
-  const writing = writeClipboard(loading);
+  const writing = writeClipboard(loading.then(result => result.json));
   writing.catch(() => {});
   try {
     let result;

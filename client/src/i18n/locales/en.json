@@ -1824,6 +1824,100 @@
       "retiredNote": "Retirement note"
     }
   },
+  "reportGenerator": {
+    "open": "Report",
+    "openHint": "Create a text or Markdown report of every matching item",
+    "title": "Report Generator",
+    "source": "Uses the search, filters, view, and sort of the Items page, across every page.",
+    "loadingFields": "Loading the report fields…",
+    "fieldsFailed": "The report fields could not be loaded: {reason}",
+    "stale": "The inventory changed or the session ended since these fields were read. Read them again to continue.",
+    "noMatches": "No items match the current search and filters, so the report is empty. Change them on the Items page to include items.",
+    "reportTitle": "Report title",
+    "scope": {
+      "label": "Records",
+      "all": "All matching records: {n} | All matching records: {n}",
+      "page": "Current Items page only: page {page} of {pages}, {n} record | Current Items page only: page {page} of {pages}, {n} records"
+    },
+    "configuration": {
+      "label": "Configuration",
+      "quick": "Quick List",
+      "standard": "Standard Report",
+      "custom": "Custom"
+    },
+    "format": {
+      "label": "Format",
+      "txt": "Plain text (.txt)",
+      "md": "Markdown (.md)"
+    },
+    "layout": {
+      "label": "Layout",
+      "list": "Simple List",
+      "table": "Table",
+      "records": "Record Blocks"
+    },
+    "width": {
+      "label": "Width",
+      "w80": "80 characters",
+      "w132": "132 characters",
+      "auto": "Auto (fit the content)",
+      "hint": "A table never cuts a value. When the fields do not fit the width, choose a wider width, fewer fields, or Record Blocks."
+    },
+    "options": {
+      "label": "Options",
+      "header": "Header with the generation details",
+      "footer": "Closing line",
+      "numbering": "Number the records",
+      "hideEmpty": "Hide empty fields",
+      "groupByCategory": "Group by category",
+      "includeFilters": "Include the active search and filters"
+    },
+    "fields": {
+      "selected": "Fields: {n} of {max}",
+      "customize": "Customize fields",
+      "reset": "Reset to Standard",
+      "nameOnly": "Name only",
+      "core": "Item fields",
+      "categoryGroup": "{name} · {n} matching item | {name} · {n} matching items",
+      "meta": "{category} · {type}",
+      "noCustom": "The matching items have no category fields.",
+      "sensitive": "Sensitive",
+      "unavailable": "Unavailable",
+      "unavailableHelp": "This field is no longer available for the matching items. Remove it to continue.",
+      "moveUp": "Move {name} up",
+      "moveDown": "Move {name} down",
+      "remove": "Remove {name}",
+      "limit": "A report has at most {max} fields."
+    },
+    "filtersSensitive": "the active search and filters",
+    "sensitiveWarning": "This report includes information that may be private: {list}. Check it before you share the report.",
+    "preview": {
+      "label": "Preview",
+      "updating": "Updating the preview…",
+      "generatedAt": "Generated {time}",
+      "refresh": "Refresh",
+      "failed": "The preview could not be generated: {reason}",
+      "partial": "Preview of the first {shown} of {n} record. Copy and Download include every record. | Preview of the first {shown} of {n} records. Copy and Download include every record.",
+      "complete": "The preview shows the complete report: {n} record. | The preview shows the complete report: {n} records.",
+      "overLimit": "This report has {n} records, more than the export limit of {max}. Narrow the search or filters on the Items page, or report the current page only."
+    },
+    "wide": {
+      "useWidth": "Use {width} characters",
+      "useAuto": "Use Auto width",
+      "useRecords": "Use Record Blocks"
+    },
+    "copy": "Copy Report",
+    "download": "Download {extension}",
+    "generating": "Generating…",
+    "copied": "Copied the complete report: {n} record. | Copied the complete report: {n} records.",
+    "downloaded": "Download started: {file}, {n} record. | Download started: {file}, {n} records.",
+    "changed": "The inventory changed since the preview, so the preview was refreshed.",
+    "copyFailed": "The browser did not allow copying (for example on a plain HTTP address). The complete report is selected below: copy it yourself.",
+    "downloadFailed": "The browser could not start the download. The complete report is selected below: copy it yourself.",
+    "exportFailed": "The report could not be generated: {reason}",
+    "showText": "No file? Show the report text",
+    "manualLabel": "Complete report text"
+  },
   "auth": {
     "roles": {
       "admin": "Administrator",

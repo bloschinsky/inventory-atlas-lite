@@ -1030,6 +1030,44 @@ enables the live camera.
 7. The list shows 12 items per page; use **Previous** and **Next** below the results. The total count
    is shown under the **Items** heading.
 
+### Create a report of the matching items
+
+1. Open **Items** and set up the list as usual: **Search**, **Category**, **Condition**, the color
+   filter, **Active** / **All** / **Retired**, and the sort. Viewers can make reports too.
+2. Click **Report** beside the selection count (on a phone, the document icon). The **Report
+   Generator** opens over the list, which keeps its search, filters, sort, page, and selection.
+3. The report always uses the list's search, filters, view, and sort, and covers **every matching
+   item**, not only the 12 on screen. **Records** shows how many match; choose **Current Items page
+   only** to report just the page you were on. The columns you chose for the list do not matter, and
+   the label selection is never used.
+4. Pick a configuration: **Quick List** (names only), **Standard Report** (Name, Category,
+   Condition, and New, plus Status when retired items are included), or **Custom**. **Customize
+   fields** starts Custom from the fields shown. In Custom, tick the item fields and the fields of the
+   matching items' categories you want, put them in order with the arrow buttons, and remove them with
+   the cross. **Name** always stays; **Reset to Standard** and **Name only** start over. Fields
+   marked **Sensitive** (description, notes, places, dates and prices, serial numbers, people, and
+   addresses) are never included unless you tick them, and a warning lists them while they are in the
+   report.
+5. Choose the **Format** — **Plain text (.txt)** or **Markdown (.md)** — and the **Layout** —
+   **Simple List**, **Table**, or **Record Blocks**. A text report also has a **Width**: **80** or
+   **132 characters**, or **Auto**. A table never cuts a value: when the fields do not fit, the
+   preview says so and offers a wider width, Auto, or Record Blocks.
+6. Under **Options**, turn the header and closing line on or off, number the records, hide empty
+   fields, group by category, or **Include the active search and filters** in the header (off by
+   default, because a search text can be private). **Report title** names the report and its file.
+7. The **Preview** shows the first 25 records exactly as the report prints them, in a fixed-width
+   font that scrolls sideways instead of wrapping. It updates as you change the settings; **Refresh**
+   reads the inventory again.
+8. **Copy Report** copies the complete report, and **Download .txt** / **Download .md** saves it as
+   a UTF-8 file — every matching record, never just the preview. If the browser does not allow
+   copying (for example on a plain HTTP address), the complete text appears selected below so you
+   can copy it yourself; after a download, **No file? Show the report text** does the same. A
+   report of more than 10,000 records cannot be exported: narrow the search or filters, or report one
+   page.
+9. Close the dialog with **Close**, the cross, or Escape. While a report is being generated for Copy
+   or Download the settings are locked; closing then cancels it, and nothing is copied or saved.
+   Nothing is stored: the next report starts from Standard Report again.
+
 ### Record where an item was transferred
 
 1. Open the item's form (**Add item** or **Edit**).

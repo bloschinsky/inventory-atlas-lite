@@ -12,6 +12,7 @@ import { aboutOpen, versionHistoryOpen } from '../about.js';
 import { reauthPending } from '../auth.js';
 import { isSettingsRoute } from '../settingsOverlay.js';
 import { whatsNewReleases } from '../whatsNew.js';
+import { wrapFocus } from '../modalFocus.js';
 import ItemHistoryTimeline from './ItemHistoryTimeline.vue';
 
 /*
@@ -41,20 +42,9 @@ function close() {
   return router.replace(itemPath.value);
 }
 
-const focusableSelector = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
-
-// Tab wraps around inside the dialog instead of leaving it for the page underneath.
-function wrapFocus(event) {
-  const focusable = [...panel.value.querySelectorAll(focusableSelector)].filter(node => node.getClientRects().length);
-  const edge = event.shiftKey ? focusable[0] : focusable.at(-1);
-  if (document.activeElement !== edge) return;
-  event.preventDefault();
-  (event.shiftKey ? focusable.at(-1) : focusable[0]).focus();
-}
-
 function onKeydown(event) {
   if (covered.value || !panel.value) return;
-  if (event.key === 'Tab') wrapFocus(event);
+  if (event.key === 'Tab') wrapFocus(panel.value, event);
   else if (event.key === 'Escape' && (event.target === document.body || panel.value.contains(event.target))) close();
 }
 function onFocusIn(event) {

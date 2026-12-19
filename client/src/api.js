@@ -34,9 +34,14 @@ export const connectSession = hooks => Object.assign(session, hooks);
 /*
   Listeners told that data read earlier may be out of date: after every successful state-changing
   request, a demo reset, and a lapsed session. Caches of read data (the Hierarchy page's) clear then.
+  A POST that only reads (`readOnly: true`, such as a report) tells nobody. The returned function
+  removes the listener.
 */
 const changeListeners = new Set();
-export const onDataChanged = listener => { changeListeners.add(listener); };
+export const onDataChanged = listener => {
+  changeListeners.add(listener);
+  return () => changeListeners.delete(listener);
+};
 const dataChanged = () => { for (const listener of changeListeners) listener(); };
 
 const withCsrf = options => {
@@ -86,7 +91,7 @@ async function send(url, options) {
     if (error.code === 'AUTH_REAUTH_REQUIRED' && await session.reauthenticate()) response = await request(url, options);
   }
   if (response.ok) {
-    if (UNSAFE.has((options.method ?? 'GET').toUpperCase())) dataChanged();
+    if (UNSAFE.has((options.method ?? 'GET').toUpperCase()) && !options.readOnly) dataChanged();
     return response;
   }
   const error = await failure(response);
@@ -105,6 +110,9 @@ export async function api(url, options = {}) {
 export async function apiBlob(url, options = {}) {
   return (await send(url, options)).blob();
 }
+
+// A POST that reads without changing anything, such as a report: `{ ...readOnlyPost(body), signal }`.
+export const readOnlyPost = body => ({ ...jsonOptions('POST', body), readOnly: true });
 
 export const jsonOptions = (method, body) => ({
   method,

@@ -18,8 +18,9 @@ import BatchAddItemsDialog from '../components/BatchAddItemsDialog.vue';
 import BulkMoveDialog from '../components/BulkMoveDialog.vue';
 import ItemResults from '../components/ItemResults.vue';
 import PageHeader from '../components/PageHeader.vue';
+import ReportGeneratorDialog from '../components/ReportGeneratorDialog.vue';
 import TableColumnPicker from '../components/TableColumnPicker.vue';
-import { IconArrowDown, IconArrowUp, IconFolderSymlink, IconPrinter, IconSparkles } from '@tabler/icons-vue';
+import { IconArrowDown, IconArrowUp, IconFileText, IconFolderSymlink, IconPrinter, IconSparkles } from '@tabler/icons-vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -33,6 +34,8 @@ const notice = ref('');
 const batchOpen = ref(false);
 const moveOpen = ref(false);
 const moveButton = ref(null);
+const report = ref(null);
+const reportButton = ref(null);
 const addMenu = ref(null);
 const noticeBox = ref(null);
 /*
@@ -80,12 +83,16 @@ const filtered = computed(() => Boolean(filters.search.trim() || filters.categor
   || filters.lifecycle !== 'active'));
 const countLabel = computed(() => t('items.count', result.value.pagination.total));
 
+// The inventory query of the list: its search, filters, lifecycle view, and sort, without the page.
+function listQuery() {
+  const { search, categoryId, condition, color, lifecycle } = filters;
+  const [colorField, colorKey] = color ? color.split('|') : ['', ''];
+  return { search, categoryId, condition, colorField, color: colorKey, lifecycle, sort: view.sort, direction: view.direction };
+}
 async function load() {
   loading.value = true; error.value = '';
-  const { color, ...rest } = filters;
-  const [colorField, colorKey] = color ? color.split('|') : ['', ''];
   const params = new URLSearchParams(Object.entries({
-    ...rest, colorField, color: colorKey, sort: view.sort, direction: view.direction, fields: customFields.value
+    ...listQuery(), page: filters.page, fields: customFields.value
   }).filter(([, value]) => value !== ''));
   try { result.value = await api(`/api/items?${params}`); } catch (e) { error.value = e.message; } finally { loading.value = false; }
 }
@@ -121,6 +128,19 @@ async function moved({ selected_count: count, moved_count: movedCount, parent })
   notice.value = movedCount ? t('items.bulkMove.done', { n: count, name: parent.name }, count) : t('items.bulkMove.unchanged', { name: parent.name });
   await load();
   noticeBox.value?.focus();
+}
+/*
+  The report is made from the query the list shows, captured when the dialog opens: the search
+  typed so far counts even while its debounced request is still pending, and the server counts the
+  records itself, so the dialog never repeats a count the list has not caught up with yet.
+*/
+function openReport() {
+  notice.value = '';
+  report.value = { context: listQuery(), page: { page: filters.page, pageSize: result.value.pagination.pageSize ?? 12 } };
+}
+function closeReport() {
+  report.value = null;
+  nextTick(() => reportButton.value?.focus());
 }
 // Cancelling returns focus to the menu that opened the dialog.
 function closeBatch() {
@@ -375,11 +395,29 @@ onMounted(async () => {
     >
       {{ $t('items.selectPage') }}
     </button>
+    <!-- Every reader may make a report of the matching items; it never uses the selection. -->
+    <button
+      ref="reportButton"
+      type="button"
+      class="btn btn-sm ms-auto"
+      :aria-label="$t('reportGenerator.open')"
+      :title="$t('reportGenerator.openHint')"
+      @click="openReport"
+    >
+      <IconFileText
+        :size="18"
+        aria-hidden="true"
+      />
+      <span
+        class="d-none d-sm-inline"
+        aria-hidden="true"
+      >{{ $t('reportGenerator.open') }}</span>
+    </button>
     <button
       v-if="can(PERMISSIONS.itemsWrite)"
       ref="moveButton"
       type="button"
-      class="btn btn-sm ms-auto"
+      class="btn btn-sm"
       :disabled="!labelSelection.size"
       @click="notice = ''; moveOpen = true"
     >
@@ -524,6 +562,12 @@ onMounted(async () => {
     :uuids="[...labelSelection]"
     @close="closeMove"
     @moved="moved"
+  />
+  <ReportGeneratorDialog
+    v-if="report"
+    :context="report.context"
+    :page="report.page"
+    @close="closeReport"
   />
   <BatchAddItemsDialog
     v-if="batchOpen"
