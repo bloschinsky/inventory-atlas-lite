@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.84.0",
+    "date": "2026-12-19",
+    "changes": [
+      "The Items page has a new Report button that turns the items you see, with your search, filters, Active/All/Retired view, and sort, into a plain-text or Markdown report of every matching item, not only the page on screen. Viewers can use it too.",
+      "Choose Quick List, Standard Report, or your own fields in your own order, a simple list, a table, or one block per item, and a width of 80 or 132 characters or Auto. A live preview shows the first records exactly as they will print.",
+      "Copy Report copies the complete report and Download saves it as a .txt or .md file. Where the browser does not allow copying, the full text is shown ready to copy by hand. Private fields such as prices, serial numbers, and places are only included when you tick them, with a warning."
+    ]
+  },
+  {
     "version": "0.83.1",
     "date": "2026-12-19",
     "changes": [

@@ -7,8 +7,9 @@ lifecycle view, and sort, across every page — into a formatted UTF-8 plain-tex
 GitHub-flavored Markdown (`.md`) document. It is read-only, runs on the server (and in the public
 demo's in-browser backend), and has no hardcoded categories or field names: it works on any
 inventory, including a fresh installation with no categories. This is Phase 01 of the Report
-Generator (#129). It has no interface yet; the Items page entry point, preview, and download are
-Phase 02 (#130), and saved custom presets Phase 03 (#131).
+Generator (#129); Phase 02 (#130) is the [Report Generator](#report-generator-items-page) of the
+Items page, which previews, copies, and downloads these reports. Saved custom presets are Phase 03
+(#131).
 
 ## API
 
@@ -210,6 +211,88 @@ draw it; a preview and a full export go through the same model and renderer.
 - Validation codes: `REPORT_OPTION_INVALID`, `REPORT_QUERY_INVALID`, `REPORT_FIELDS_INVALID`,
   `REPORT_FIELD_NOT_FOUND`, `ITEM_LIFECYCLE_FILTER_INVALID`, plus the limit codes above.
 
+## Report Generator (Items page)
+
+The **Report** action sits in the Items toolbar beside the selection count, for every account that
+can read the inventory (Administrators and Viewers): a labeled button on wider screens and a
+document icon, named *Report*, on phones. It opens `client/src/components/ReportGeneratorDialog.vue`
+over the list (a large dialog, full screen below `md`); the list keeps its search, filters, sort,
+page, selection, and scroll, and focus returns to **Report** on close.
+
+- **Modality.** The dialog is teleported to `<body>`, and while it is open (`reportGeneratorOpen`)
+  the shell makes the page underneath inert and hidden from assistive technology, as it does for
+  Settings and Item History. Tab and Shift+Tab wrap inside the dialog (`wrapFocus()` in
+  `client/src/modalFocus.js`, shared with Item History), and focus that lands outside it comes back
+  to the close button. Focus is inside at once — on the close button while the fields load, then on
+  the report title. The shell's own dialogs above it (About, What's New, the password confirmation,
+  Settings by its address or by Back and Forward) own the keyboard while they are open: the report is
+  then hidden and inert, and it comes back with its settings and the focus when they close. Whether
+  Settings is open is read from the router's current route, because the dialog sits inside the page,
+  whose `useRoute()` is the page route kept under Settings. Escape, the cross, **Close**, and
+  the backdrop close it, also while an export runs, which they cancel.
+
+- **Context.** The Items page passes its query when the dialog opens — `search`, `categoryId`,
+  `condition`, `colorField`, `color`, `lifecycle`, `sort`, `direction` — never rows, visible
+  columns, or the label selection. `reportQueryOf()` in `shared/reportOptions.js` builds the
+  report query from that context, leaving out empty values and refusing an unknown key or a malformed
+  value, so a filter cannot fall out silently; another screen (Hierarchy, Immersive Mode, the
+  Dashboard) can open the same dialog with its own context. A search typed while the list's debounced
+  request is still pending is already part of the context, and every count in the dialog comes from
+  the server (`/fields` `total`, the preview's `count`), never from the list on screen.
+- **Scope.** *All matching records* (the default, with its count) or *Current Items page only* (the
+  list's page and page size, with that page's count). The lifecycle view is named above the settings.
+  When nothing matches, the dialog says so and still offers a truthful empty report.
+- **Settings.** Report title; Quick List, Standard Report, or Custom; Format (TXT, Markdown) and
+  Layout (Simple List, Table, Record Blocks) as separate choices; Width (80, 132, Auto) for TXT;
+  header, closing line, numbering, hidden empty fields, grouping by category, and the opt-in active
+  filters. Defaults: Standard Report, TXT, Table, 80.
+- **Fields.** *Customize fields* (or Custom) starts from the fields of the configuration shown. The
+  picker offers the core fields (labels from `coreFieldLabelKey()`) and, grouped by category with
+  their matching item counts, the custom fields of the matching categories from `/fields`, each
+  with its category and type, so same-name fields of other categories or types stay distinct. The
+  ordered selection has up, down, and remove buttons (focus follows the moved field), **Reset to
+  Standard**, and **Name only**; Name cannot be removed, and at most 40 fields can be chosen. A
+  selected field that a later catalog read no longer offers is shown as *Unavailable* and stops the
+  preview and export until it is removed. Sensitive fields carry a badge, and while any of them, or
+  the active filters, are in the report a warning lists them.
+- **Preview.** A bounded server render (`preview: { limit: 25 }`) in a monospace `<pre>` that keeps
+  every space and line and scrolls sideways instead of wrapping. Every answer, success or error, is
+  kept with the *settings key* it was made for — the exact request — and shown only while that key
+  is current. A change of the settings aborts the preview in flight at once and hides the old one
+  (a placeholder shows that it is updating), so a field just removed, a sensitive one among them,
+  never appears in a preview presented as current; the next request starts 300 ms after the last
+  change. Copy and Download are enabled only with the preview of the current settings. The status line
+  says whether the preview is the whole report or its first records; a result above the export limit
+  disables Copy and Download and suggests narrowing the query or the page scope. A table too wide
+  for its width shows the server's guidance with buttons for 132 characters, Auto, and Record Blocks.
+  **Refresh** reads the field catalog and the preview again; catalog reads are numbered and only the
+  newest applies. While a read is pending or after it failed, the preview and export wait, and a
+  failure is shown with Retry. No renderer runs in the browser.
+- **Copy Report / Download.** Each asks the server for the complete report at that moment and uses
+  exactly its `content`: Download saves it with the server's `fileName` and `mimeType` (UTF-8),
+  Copy writes the raw TXT or Markdown source. The clipboard write starts inside the click
+  (`writeClipboard()` in `client/src/textExport.js`, shared with the Inventory Schema Export), so
+  Safari accepts it. Without clipboard access (plain HTTP, a refusal) or when the download cannot
+  start, the complete text is shown selected in a read-only field for copying by hand; after a
+  download, *No file? Show the report text* opens the same field where a browser saves nothing. A
+  success message names the record count of the exported report, and when that count differs from
+  the preview's, it says the inventory changed and refreshes the preview.
+- **Export lifetime.** One export runs at a time, with its own abort controller, and the settings are
+  locked (a disabled `<fieldset>`) while it runs, so its result always matches them. It stays live
+  only while it is the dialog's current export: closing the dialog, a data change, a demo reset, or a
+  lapsed session (`onDataChanged()`) cancels it. A cancelled export aborts its request, refuses the
+  text the clipboard is waiting for (a `ClipboardItem` gets a rejected promise, `writeText()` is
+  never called), saves no file, and shows nothing. The message, the manual-copy text, and the
+  downloaded text are kept with the settings key of their export and disappear when the settings
+  change. After a data change or a lapsed session, the dialog sets its fields and preview aside and
+  asks to read them again instead of retrying by itself.
+- **Nothing is stored.** Settings live only while the dialog is open. Phase 03 joins through the
+  dialog's `presets` slot, which receives the current `configuration` (preset, fields, format,
+  layout, width, and the options) and an `apply(settings)` function.
+- The report requests are `POST`s that only read: they are sent with `readOnlyPost()` from
+  `client/src/api.js`, so they do not tell `onDataChanged()` listeners that data changed, and the
+  public demo runs the whole dialog on its in-browser backend without any server request.
+
 ## Implementation overview
 
 - `shared/reportOptions.js` — formats, layouts, widths, scopes, presets, limits, the core field
@@ -227,6 +310,9 @@ draw it; a preview and a full export go through the same model and renderer.
   `reportMessages.js`, which reads the labels from the interface locale files
   (`client/src/i18n/locales/*.json`, under `report.*` and the existing field, grade, color, and
   lifecycle keys).
+- `client/src/components/ReportGeneratorDialog.vue` — the Report Generator dialog;
+  `client/src/pages/ItemsList.vue` opens it with `listQuery()` and the current page, and
+  `client/src/textExport.js` holds the clipboard and file helpers.
 - `server/src/routes/itemRoutes.js` and `server/src/auth/routePolicy.js` — the two routes with
   `inventory:read`. The public demo builds `ReportService` in `client/src/demo/services.js` over its
   sql.js database.
@@ -245,5 +331,21 @@ values, sensitive defaults and opt-in filters, grouping, Ukrainian, preview cons
 validation and injection attempts, no writes, the 500/1,000/10,000-record measurements, the record
 and size limits (refused from the measurement before any batch is read, unshown long text never
 read, rendering stopped by its output size), selected versus rendered columns, the over-limit
-preview, the demo, and the HTTP contract with CSRF. `test/auth.test.js` checks the Viewer and
-a read-only token.
+preview, the demo, the HTTP contract with CSRF, the Report Generator's query context
+(`reportQueryOf()`), and the core field labels in both locales. `test/auth.test.js` checks the
+Viewer and a read-only token.
+
+`test/e2e/report.spec.js` (12 tests) covers the dialog: a filtered, sorted list of 137 items on page 2 whose
+complete report (Custom fields reordered, a sensitive field with its warning, a custom title) is
+downloaded as TXT with every record in the list's order and aligned borders and copied as Markdown,
+with only report requests made and the list's filter, page, and focus kept on Escape; the Retired
+view with a search typed just before opening, the Standard status column, the current page scope,
+the too-wide guidance, and an explained empty result; the manual-copy fallback without a clipboard;
+a Viewer's download; a Ukrainian phone with the compact action, the full-screen dialog, and the
+sideways-scrolling preview; the public demo without any server request; a copy still running when
+the dialog closes or the session lapses that never reaches the clipboard, through both the
+`ClipboardItem` and the `writeText()` path, with no unhandled rejection; a held preview of a field
+removed meanwhile that is never shown; the export message and manual text cleared by a settings
+change; the keyboard kept inside the dialog over an inert page, also while its fields load; and Settings
+reopened by Forward over the report, which hides it and owns the focus and Escape until it closes
+and the report returns as it was.

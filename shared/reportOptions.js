@@ -56,6 +56,38 @@ export const REPORT_CORE_FIELDS = [
 
 export const NAME_FIELD = 'core:name';
 
+// The interface message of a core attribute's label: the Items column label unless listed here.
+const CORE_LABEL_KEYS = {
+  lifecycle: 'report.fields.lifecycle',
+  retiredAt: 'lifecycle.fields.retiredAt',
+  retiredReason: 'lifecycle.fields.reason',
+  retiredRecipient: 'lifecycle.fields.recipient',
+  retiredNote: 'report.fields.retiredNote'
+};
+export const coreFieldLabelKey = attribute => CORE_LABEL_KEYS[attribute] ?? `items.fields.${attribute}`;
+
+/*
+  The inventory query context a report is made from: the search, filters, lifecycle view, and sort
+  of the screen that opens the Report Generator (the Items page today), never its rows or visible
+  columns. Empty values are left out, as the Items list leaves them out of its own request; an
+  unknown key or a value that is neither a string nor a finite number is refused instead of dropped,
+  so a filter can never silently fall out of a report.
+*/
+export const REPORT_CONTEXT_KEYS = ['search', 'categoryId', 'condition', 'colorField', 'color', 'lifecycle', 'sort', 'direction'];
+export function reportQueryOf(context) {
+  if (!context || typeof context !== 'object' || Array.isArray(context)) throw new TypeError('A report context must be an object.');
+  const query = {};
+  for (const [key, value] of Object.entries(context)) {
+    if (!REPORT_CONTEXT_KEYS.includes(key)) throw new TypeError(`Unknown report context key: ${key}`);
+    if (value === undefined || value === null || value === '') continue;
+    if (typeof value !== 'string' && !(typeof value === 'number' && Number.isFinite(value))) {
+      throw new TypeError(`Invalid report context value: ${key}`);
+    }
+    query[key] = value;
+  }
+  return query;
+}
+
 /*
   The system configurations. Standard shows the lifecycle status only when the report can contain
   retired items, so an Active report is not padded with a column that always says Active. Custom is
