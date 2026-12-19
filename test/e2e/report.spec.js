@@ -1,0 +1,254 @@
+import fs from 'node:fs';
+import { expect, test } from './fixtures.js';
+import { createCategory, createItem, unique } from './helpers.js';
+import { demoURL } from './environment.js';
+import { createDemoFixture } from '../../client/src/demo/fixture.js';
+
+/*
+  The Report Generator of the Items page (#130): the Report action beside the selection, the dialog
+  made from the list's own query, the bounded server preview, Custom fields, and Copy and Download of
+  the complete report, for an administrator, a viewer, a phone, an empty result, and the demo.
+*/
+const signedOut = { cookies: [], origins: [] };
+const phone = { width: 390, height: 844 };
+const pad = n => String(n).padStart(3, '0');
+
+async function openItems(page, url = '/items') {
+  await page.goto(url);
+  // A fresh headless page keeps the pointer at (0, 0), which expands the folded sidebar.
+  await page.mouse.move(600, 400);
+}
+async function openReport(page) {
+  await page.getByRole('button', { name: 'Report', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Report Generator' });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+// The configuration buttons are Tabler button-style radios: the visible label is what a person presses.
+const choose = (dialog, name) => dialog.getByText(name, { exact: true }).click();
+const preview = dialog => dialog.getByTestId('report-preview');
+const previewStatus = dialog => dialog.getByTestId('report-preview-status');
+async function download(page, dialog, name) {
+  const started = page.waitForEvent('download');
+  await dialog.getByRole('button', { name }).click();
+  const file = await started;
+  return { name: file.suggestedFilename(), text: fs.readFileSync(await file.path(), 'utf8') };
+}
+
+// A category of `count` items named "<prefix> 001…", each with a Shelf value, created in parallel.
+async function seed(request, prefix, count) {
+  const category = await createCategory(request, unique(`${prefix} category`));
+  const field = await (await request.post(`/api/categories/${category.id}/fields`, { data: { name: 'Shelf', type: 'text' } })).json();
+  const names = Array.from({ length: count }, (_, index) => `${prefix} ${pad(index + 1)}`);
+  for (let start = 0; start < count; start += 20) {
+    await Promise.all(names.slice(start, start + 20).map((name, offset) => createItem(request, {
+      name, category_id: category.id, serial_number: `SN-${pad(start + offset + 1)}`, field_values: { [field.id]: `S${pad(start + offset + 1)}` }
+    })));
+  }
+  return { category, field, names };
+}
+
+test('a filtered list of 137 items reports every match in its order, customized, copied, and downloaded', async ({ page, context, request }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const prefix = unique('Rpt');
+  const { category, names } = await seed(request, prefix, 137);
+  await openItems(page);
+  await page.getByLabel('Category').selectOption({ label: category.name });
+  await expect(page.getByText('137 items')).toBeVisible();
+  // Sorted by name descending, on page 2 of the list: the report keeps the sort but not the page.
+  await page.getByRole('button', { name: /^Name/ }).first().click();
+  await expect(page.getByRole('link', { name: names[136], exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByText('Page 2 of 12')).toBeVisible();
+  const requests = [];
+  page.on('request', sent => { if (sent.url().includes('/api/')) requests.push(`${sent.method()} ${new URL(sent.url()).pathname}`); });
+
+  const dialog = await openReport(page);
+  await expect(dialog.getByLabel('Report title')).toBeFocused();
+  await expect(dialog.getByTestId('report-source')).toContainText('Active items');
+  await expect(dialog.getByLabel('All matching records: 137')).toBeChecked();
+  await expect(dialog.getByLabel('Standard Report')).toBeChecked();
+  await expect(dialog.getByLabel('Format')).toHaveValue('txt');
+  await expect(dialog.getByLabel('Layout')).toHaveValue('table');
+  await expect(previewStatus(dialog)).toHaveText('Preview of the first 25 of 137 records. Copy and Download include every record.');
+  await expect(preview(dialog)).toContainText(names[136]);
+  await expect(preview(dialog)).not.toContainText(names[0]);
+  // Standard Report shows no sensitive field, so there is no warning.
+  await expect(dialog.getByText(/may be private/)).toHaveCount(0);
+
+  // Custom: the Shelf field of the category, moved above Category, and the serial number with its warning.
+  await choose(dialog, 'Custom');
+  await dialog.getByLabel(/^Shelf/).check();
+  await dialog.getByRole('button', { name: 'Move Shelf up' }).click();
+  await dialog.getByRole('button', { name: 'Move Shelf up' }).click();
+  await dialog.getByRole('button', { name: 'Move Shelf up' }).click();
+  await expect(dialog.getByRole('button', { name: 'Move Shelf up' })).toBeFocused();
+  await dialog.getByLabel(/^Serial Number/).check();
+  await expect(dialog.getByRole('status').filter({ hasText: 'may be private' })).toContainText('Serial Number');
+  await dialog.getByLabel('Report title').fill('Shelf audit');
+  await expect(preview(dialog)).toContainText('Shelf audit');
+  const header = (await preview(dialog).textContent()).split('\n').find(line => line.startsWith('| Name'));
+  expect(header.indexOf('Shelf')).toBeLessThan(header.indexOf('Category'));
+  expect(header).toContain('Serial Number');
+
+  // Download: every one of the 137 records in the list's order (name descending), fixed-width borders intact.
+  await dialog.getByLabel('Width').selectOption('auto');
+  await expect(dialog.getByText('Updating the preview…')).toHaveCount(0);
+  const txt = await download(page, dialog, 'Download .txt');
+  expect(txt.name).toMatch(/^Shelf-audit-\d{4}-\d{2}-\d{2}\.txt$/);
+  await expect(dialog.getByRole('status').filter({ hasText: 'Download started' })).toContainText('137 records');
+  const rows = txt.text.split('\n').filter(line => line.startsWith(`| ${prefix} `));
+  expect(rows.map(line => line.slice(2, 2 + names[0].length))).toEqual([...names].reverse());
+  const widths = new Set(txt.text.split('\n').filter(line => /^[|+]/.test(line)).map(line => line.length));
+  expect(widths.size).toBe(1);
+  expect(rows[0]).toContain('S137');
+  expect(rows[0]).toContain('SN-137');
+
+  // Copy Markdown: the complete source, not the preview.
+  await dialog.getByLabel('Format').selectOption('md');
+  await expect(dialog.getByLabel('Width')).toHaveCount(0);
+  await expect(preview(dialog)).toContainText('# Shelf audit');
+  await dialog.getByRole('button', { name: 'Copy Report' }).click();
+  await expect(dialog.getByRole('status').filter({ hasText: 'Copied the complete report' })).toContainText('137 records');
+  // The Windows clipboard hands text back with CRLF line endings.
+  const copied = (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n');
+  expect(copied.startsWith('# Shelf audit\n')).toBe(true);
+  expect(copied).toMatch(/\n\| --- \|/);
+  expect(copied.split('\n').filter(line => line.startsWith(`| ${prefix} `))).toHaveLength(137);
+  // The report never fetched the inventory as rows: only the report routes were called.
+  expect(requests.every(entry => entry.startsWith('POST /api/items/report'))).toBe(true);
+
+  // Escape closes the dialog; the list keeps its filter, sort, and page, and focus returns to Report.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Report', exact: true })).toBeFocused();
+  await expect(page.getByLabel('Category')).toHaveValue(String(category.id));
+  await expect(page.getByText('Page 2 of 12')).toBeVisible();
+});
+
+test('the report follows the lifecycle view and the search, offers the current page, and guides a table that is too wide', async ({ page, request }) => {
+  const prefix = unique('Rlc');
+  const { category, names } = await seed(request, prefix, 3);
+  const items = (await (await request.get(`/api/items?categoryId=${category.id}&pageSize=10`)).json()).items;
+  const retired = items.find(item => item.name === names[1]);
+  expect((await request.patch(`/api/items/${retired.id ?? retired.uuid}/lifecycle`, { data: { status: 'retired', reason: 'sold' } })).ok()).toBeTruthy();
+
+  await openItems(page);
+  await page.getByLabel('Category').selectOption({ label: category.name });
+  await page.getByText('Retired', { exact: true }).click();
+  await expect(page.getByRole('link', { name: names[1], exact: true })).toBeVisible();
+  // The search typed last is captured at once, even before the list's debounced request answers.
+  await page.getByLabel('Search').fill(names[1]);
+  let dialog = await openReport(page);
+  await expect(dialog.getByTestId('report-source')).toContainText('Retired items');
+  await expect(previewStatus(dialog)).toHaveText('The preview shows the complete report: 1 record.');
+  await expect(preview(dialog)).toContainText(names[1]);
+  await expect(preview(dialog)).not.toContainText(names[0]);
+  // Standard adds the status column whenever retired items can be in the report.
+  await expect(preview(dialog)).toContainText('Status');
+  await expect(dialog.getByLabel(/Current Items page only: page 1 of 1, 1 record/)).toBeVisible();
+
+  // Too many fields for 80 characters: the guidance switches to a width that fits.
+  await choose(dialog, 'Custom');
+  for (const label of ['Description', 'Location', 'Serial Number', 'Purchase Price', 'Purchase Date', 'Condition Notes', 'Specific location', 'Transferred To']) {
+    await dialog.getByLabel(new RegExp(`^${label}`)).check();
+  }
+  await expect(dialog.getByRole('alert')).toContainText('The table needs at least');
+  await expect(dialog.getByRole('button', { name: 'Copy Report' })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Use Auto width' }).click();
+  await expect(dialog.getByLabel('Width')).toHaveValue('auto');
+  await expect(preview(dialog)).toContainText(names[1]);
+  await expect(dialog.getByRole('button', { name: 'Copy Report' })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await expect(dialog).toBeHidden();
+
+  // A search that matches nothing is explained and still gives a truthful empty report.
+  await page.getByLabel('Search').fill(unique('nothing-matches'));
+  dialog = await openReport(page);
+  await expect(dialog.getByText(/No items match the current search and filters/)).toBeVisible();
+  await expect(preview(dialog)).toContainText('No items match this report.');
+});
+
+test('a browser without clipboard access gets the complete report selected for copying by hand', async ({ page, request }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true }));
+  const prefix = unique('Rcb');
+  const { category, names } = await seed(request, prefix, 30);
+  await openItems(page);
+  await page.getByLabel('Category').selectOption({ label: category.name });
+  const dialog = await openReport(page);
+  await dialog.getByLabel('Layout').selectOption('records');
+  await expect(preview(dialog)).toContainText(names[0]);
+  await dialog.getByRole('button', { name: 'Copy Report' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('The browser did not allow copying');
+  const manual = dialog.getByLabel('Complete report text');
+  await expect(manual).toBeFocused();
+  const text = await manual.inputValue();
+  // The preview stopped at 25 records; the manual text holds all 30.
+  for (const name of [names[0], names[29]]) expect(text).toContain(name);
+});
+
+test.describe('viewer', () => {
+  test.use({ storageState: signedOut });
+
+  test('a viewer opens the report from the Items page and downloads it', async ({ page, request }) => {
+    const prefix = unique('Rvw');
+    const { category, names } = await seed(request, prefix, 2);
+    const viewer = { username: `viewer-${Date.now().toString(36)}`, password: 'viewer-e2e-password' };
+    expect((await request.post('/api/security/users', { data: { ...viewer, role: 'viewer' } })).ok()).toBeTruthy();
+    await page.goto('/items');
+    await page.getByLabel('Username').fill(viewer.username);
+    await page.getByLabel('Password', { exact: true }).fill(viewer.password);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page).toHaveURL(/\/items$/);
+    await page.mouse.move(600, 400);
+    await expect(page.getByRole('button', { name: 'Move to…' })).toHaveCount(0);
+    await page.getByLabel('Category').selectOption({ label: category.name });
+    const dialog = await openReport(page);
+    await choose(dialog, 'Quick List');
+    await expect(preview(dialog)).toContainText(names[1]);
+    const file = await download(page, dialog, 'Download .txt');
+    expect(file.text).toContain(names[0]);
+    expect(file.text).toContain(names[1]);
+  });
+});
+
+test('on a Ukrainian phone the compact Report action opens a full-screen dialog whose table scrolls sideways', async ({ page, request }) => {
+  await page.setViewportSize(phone);
+  await page.addInitScript(() => localStorage.setItem('inventory-atlas.locale', 'uk'));
+  const prefix = unique('Rph');
+  const { category, names } = await seed(request, prefix, 3);
+  await page.goto('/items');
+  await page.getByLabel('Категорія').selectOption({ label: category.name });
+  const action = page.getByRole('button', { name: 'Звіт', exact: true });
+  await expect(action).toBeVisible();
+  // Only the icon is shown at this width; its name stays available to assistive technology.
+  expect((await action.innerText()).trim()).toBe('');
+  await action.click();
+  const dialog = page.getByRole('dialog', { name: 'Генератор звітів' });
+  await expect(dialog).toBeVisible();
+  const box = await dialog.locator('.modal-content').boundingBox();
+  expect(box.width).toBeGreaterThanOrEqual(phone.width - 1);
+  await dialog.getByLabel('Ширина').selectOption('132');
+  await expect(preview(dialog)).toContainText(names[0]);
+  await expect(preview(dialog)).toContainText('Назва');
+  const scroll = await preview(dialog).evaluate(element => ({ scroll: element.scrollWidth, client: element.clientWidth }));
+  expect(scroll.scroll).toBeGreaterThan(scroll.client);
+  // The page itself never scrolls sideways.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(phone.width);
+  await dialog.getByRole('button', { name: 'Закрити' }).last().click();
+  await expect(dialog).toBeHidden();
+});
+
+test('the public demo makes the report in the browser without any server request', async ({ page }) => {
+  const { items } = createDemoFixture('en');
+  const requests = [];
+  page.on('request', sent => requests.push(sent.url()));
+  await page.goto(`${demoURL}#/items`);
+  await page.mouse.move(600, 400);
+  const dialog = await openReport(page);
+  await expect(preview(dialog)).toContainText('Inventory report');
+  const file = await download(page, dialog, 'Download .txt');
+  const listed = items.filter(item => file.text.includes(item.name));
+  expect(listed.length).toBeGreaterThan(0);
+  expect(requests.some(url => url.includes('/api/'))).toBe(false);
+});

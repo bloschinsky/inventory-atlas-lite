@@ -1,7 +1,7 @@
 import { httpError } from '../httpError.js';
 import { listedItemResponse, readListPage } from './itemService.js';
 import { NAME_FIELD, REPORT_CORE_FIELDS, REPORT_FORMATS, REPORT_LAYOUTS, REPORT_LIMITS, REPORT_PRESETS, REPORT_SCOPES,
-  REPORT_WIDTHS, customFieldIdOf, customFieldKey, presetFields } from '../../../shared/reportOptions.js';
+  REPORT_WIDTHS, coreFieldLabelKey, customFieldIdOf, customFieldKey, presetFields } from '../../../shared/reportOptions.js';
 import { CORE_ITEM_COLUMNS, customColumnKey } from '../../../shared/itemColumns.js';
 import { buildReportModel, formatTimestamp } from '../reports/reportModel.js';
 import { REPORT_LOCALES, createTranslator } from '../reports/reportMessages.js';
@@ -163,7 +163,7 @@ export class ReportService {
     for (const key of keys) {
       const core = CORE_BY_KEY.get(key);
       if (core) {
-        const label = t(core.attribute in LABEL_KEYS ? LABEL_KEYS[core.attribute] : `items.fields.${core.attribute}`);
+        const label = t(coreFieldLabelKey(core.attribute));
         columns.push({ key, label, align: core.numeric ? 'right' : 'left', core: core.attribute });
         continue;
       }
@@ -360,15 +360,6 @@ export class ReportService {
     };
   }
 }
-
-// Core report attributes whose label is not an Items column label.
-const LABEL_KEYS = {
-  lifecycle: 'report.fields.lifecycle',
-  retiredAt: 'lifecycle.fields.retiredAt',
-  retiredReason: 'lifecycle.fields.reason',
-  retiredRecipient: 'lifecycle.fields.recipient',
-  retiredNote: 'report.fields.retiredNote'
-};
 
 // The core sort keys of the Items list, whose labels name the sort in the header.
 const CORE_SORT_KEYS = CORE_ITEM_COLUMNS.filter(column => column.sortable).map(column => column.key);

@@ -32,6 +32,7 @@ export const guidePresentation = {
   'show-the-qr-code-of-an-item': { screenshot: 'item-phone', phone: true },
   'select-items-and-print-qr-labels': { screenshot: 'labels', demo: '/items' },
   'search-filter-sort-and-page-through-items': { screenshot: 'items-search', demo: '/items' },
+  'create-a-report-of-the-matching-items': { demo: '/items' },
   'move-several-items-into-a-container-at-once': { demo: '/items' },
   'browse-the-storage-hierarchy': { screenshot: 'hierarchy', demo: '/hierarchy' },
   'change-the-interface-language': { demo: '/settings/interface' },
