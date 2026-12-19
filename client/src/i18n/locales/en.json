@@ -1831,6 +1831,7 @@
     "source": "Uses the search, filters, view, and sort of the Items page, across every page.",
     "loadingFields": "Loading the report fields…",
     "fieldsFailed": "The report fields could not be loaded: {reason}",
+    "stale": "The inventory changed or the session ended since these fields were read. Read them again to continue.",
     "noMatches": "No items match the current search and filters, so the report is empty. Change them on the Items page to include items.",
     "reportTitle": "Report title",
     "scope": {

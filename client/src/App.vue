@@ -8,6 +8,7 @@ import AppMobileNav from './components/AppMobileNav.vue';
 import AppSidebar from './components/AppSidebar.vue';
 import DemoBanner from './components/DemoBanner.vue';
 import { itemHistoryOpen } from './components/ItemHistoryDialog.vue';
+import { reportGeneratorOpen } from './components/ReportGeneratorDialog.vue';
 import PageView from './components/PageView.vue';
 import ReauthDialog from './components/ReauthDialog.vue';
 import VersionHistoryDialog from './components/VersionHistoryDialog.vue';
@@ -21,8 +22,8 @@ const demoMode = __DEMO__;
 const route = useRoute();
 // Settings opens as a dialog over the page, which stays rendered but out of reach until it closes.
 const settingsOpen = computed(() => isSettingsRoute(route));
-// So does the full Item History dialog over its Item details page.
-const pageCovered = computed(() => settingsOpen.value || itemHistoryOpen.value);
+// So do the full Item History dialog over its Item details page and the Report Generator over Items.
+const pageCovered = computed(() => settingsOpen.value || itemHistoryOpen.value || reportGeneratorOpen.value);
 const pageRoute = usePageRoute();
 // Sign-in, setup, and recovery stand on their own, outside the application shell.
 const publicPage = computed(() => Boolean(route.meta.public));

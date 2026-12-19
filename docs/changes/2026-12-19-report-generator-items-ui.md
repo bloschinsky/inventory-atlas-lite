@@ -42,18 +42,43 @@
   `docs/HOW-TO.md` and `docs/HOW-TO.uk.md` (*Create a report of the matching items*), its guide
   presentation entry, the roadmap (Phase 03 remains), `AGENTS.md`, and the release history.
 
+## Review fixes
+
+- **No cross-context export.** A Copy or Download has its own abort controller and stays live only
+  while it is the dialog's current export; closing the dialog (now possible during an export), a
+  data change, a demo reset, or a lapsed session cancels it. A cancelled copy refuses the text the
+  clipboard waits for, on both the `ClipboardItem` and the `writeText()` path, so the old report
+  never reaches the clipboard; a cancelled download saves nothing. Report requests are sent with the
+  new `readOnlyPost()` and no longer tell `onDataChanged()` listeners that data changed;
+  `onDataChanged()` returns the function that removes a listener.
+- **No stale state.** Every preview answer and error, and every export message, manual text, and
+  downloaded text, is kept with the settings key it was made for and shown only while that key is
+  current. A settings change aborts the preview in flight at once and hides the old preview; Copy
+  and Download need the preview of the current settings. The settings are locked while an export
+  runs. Catalog reads are numbered; a pending or failed read stops the preview and export, and a
+  data change asks to read again instead of retrying by itself.
+- **Modality.** The dialog is teleported to `<body>`, the shell makes the page inert while it is open
+  (`reportGeneratorOpen`), Tab wraps inside it (`wrapFocus()`, moved to `client/src/modalFocus.js`
+  and shared with Item History), focus outside it returns, focus is inside from the start (the close
+  button while the fields load, then the title), and the shell's own dialogs above it own the keyboard.
+
 ## Verification
 
 - `test/report.test.js` (38 tests): two new tests for the Report Generator's query context (empty
   values left out, every key accepted by the engine, rows, columns, pages, and malformed values
   refused) and the core field labels in both locales.
-- `test/e2e/report.spec.js` (6 tests): 137 filtered items on page 2 of a descending sort reported
+- `test/e2e/report.spec.js` (11 tests after the review): 137 filtered items on page 2 of a descending sort reported
   completely in order (TXT download with aligned borders, Markdown copy, Custom fields reordered, a
   sensitive field with its warning, only report requests, the list kept on Escape); the Retired view
   with a just-typed search, the status column, the page scope, the too-wide guidance, and an empty
   result; the manual-copy fallback; a Viewer; a Ukrainian phone; and the public demo with no server
-  request. Checked visually at 320, 390, 768, and 1440 px.
+  request. After the review: a copy cancelled by closing the dialog or by a lapsed session that never
+  reaches the clipboard (both clipboard paths, no unhandled rejection; with the guard removed, both
+  tests fail with the report in the clipboard); a held preview of a field removed meanwhile that is
+  never shown; the export message and manual text cleared by a settings change; Tab and Shift+Tab
+  kept inside the dialog over an inert page, also while its fields load. Checked visually at 320,
+  390, 768, and 1440 px.
 - `npm run lint`: clean. `npm run build` and `npm run demo:build`: succeed.
 - `npm test`: 589 passed. On this Windows working copy the two guide tests of `test/landing.test.js`
   fail only while the guides are checked out with CRLF; with LF they pass (20/20), as on CI.
-- `npm run test:e2e` (`APP_VERSION=0.84.0`, one worker): 407 passed, 2 failed in the Inventory Schema Export (31.5 min). One was a real regression of the shared `writeClipboard()`: with no clipboard, the derived text promise of a failed read went unhandled; it now handles the promise it is given. The other (*Download JSON after a failed count*) passed on its own three times in a row. After the fix, `inventory-schema-export.spec.js` and `report.spec.js` pass completely (19 tests).
+- `npm run test:e2e` (`APP_VERSION=0.84.0`, one worker): 407 passed, 2 failed in the Inventory Schema Export (31.5 min). One was a real regression of the shared `writeClipboard()`: with no clipboard, the derived text promise of a failed read went unhandled; it now handles the promise it is given. The other (*Download JSON after a failed count*) passed on its own three times in a row. After the fix, `inventory-schema-export.spec.js` and `report.spec.js` pass completely (19 tests). After the review fixes, the full `npm run test:e2e` (`APP_VERSION=0.84.0`, one worker): 414 passed (34.0 min); `npm test`: 589 passed; lint, build, and demo build clean.

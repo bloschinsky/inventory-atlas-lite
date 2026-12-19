@@ -252,3 +252,161 @@ test('the public demo makes the report in the browser without any server request
   expect(listed.length).toBeGreaterThan(0);
   expect(requests.some(url => url.includes('/api/'))).toBe(false);
 });
+
+/*
+  Holds the report requests that `match` selects (by their JSON body) until the test releases them,
+  and lets every other request through. `held()` waits for the next held request.
+*/
+async function holdReports(page, match) {
+  const queue = [];
+  const waiters = [];
+  await page.route('**/api/items/report', async route => {
+    const body = JSON.parse(route.request().postData() ?? '{}');
+    if (!match(body)) return route.continue();
+    const entry = { route, body };
+    const released = new Promise(resolve => { entry.release = resolve; });
+    const waiter = waiters.shift();
+    if (waiter) waiter(entry); else queue.push(entry);
+    await released;
+  });
+  return { held: () => (queue.length ? Promise.resolve(queue.shift()) : new Promise(resolve => waiters.push(resolve))) };
+}
+const isFull = body => !body.preview;
+async function watchUnhandledRejections(page) {
+  await page.addInitScript(() => {
+    window.unhandledRejections = [];
+    window.addEventListener('unhandledrejection', event => { window.unhandledRejections.push(String(event.reason)); });
+  });
+  return () => page.evaluate(() => window.unhandledRejections);
+}
+// Lets the page finish what a just completed response started before checking that nothing changed.
+const settle = page => page.evaluate(() => new Promise(resolve => setTimeout(resolve, 200)));
+
+const clipboardPaths = {
+  'a ClipboardItem write': null,
+  'a writeText write': () => { delete window.ClipboardItem; }
+};
+for (const [label, script] of Object.entries(clipboardPaths)) {
+  test(`a copy still running when the dialog closes or the session lapses never reaches the clipboard (${label})`, async ({ page, context, request }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const unhandled = await watchUnhandledRejections(page);
+    if (script) await page.addInitScript(script);
+    const prefix = unique('Rcl');
+    const { category, names } = await seed(request, prefix, 3);
+    await openItems(page);
+    await page.evaluate(() => navigator.clipboard.writeText('clipboard before'));
+    await page.getByLabel('Category').selectOption({ label: category.name });
+    const reports = await holdReports(page, isFull);
+
+    // Closed while the complete report is still being generated.
+    let dialog = await openReport(page);
+    await expect(preview(dialog)).toContainText(names[0]);
+    await dialog.getByRole('button', { name: 'Copy Report' }).click();
+    let held = await reports.held();
+    // The settings are locked while the export runs; closing stays possible.
+    await expect(dialog.getByLabel('Format')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    // The export was cancelled with its request; if the answer could still arrive, it would change nothing.
+    await held.route.continue().catch(() => {});
+    held.release();
+    await settle(page);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('clipboard before');
+
+    // The session lapses while the report is being generated: the sign-in page, and still nothing copied.
+    dialog = await openReport(page);
+    await expect(preview(dialog)).toContainText(names[0]);
+    await dialog.getByRole('button', { name: 'Copy Report' }).click();
+    held = await reports.held();
+    await held.route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: { code: 'AUTH_REQUIRED', params: {} } }) });
+    held.release();
+    await expect(page).toHaveURL(/\/login/);
+    await settle(page);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('clipboard before');
+    expect(await unhandled()).toEqual([]);
+  });
+}
+
+test('a preview answer for settings that changed meanwhile is never shown as the current report', async ({ page, request }) => {
+  const prefix = unique('Rst');
+  const { category, names } = await seed(request, prefix, 3);
+  await openItems(page);
+  await page.getByLabel('Category').selectOption({ label: category.name });
+  const dialog = await openReport(page);
+  await expect(preview(dialog)).toContainText(names[0]);
+  await choose(dialog, 'Custom');
+  await expect(preview(dialog)).toContainText(names[0]);
+
+  // The preview with the serial number is held; the field is removed before it answers.
+  const previews = await holdReports(page, body => Boolean(body.preview) && body.fields?.includes('core:serialNumber'));
+  await dialog.getByLabel(/^Serial Number/).check();
+  const held = await previews.held();
+  await expect(dialog.getByRole('button', { name: 'Copy Report' })).toBeDisabled();
+  await dialog.getByLabel(/^Serial Number/).uncheck();
+  await held.route.continue().catch(() => {});
+  held.release();
+  await settle(page);
+  // Only the preview of the current settings appears: no serial numbers and no warning about them.
+  await expect(preview(dialog)).toContainText(names[0]);
+  await expect(preview(dialog)).not.toContainText('SN-');
+  await expect(dialog.getByText(/may be private/)).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Copy Report' })).toBeEnabled();
+});
+
+test('the result of an export belongs to its settings: a change clears the message and the manual text', async ({ page, request }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true }));
+  const prefix = unique('Rex');
+  const { category, names } = await seed(request, prefix, 3);
+  await openItems(page);
+  await page.getByLabel('Category').selectOption({ label: category.name });
+  const dialog = await openReport(page);
+  await expect(preview(dialog)).toContainText(names[0]);
+  await dialog.getByRole('button', { name: 'Copy Report' }).click();
+  await expect(dialog.getByLabel('Complete report text')).toBeVisible();
+  await dialog.getByLabel('Layout').selectOption('records');
+  await expect(dialog.getByLabel('Complete report text')).toHaveCount(0);
+  await expect(dialog.getByText('The browser did not allow copying')).toHaveCount(0);
+
+  const file = await download(page, dialog, 'Download .txt');
+  expect(file.text).toContain(names[2]);
+  await expect(dialog.getByText(/Download started/)).toBeVisible();
+  await dialog.getByLabel('Format').selectOption('md');
+  await expect(dialog.getByText(/Download started/)).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'No file? Show the report text' })).toHaveCount(0);
+});
+
+test('the dialog keeps the keyboard inside while the page underneath is inert, also while its fields load', async ({ page, request }) => {
+  const prefix = unique('Rkb');
+  const { category, names } = await seed(request, prefix, 2);
+  await openItems(page);
+  await page.getByLabel('Category').selectOption({ label: category.name });
+  let release;
+  const fields = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/items/report/fields', async route => { await fields; await route.continue(); }, { times: 1 });
+
+  await page.getByRole('button', { name: 'Report', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Report Generator' });
+  await expect(dialog.getByText('Loading the report fields…')).toBeVisible();
+  const closeX = dialog.getByRole('button', { name: 'Close' }).first();
+  await expect(closeX).toBeFocused();
+  await expect(page.locator('.page')).toHaveAttribute('inert', '');
+  release();
+  await expect(dialog.getByLabel('Report title')).toBeFocused();
+  await expect(preview(dialog)).toContainText(names[0]);
+
+  // Shift+Tab from the first control goes to the last one, and Tab from there back to the first.
+  await closeX.focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(dialog.getByRole('button', { name: 'Download .txt' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(closeX).toBeFocused();
+  for (let step = 0; step < 80; step++) {
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')))).toBe(true);
+  }
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('.page')).not.toHaveAttribute('inert', '');
+  await expect(page.getByRole('button', { name: 'Report', exact: true })).toBeFocused();
+});

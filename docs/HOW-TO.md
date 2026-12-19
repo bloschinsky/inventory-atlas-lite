@@ -1064,8 +1064,9 @@ enables the live camera.
    can copy it yourself; after a download, **No file? Show the report text** does the same. A
    report of more than 10,000 records cannot be exported: narrow the search or filters, or report one
    page.
-9. Close the dialog with **Close**, the cross, or Escape. Nothing is saved: the next report starts
-   from Standard Report again.
+9. Close the dialog with **Close**, the cross, or Escape. While a report is being generated for Copy
+   or Download the settings are locked; closing then cancels it, and nothing is copied or saved.
+   Nothing is stored: the next report starts from Standard Report again.
 
 ### Record where an item was transferred
 
