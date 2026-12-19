@@ -20,7 +20,13 @@ Implemented behavior is documented separately in [`features/README.md`](features
    complete. Adds Polish, German, Spanish, French, and Brazilian Portuguese to the interface.
    Independent. See [#84](https://github.com/bloschinsky/inventory-atlas-lite/issues/84).
 
-3. **Hierarchy, Phase 3: Drag & Drop** — Planned; the read-only Tree, Graph, Location, Category,
+3. **Report Generator, Phases 02–03** — Planned; the read-only [report engine](features/item-reports.md)
+   with its plain-text and Markdown renderers (Phase 01) is complete. Phase 02 adds the Items page
+   entry point, preview, and download ([#130](https://github.com/bloschinsky/inventory-atlas-lite/issues/130));
+   Phase 03 adds saved custom presets on the server, after #130
+   ([#131](https://github.com/bloschinsky/inventory-atlas-lite/issues/131)).
+
+4. **Hierarchy, Phase 3: Drag & Drop** — Planned; the read-only Tree, Graph, Location, Category,
    and two-level groupings, and the paged [inventory browsing API](features/inventory-browsing-api.md) are complete.
    Safe Location-aware moves that respect the Specific location, the item lifecycle, and the activity
    history, with server-side cycle protection staying authoritative.

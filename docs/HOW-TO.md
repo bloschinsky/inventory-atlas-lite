@@ -1358,6 +1358,14 @@ also create, edit, move, retire, lend, and delete items and their photos. No tok
 categories, templates, checklists, settings, backups, users, or tokens. The list shows each token's
 masked identifier (`ial_…`), access, status, last use, and expiry; **Revoke** stops it at once.
 
+Any token can also ask for a report of an Items search. `POST /api/items/report` takes the same
+search, filters, Active/All/Retired view, and sort as the **Items** page and returns every matching
+item across all pages, in the same order, as plain text or Markdown: a simple list, a table, or one
+block per item. `POST /api/items/report/fields` lists the fields it can show. Prices, serial numbers,
+places, notes, addresses, and the search text itself appear only when the program asks for them. A
+report changes nothing, and a full one holds at most 10,000 items; the options and limits are in
+`docs/features/item-reports.md`.
+
 An AI assistant or another Model Context Protocol (MCP) client on the same machine or a private Docker
 network can read the inventory through the optional read-only MCP adapter. The server's administrator
 starts it separately with a **Read-only** token; it searches and opens items, categories, history,
