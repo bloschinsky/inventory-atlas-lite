@@ -374,11 +374,14 @@ test.describe('on a phone', () => {
     await center();
     await expect(listbox).toBeVisible();
 
-    // The first option is wholly visible and can be tapped.
+    // The first option is wholly visible and can be tapped. Every scroll places the list again, and it
+    // may be replaced while the scroll settles, so the boxes are read until the list is steady.
     const option = options(page).first();
-    const [list, first] = [await listbox.boundingBox(), await option.boundingBox()];
-    expect(first.y).toBeGreaterThanOrEqual(list.y - 1);
-    expect(first.y + first.height).toBeLessThanOrEqual(list.y + list.height + 1);
+    await expect(option).toBeVisible();
+    await expect.poll(async () => {
+      const [list, first] = [await listbox.boundingBox(), await option.boundingBox()];
+      return Boolean(list && first && first.y >= list.y - 1 && first.y + first.height <= list.y + list.height + 1);
+    }, { message: 'the first option lies wholly inside the list' }).toBe(true);
     await option.tap();
     await expect(field).toHaveValue(`${token} Garage`);
     await expect(dialog.getByRole('region', { name: /^Proposed item/ })).toHaveCount(3);
