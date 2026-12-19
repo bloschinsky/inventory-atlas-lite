@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.83.1",
+    "date": "2026-12-19",
+    "changes": [
+      "Version 0.83.0 was not published, so its new report engine arrives with this version.",
+      "The Docker image now contains the interface texts the report engine reads, so it starts again."
+    ]
+  },
+  {
     "version": "0.83.0",
     "date": "2026-12-19",
     "changes": [

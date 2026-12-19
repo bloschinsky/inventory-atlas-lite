@@ -43,6 +43,8 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/server ./server
 COPY --from=build /app/shared ./shared
+# The interface texts: the report engine (server/src/reports/reportMessages.js) reads its labels from them.
+COPY --from=build /app/client/src/i18n ./client/src/i18n
 COPY LICENSES ./LICENSES
 
 RUN mkdir -p /data && chown node:node /data

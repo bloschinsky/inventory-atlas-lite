@@ -229,6 +229,33 @@ test('dependency installs never download the unused ONNX Runtime GPU providers',
   assert.doesNotMatch(readFileSync('server/src/integrations/backgroundRemoval.js', 'utf8'), /cuda|tensorrt/i);
 });
 
+/*
+  The Docker runtime stage copies only some folders of the build. A server import that resolves
+  outside them passes every test run from a checkout and fails only when the release smoke test
+  starts the image (0.83.0 imported the client locale files that way). Every relative import
+  reachable from the server entry point must lie under a path the runtime stage copies.
+*/
+test('every module the server imports is copied into the Docker runtime image', () => {
+  const dockerfile = readFileSync('Dockerfile', 'utf8').replace(/\r\n/g, '\n');
+  const runtime = dockerfile.slice(dockerfile.search(/^FROM .* AS runtime$/m));
+  const copied = [...runtime.matchAll(/^COPY (?:--from=build \/app\/)?(\S+) \.\/\S*$/gm)].map(match => path.normalize(match[1]));
+  assert.ok(copied.includes(path.normalize('server')), 'the runtime stage no longer copies server/');
+
+  const specifiers = source => [...source.matchAll(/(?:\bfrom|\bimport\s*\(?)\s*['"](\.{1,2}\/[^'"]+)['"]/g)].map(match => match[1]);
+  const seen = new Set();
+  const pending = [path.normalize('server/src/index.js')];
+  while (pending.length) {
+    const file = pending.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    if (!file.endsWith('.js') && !file.endsWith('.mjs')) continue;
+    for (const specifier of specifiers(readFileSync(file, 'utf8'))) pending.push(path.normalize(path.join(path.dirname(file), specifier)));
+  }
+  const outside = [...seen].filter(file => !copied.some(root => file === root || file.startsWith(root + path.sep)));
+  assert.deepEqual(outside, [], 'imported by the server but missing from the Docker image');
+  assert.ok(seen.has(path.normalize('client/src/i18n/locales/en.json')), 'the walk follows the report engine into the locale files');
+});
+
 test('the updater takes its build steps from the release it installs', () => {
   // The updater starts from the installed lib.sh. Re-sourcing the downloaded one is what lets a
   // release fix the install step that installs it, instead of only the update after that.
