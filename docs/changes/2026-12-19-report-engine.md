@@ -54,5 +54,4 @@ Markdown. There is no interface yet (Phase 02, #130). See [Item reports](../feat
 - `npm test`: everything passes except the two guide tests of `test/landing.test.js` that fail on a
   Windows working copy with CRLF line endings; with the guides converted to LF, `test/landing.test.js`
   passes completely (CI checks out LF).
-- `npm run test:e2e` (`APP_VERSION=0.83.0`, one worker): running when the branch was pushed; the
-  result is recorded in the pull request.
+- `npm run test:e2e` (`APP_VERSION=0.83.0`, one worker): 403 passed (35 min).
