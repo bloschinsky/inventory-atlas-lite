@@ -7,7 +7,7 @@ export const reportGeneratorOpen = ref(false);
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { IconArrowDown, IconArrowUp, IconCopy, IconDownload, IconRefresh, IconX } from '@tabler/icons-vue';
 import { aboutOpen, versionHistoryOpen } from '../about.js';
@@ -41,7 +41,7 @@ const props = defineProps({
 });
 const emit = defineEmits(['close']);
 const { t, te, locale } = useI18n();
-const route = useRoute();
+const router = useRouter();
 
 const PREVIEW_LIMIT = REPORT_LIMITS.defaultPreviewRecords;
 const query = reportQueryOf(props.context);
@@ -332,9 +332,11 @@ function close() {
 /*
   Modality, as in the Item History dialog: the shell makes the page inert, Tab wraps inside the
   dialog, and focus that lands outside it comes back. Dialogs of the shell that open above it (About,
-  What's New, the password confirmation, Settings by its address) own the keyboard meanwhile.
+  What's New, the password confirmation, Settings by its address or by Back and Forward) own the
+  keyboard meanwhile. The dialog lives inside the page, whose useRoute() is the page route kept under
+  Settings, so whether Settings is open is read from the router's actual current route.
 */
-const coveredBySettings = computed(() => isSettingsRoute(route));
+const coveredBySettings = computed(() => isSettingsRoute(router.currentRoute.value));
 const covered = computed(() => coveredBySettings.value || aboutOpen.value || versionHistoryOpen.value || whatsNewReleases.value.length > 0 || Boolean(reauthPending.value));
 function onKeydown(event) {
   if (covered.value || !panel.value) return;
@@ -372,10 +374,11 @@ onMounted(async () => {
   document.addEventListener('focusin', onFocusIn);
   // Focus is inside the dialog at once, while the fields load; the title takes it once it appears.
   await nextTick();
-  closeButton.value?.focus();
+  if (!covered.value) closeButton.value?.focus();
   await loadCatalog();
   await nextTick();
-  if (!closed && (document.activeElement === closeButton.value || !panel.value?.contains(document.activeElement))) titleInput.value?.focus();
+  // A dialog opened above meanwhile keeps the focus; this one takes it back when that dialog closes.
+  if (!closed && !covered.value && (document.activeElement === closeButton.value || !panel.value?.contains(document.activeElement))) titleInput.value?.focus();
 });
 onBeforeUnmount(() => {
   closed = true;

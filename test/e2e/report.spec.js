@@ -410,3 +410,47 @@ test('the dialog keeps the keyboard inside while the page underneath is inert, a
   await expect(page.locator('.page')).not.toHaveAttribute('inert', '');
   await expect(page.getByRole('button', { name: 'Report', exact: true })).toBeFocused();
 });
+
+test('Settings reopened by Forward over the report owns the keyboard, and the report comes back as it was', async ({ page, request }) => {
+  const prefix = unique('Rso');
+  const { category, names } = await seed(request, prefix, 2);
+  await openItems(page);
+  await page.getByLabel('Category').selectOption({ label: category.name });
+  // A Settings entry after the Items page in the history, closed again.
+  await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Settings', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  await expect(settings).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
+  await expect(page).toHaveURL(/\/items$/);
+
+  const dialog = await openReport(page);
+  await expect(preview(dialog)).toContainText(names[0]);
+  await dialog.getByLabel('Report title').fill('Kept title');
+  const panel = page.locator('[aria-labelledby="report-generator-title"]');
+
+  await page.goForward();
+  await expect(page).toHaveURL(/\/settings\//);
+  await expect(settings).toBeVisible();
+  // The report steps aside: hidden, inert, and no longer pulling the focus.
+  await expect(dialog).toBeHidden();
+  await expect(panel).toHaveAttribute('inert', '');
+  const focusInSettings = () => page.evaluate(() => document.activeElement?.closest('[role="dialog"]')?.getAttribute('aria-labelledby') !== 'report-generator-title'
+    && Boolean(document.activeElement?.closest('[role="dialog"]')));
+  await expect.poll(focusInSettings).toBe(true);
+  for (let step = 0; step < 15; step++) {
+    await page.keyboard.press('Tab');
+    expect(await focusInSettings()).toBe(true);
+  }
+
+  // Escape belongs to Settings: it closes, and the report is back with its title and the focus.
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
+  await expect(page).toHaveURL(/\/items$/);
+  await expect(dialog).toBeVisible();
+  await expect(panel).not.toHaveAttribute('inert', '');
+  await expect(dialog.getByLabel('Report title')).toHaveValue('Kept title');
+  await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[role="dialog"]')?.getAttribute('aria-labelledby'))).toBe('report-generator-title');
+  await expect(page.locator('.page')).toHaveAttribute('inert', '');
+  await expect(preview(dialog)).toContainText('Kept title');
+});

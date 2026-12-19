@@ -225,7 +225,10 @@ page, selection, and scroll, and focus returns to **Report** on close.
   `client/src/modalFocus.js`, shared with Item History), and focus that lands outside it comes back
   to the close button. Focus is inside at once — on the close button while the fields load, then on
   the report title. The shell's own dialogs above it (About, What's New, the password confirmation,
-  Settings by its address) own the keyboard while they are open. Escape, the cross, **Close**, and
+  Settings by its address or by Back and Forward) own the keyboard while they are open: the report is
+  then hidden and inert, and it comes back with its settings and the focus when they close. Whether
+  Settings is open is read from the router's current route, because the dialog sits inside the page,
+  whose `useRoute()` is the page route kept under Settings. Escape, the cross, **Close**, and
   the backdrop close it, also while an export runs, which they cancel.
 
 - **Context.** The Items page passes its query when the dialog opens — `search`, `categoryId`,
@@ -332,7 +335,7 @@ preview, the demo, the HTTP contract with CSRF, the Report Generator's query con
 (`reportQueryOf()`), and the core field labels in both locales. `test/auth.test.js` checks the
 Viewer and a read-only token.
 
-`test/e2e/report.spec.js` (11 tests) covers the dialog: a filtered, sorted list of 137 items on page 2 whose
+`test/e2e/report.spec.js` (12 tests) covers the dialog: a filtered, sorted list of 137 items on page 2 whose
 complete report (Custom fields reordered, a sensitive field with its warning, a custom title) is
 downloaded as TXT with every record in the list's order and aligned borders and copied as Markdown,
 with only report requests made and the list's filter, page, and focus kept on Escape; the Retired
@@ -343,4 +346,6 @@ sideways-scrolling preview; the public demo without any server request; a copy s
 the dialog closes or the session lapses that never reaches the clipboard, through both the
 `ClipboardItem` and the `writeText()` path, with no unhandled rejection; a held preview of a field
 removed meanwhile that is never shown; the export message and manual text cleared by a settings
-change; and the keyboard kept inside the dialog over an inert page, also while its fields load.
+change; the keyboard kept inside the dialog over an inert page, also while its fields load; and Settings
+reopened by Forward over the report, which hides it and owns the focus and Escape until it closes
+and the report returns as it was.

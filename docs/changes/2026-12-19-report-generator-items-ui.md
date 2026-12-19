@@ -62,12 +62,18 @@
   and shared with Item History), focus outside it returns, focus is inside from the start (the close
   button while the fields load, then the title), and the shell's own dialogs above it own the keyboard.
 
+- **Second review.** Settings reopened over the report through Back and Forward now owns the
+  keyboard: the dialog reads whether Settings is open from `router.currentRoute` (as Item History
+  does), not from `useRoute()`, which inside the page is the page route kept under Settings. The
+  report is then hidden and inert, keeps its focus listener quiet, and does not take the focus after
+  its fields load; it returns with its settings and the focus when Settings closes.
+
 ## Verification
 
 - `test/report.test.js` (38 tests): two new tests for the Report Generator's query context (empty
   values left out, every key accepted by the engine, rows, columns, pages, and malformed values
   refused) and the core field labels in both locales.
-- `test/e2e/report.spec.js` (11 tests after the review): 137 filtered items on page 2 of a descending sort reported
+- `test/e2e/report.spec.js` (12 tests after the reviews): 137 filtered items on page 2 of a descending sort reported
   completely in order (TXT download with aligned borders, Markdown copy, Custom fields reordered, a
   sensitive field with its warning, only report requests, the list kept on Escape); the Retired view
   with a just-typed search, the status column, the page scope, the too-wide guidance, and an empty
@@ -76,9 +82,10 @@
   reaches the clipboard (both clipboard paths, no unhandled rejection; with the guard removed, both
   tests fail with the report in the clipboard); a held preview of a field removed meanwhile that is
   never shown; the export message and manual text cleared by a settings change; Tab and Shift+Tab
-  kept inside the dialog over an inert page, also while its fields load. Checked visually at 320,
+  kept inside the dialog over an inert page, also while its fields load; Settings reopened by Forward
+  over the report (with the old route lookup it fails: the report stays visible). Checked visually at 320,
   390, 768, and 1440 px.
 - `npm run lint`: clean. `npm run build` and `npm run demo:build`: succeed.
 - `npm test`: 589 passed. On this Windows working copy the two guide tests of `test/landing.test.js`
   fail only while the guides are checked out with CRLF; with LF they pass (20/20), as on CI.
-- `npm run test:e2e` (`APP_VERSION=0.84.0`, one worker): 407 passed, 2 failed in the Inventory Schema Export (31.5 min). One was a real regression of the shared `writeClipboard()`: with no clipboard, the derived text promise of a failed read went unhandled; it now handles the promise it is given. The other (*Download JSON after a failed count*) passed on its own three times in a row. After the fix, `inventory-schema-export.spec.js` and `report.spec.js` pass completely (19 tests). After the review fixes, the full `npm run test:e2e` (`APP_VERSION=0.84.0`, one worker): 414 passed (34.0 min); `npm test`: 589 passed; lint, build, and demo build clean.
+- `npm run test:e2e` (`APP_VERSION=0.84.0`, one worker): 407 passed, 2 failed in the Inventory Schema Export (31.5 min). One was a real regression of the shared `writeClipboard()`: with no clipboard, the derived text promise of a failed read went unhandled; it now handles the promise it is given. The other (*Download JSON after a failed count*) passed on its own three times in a row. After the fix, `inventory-schema-export.spec.js` and `report.spec.js` pass completely (19 tests). After the review fixes, the full `npm run test:e2e` (`APP_VERSION=0.84.0`, one worker): 414 passed (34.0 min); `npm test`: 589 passed; lint, build, and demo build clean. After the second review: full `npm run test:e2e` 415 passed (35.8 min), `npm test` 589 passed, lint and build clean.
