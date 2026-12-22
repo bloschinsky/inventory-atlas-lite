@@ -11,6 +11,7 @@ import QuantityInput from './QuantityInput.vue';
 import TranslateFieldButton from './TranslateFieldButton.vue';
 import TranslateFieldDialog from './TranslateFieldDialog.vue';
 import { CONDITION_GRADES_BEST_FIRST } from '../conditionGrades.js';
+import { formatNumber } from '../i18n/index.js';
 
 /*
   The item values shared by the item form and the template editor, bound to the form state of
@@ -27,11 +28,22 @@ const props = defineProps({
   fields: { type: Array, required: true },
   template: { type: Boolean, default: false },
   duplicate: { type: Boolean, default: false },
+  // { quantity, evidence } proposed by AI Add Item; it changes the form only when the user accepts it.
+  quantitySuggestion: { type: Object, default: null },
   translatable: { type: Boolean, default: false }
 });
 const form = defineModel('form', { type: Object, required: true });
 const currencies = Intl.supportedValuesOf('currency');
 const conditionHelpOpen = ref(false);
+
+const suggestionAnswered = ref(false);
+async function answerSuggestion(accept) {
+  if (accept) form.value.quantity = props.quantitySuggestion.quantity;
+  suggestionAnswered.value = true;
+  // The pressed button is gone, so focus goes to the value it was about.
+  await nextTick();
+  document.getElementById('item-quantity')?.focus();
+}
 
 /*
   The yes/no fields that are or have been unset since their category's fields appeared, such as one
@@ -129,6 +141,35 @@ async function applyTranslation(text) {
       <template v-if="duplicate && form.quantity > 1">
         {{ $t('quantity.duplicateHint') }}
       </template>
+    </div>
+    <div
+      v-if="quantitySuggestion && !suggestionAnswered"
+      class="alert alert-warning mt-2 mb-0"
+      role="group"
+      aria-labelledby="item-quantity-suggestion"
+    >
+      <p
+        id="item-quantity-suggestion"
+        class="mb-2 text-break"
+      >
+        {{ $t('quantity.suggestion', { n: formatNumber(quantitySuggestion.quantity), evidence: quantitySuggestion.evidence }) }}
+      </p>
+      <div class="d-flex flex-wrap gap-2">
+        <button
+          type="button"
+          class="btn btn-sm"
+          @click="answerSuggestion(true)"
+        >
+          {{ $t('quantity.suggestionUse', { n: formatNumber(quantitySuggestion.quantity) }) }}
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm btn-ghost-secondary"
+          @click="answerSuggestion(false)"
+        >
+          {{ $t('quantity.suggestionIgnore') }}
+        </button>
+      </div>
     </div>
   </div>
   <!-- New is the item's own yes/no state; Condition and Condition Notes describe the physical state on their own. -->

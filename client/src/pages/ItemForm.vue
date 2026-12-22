@@ -524,6 +524,7 @@ onMounted(async () => {
           :categories="categories"
           :fields="fields"
           :duplicate="Boolean(duplicateSource)"
+          :quantity-suggestion="aiDraft?.quantitySuggestion"
           :translatable="capabilities.ai.enabled"
         >
           <div

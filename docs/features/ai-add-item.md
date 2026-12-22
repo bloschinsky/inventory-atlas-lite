@@ -54,8 +54,10 @@ null and hidden specifications, serial numbers, purchase data, locations, and ex
 not be guessed. The [New flag](item-new-flag.md) (`is_new`) is set only when the user says the item
 is new or unused or readable labeling or context states it, never because of a box, clean packaging,
 a pristine look, or no visible wear; the server keeps only an explicit `true` and reads a missing or
-`null` flag as not new. The [Quantity](item-quantity.md) is taken only from the user's written
-description: the server drops one from a photo-only request, and the instructions exclude pack sizes. When the description and the image disagree, the instructions require a warning that
+`null` flag as not new. The [Quantity](item-quantity.md) is never filled in: the
+response carries at most a separate `quantitySuggestion` `{ quantity, evidence }`, and only when the quoted
+words really stand in the user's description. The form shows it with the quote and keeps 1 until the user
+presses **Set quantity to N**. When the description and the image disagree, the instructions require a warning that
 names the conflict rather than a silent choice, leaving the resolution to the human review. Without
 an image `observedMarkings` stays empty and the server forces `needsDetailedImageAnalysis` to false. The server validates the response again: a suggested
 category must exist, dynamic field IDs must belong to it, and values must match text, number, date,

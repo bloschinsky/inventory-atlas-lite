@@ -648,7 +648,9 @@ copying by hand. Export the schema again after changing categories or fields.
    removal succeeds, this is a JPEG showing the item centered on a clean white background with a
    subtle shadow; otherwise the original is retained and a warning explains the fallback. Choose another photo in the normal file control at any time.
    Empty values remain empty. A Color field gets a named color only when the evidence clearly fits
-   one, an exact HEX only when a specific shade is clear, and stays unset otherwise. Review and edit every value; AI suggestions are not guaranteed to be
+   one, an exact HEX only when a specific shade is clear, and stays unset otherwise. **Quantity** stays 1:
+   when your description seems to say how many you own, the form quotes your words and offers
+   **Set quantity to …** or **Ignore**. Review and edit every value; AI suggestions are not guaranteed to be
    correct.
 6. Press **Save item** to create the record through the normal workflow. Leaving or reloading the
    review page before saving discards the temporary draft, and no inventory record has been written.

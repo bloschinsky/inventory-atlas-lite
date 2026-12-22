@@ -488,31 +488,41 @@ test('AI Add Item offers the New flag and only keeps an explicit true', async ()
   }
 });
 
-test('AI Add Item takes a quantity only from the written description, never from a photo alone', async () => {
+test('AI Add Item never fills a quantity: it only suggests one that quotes the written description', async () => {
   let quantity;
+  let evidence;
   let categoryId;
   const reply = () => ({
     observedMarkings: [], categoryId, confidence: 0.9, needsDetailedImageAnalysis: false,
     baseFields: {
       name: 'AA batteries, pack of 24', description: null, condition_notes: null, location: null, purchase_date: null,
-      purchase_price_amount: null, purchase_price_currency: null, serial_number: null, is_new: true, quantity
+      purchase_price_amount: null, purchase_price_currency: null, serial_number: null, is_new: true, quantity, quantity_evidence: evidence
     },
     dynamicFields: [], warnings: []
   });
   const features = buildFeatures({ settings: ollama, capabilities: { imageInput: true }, reply });
   categoryId = features.categoryService.create({ name: 'Supplies' }).id;
-  const draft = async (image, description) => (await features.aiItemAnalysisService.analyze(image, description)).baseFields.quantity;
+  const photo = { buffer: pngBytes, mimetype: 'image/png' };
+  const suggest = async (image, description, proposed, quote) => {
+    [quantity, evidence] = [proposed, quote];
+    const draft = await features.aiItemAnalysisService.analyze(image, description);
+    assert.ok(!('quantity' in draft.baseFields), 'the form never receives a quantity to prefill');
+    return draft.quantitySuggestion;
+  };
 
-  quantity = 3;
-  assert.equal(await draft(null, 'I have three packs of batteries'), 3);
-  assert.equal(await draft({ buffer: pngBytes, mimetype: 'image/png' }, ''), null, 'a count read from the image is dropped');
-  // Anything that is no quantity leaves the form at its own value.
-  for (const value of [null, 0, 2.5, '3']) {
-    quantity = value;
-    assert.equal(await draft(null, 'Some batteries'), null);
-  }
+  // An explicit count is suggested with the user's words, whatever their case and spacing.
+  assert.deepEqual(await suggest(null, 'I have three\n packs of batteries', 3, 'i have three packs'), { quantity: 3, evidence: 'i have three packs' });
+  // A photo alone, and a valid count that the description does not support, suggest nothing.
+  assert.equal(await suggest(photo, '', 24, 'pack of 24'), null);
+  assert.equal(await suggest(photo, 'AA batteries', 24, 'pack of 24'), null);
+  for (const quote of [null, undefined, '', '  ', 24]) assert.equal(await suggest(null, 'AA batteries', 24, quote), null);
+  // A pack size is really in the text, so it can be suggested by a wrong model, but only for the user to refuse.
+  assert.deepEqual(await suggest(null, 'AA batteries, pack of 24', 24, 'pack of 24'), { quantity: 24, evidence: 'pack of 24' });
+  for (const value of [null, 0, 1, 2.5, '3']) assert.equal(await suggest(null, 'I have three packs', value, 'three packs'), null);
+
   const { schema, instructions } = features.calls[0].request;
   assert.deepEqual(schema.properties.baseFields.properties.quantity, { type: ['integer', 'null'] });
+  assert.ok(schema.properties.baseFields.required.includes('quantity_evidence'));
   assert.match(instructions, /never use a pack size/);
 });
 

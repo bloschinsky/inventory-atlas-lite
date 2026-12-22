@@ -82,8 +82,9 @@ const failure = (work, status, code, params) => assert.throws(work, error => {
 
 // A version 15 database: the current schema without anything version 16 added.
 const version15Database = db => {
-  const { add, checklists, runs } = build(db);
-  const lamp = add('Old lamp');
+  const { add, checklists, edit, runs } = build(db);
+  const lamp = add('Old lamp', { location: 'Attic' });
+  edit(lamp, { location: 'Garage' });
   const checklist = checklists.create({ name: 'Old kit', mode: 'verification', items: [{ item_id: lamp.id }] });
   runs.start(checklist.id);
   const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'item_events'").get();
@@ -93,8 +94,11 @@ const version15Database = db => {
     ALTER TABLE items DROP COLUMN quantity;
     ALTER TABLE item_templates DROP COLUMN quantity;
     ALTER TABLE checklist_run_items DROP COLUMN quantity_snapshot;
+    CREATE TEMP TABLE kept_events AS SELECT * FROM item_events;
     DROP TABLE item_events;
     ${older};
+    INSERT INTO item_events SELECT * FROM kept_events;
+    DROP TABLE kept_events;
   `);
   db.pragma('user_version = 15');
   return db;
@@ -104,11 +108,13 @@ test('version 16 gives every existing item quantity 1, is repeatable, and makes 
   assert.equal(SCHEMA_VERSION, 16);
   assert.ok(CURRENT_SCHEMA.items.includes('quantity') && CURRENT_SCHEMA.item_templates.includes('quantity'));
   const db = version15Database(new Database(':memory:'));
+  const eventsBefore = db.prepare('SELECT * FROM item_events').all();
+  assert.deepEqual(eventsBefore.map(event => [event.event_type, event.from_value, event.to_value]), [['location_changed', 'Attic', 'Garage']]);
   applySchema(db);
   applySchema(db);
   assert.equal(Number(db.pragma('user_version', { simple: true })), 16);
   assert.deepEqual(db.prepare('SELECT name, quantity FROM items').all(), [{ name: 'Old lamp', quantity: 1 }]);
-  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM item_events').get().count, 0);
+  assert.deepEqual(db.prepare('SELECT * FROM item_events').all(), eventsBefore, 'the rebuild keeps every event with its id and values, and adds none');
   // What an older run expected was never recorded, so it stays unknown.
   assert.equal(db.prepare('SELECT quantity_snapshot FROM checklist_run_items').get().quantity_snapshot, null);
 
@@ -127,6 +133,7 @@ test('version 16 gives every existing item quantity 1, is repeatable, and makes 
   assert.deepEqual([summary.migratedFrom, summary.schemaVersion], [15, 16]);
   const restored = new Database(file, { readonly: true });
   assert.equal(restored.prepare('SELECT quantity FROM items').get().quantity, 1);
+  assert.equal(restored.prepare('SELECT COUNT(*) AS count FROM item_events').get().count, 1);
   restored.close();
   await rm(dir, { recursive: true, force: true });
 });

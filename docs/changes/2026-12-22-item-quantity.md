@@ -24,7 +24,8 @@ See [Item quantity](../features/item-quantity.md).
 ## Decisions
 
 - An explicit `null`, a numeric string, or a fraction is refused; only an omitted value is filled in.
-- AI Add Item keeps a quantity only when the request has a written description. Smart URL import never
+- AI Add Item never fills the quantity; it shows a suggestion with the user's quoted words that has to be
+  accepted (changed in review: any description used to be enough for a number from the model). Smart URL import never
   proposes one, because a pack size is not how many units the user owns.
 - Checklist runs from before this version show no quantity: it was not recorded.
 - The built-in report presets are unchanged; Quantity is an optional report field.

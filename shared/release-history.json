@@ -7,7 +7,7 @@
       "The Items list marks such items with ×12 beside the name, and Quantity can be shown as a sortable column. Every change is listed in the item's History with the old and new number and the difference.",
       "The Dashboard shows Physical units, the sum of all quantities, next to the number of items.",
       "Moving, lending, or retiring an item applies to its whole quantity. An item with more than one unit cannot hold other items, and the purchase price is always the total for all units.",
-      "Quantity also works in templates, Duplicate, Batch Add from JSON, Edit as JSON, reports, and checklists. AI Add Item fills it only when you write how many you have."
+      "Quantity also works in templates, Duplicate, Batch Add from JSON, Edit as JSON, reports, and checklists. AI Add Item only suggests it, quoting your own description, and waits for you to accept."
     ]
   },
   {

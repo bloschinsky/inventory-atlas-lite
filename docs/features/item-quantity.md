@@ -33,8 +33,11 @@ One item record can stand for several identical physical units kept together: 12
 - **Templates** may set a quantity; without one, new items start at 1. **Duplicate** copies it with a hint.
 - **Batch Add from JSON** and the inventory schema export have an optional `quantity`; **Edit as JSON**
   has `quantity`, which is never selected by default and cannot be cleared.
-- **AI Add Item** fills it only when the user's written description says how many there are. A photo-only
-  request never sets it, and the instructions exclude pack sizes. **Smart URL import** never touches it.
+- **AI Add Item** never fills it. When the model reads a count above 1 from the written description, the
+  form shows a suggestion with the quoted words and **Set quantity to N** or **Ignore**; the quantity
+  stays 1 until the user accepts. The server drops a suggestion whose quote is not in the description, so
+  a photo alone never causes one. Whether a number counts owned units or the contents of a pack is not
+  guessed in code: that is the user's decision. **Smart URL import** never touches it.
 - **Reports** offer Quantity as an optional field; the built-in presets are unchanged.
 - The **MCP adapter** returns `quantity`, sorts by it, filters history by it, and adds
   `active_physical_units` to the summary.

@@ -381,6 +381,9 @@
     "increase": "Increase quantity",
     "help": "How many identical units this record stands for. Units in another place, in another condition, or with their own serial number need separate records. An item that holds other items always has quantity 1.",
     "duplicateHint": "The quantity was copied from the original: the new record stands for its own group of that size.",
+    "suggestion": "AI suggests quantity {n}, based on your words “{evidence}”. Use it only if you own that many separate units; the contents of a pack do not count.",
+    "suggestionUse": "Set quantity to {n}",
+    "suggestionIgnore": "Ignore",
     "priceHelp": "Enter the total paid for all units of this record, not the price of one. Changing the quantity never changes the price.",
     "priceTotal": "Total for all units of this record",
     "wholeGroup": "This applies to the whole record (quantity: {n}), never to a part of it."

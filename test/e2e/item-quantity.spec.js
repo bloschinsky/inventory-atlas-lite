@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures.js';
-import { createCategory, createItem, detail, unique } from './helpers.js';
+import { createCategory, createItem, detail, setAiEnabled, unique } from './helpers.js';
 
 // The Quantity (#134): one record that stands for several identical units, from the form to every view.
 const SEARCH = 'Search name, description, serial number, transferred to, specific location or text fields…';
@@ -140,6 +140,39 @@ test('a template, a duplicate, and Batch Add carry the quantity into the reviewe
   await expect(dialog.getByText('Quantity must be a whole number from 1 to', { exact: false })).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Create 1 Item' }).click();
   await expect(page.getByRole('row').filter({ hasText: name }).getByText('×20')).toBeVisible();
+});
+
+test('a quantity suggested by AI changes the form only when it is accepted', async ({ page, request }) => {
+  const category = await createCategory(request, unique('Suggested'));
+  await setAiEnabled(request, true);
+  await page.route('**/api/ai/items/analyze', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      categoryId: category.id, confidence: 0.9, needsDetailedImageAnalysis: false, baseFields: { name: 'AA batteries' },
+      quantitySuggestion: { quantity: 24, evidence: 'pack of 24' }, dynamicFields: {}, warnings: []
+    })
+  }));
+  const openDraft = async () => {
+    await page.goto('/items/ai');
+    await page.mouse.move(600, 400);
+    await page.getByLabel('Item description (optional)').fill('AA batteries, pack of 24');
+    await page.getByRole('button', { name: 'Create Draft' }).click();
+    await expect(page.getByRole('heading', { name: 'Review AI item' })).toBeVisible();
+  };
+  const suggestion = page.getByRole('group', { name: /AI suggests quantity 24, based on your words “pack of 24”/ });
+
+  await openDraft();
+  await expect(suggestion).toBeVisible();
+  await expect(quantityInput(page)).toHaveValue('1');
+  await suggestion.getByRole('button', { name: 'Ignore' }).click();
+  await expect(suggestion).toHaveCount(0);
+  await expect(quantityInput(page)).toHaveValue('1');
+  await expect(quantityInput(page)).toBeFocused();
+
+  await openDraft();
+  await suggestion.getByRole('button', { name: 'Set quantity to 24' }).click();
+  await expect(suggestion).toHaveCount(0);
+  await expect(quantityInput(page)).toHaveValue('24');
 });
 
 test('the form, the cards, and the history fit a phone in Ukrainian', async ({ page, request }) => {
