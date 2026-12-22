@@ -2,12 +2,15 @@
 import { computed } from 'vue';
 import { IconDevices, IconLogout, IconUserCircle } from '@tabler/icons-vue';
 import { auth, signOut } from '../auth.js';
+import { confirmLeaving } from '../unsavedChanges.js';
 import { useDropdownMenu } from '../useDropdownMenu.js';
 
 defineProps({ menuId: { type: String, default: 'account-menu' } });
 // The role name is interface text; the account name is user data and shown exactly as stored.
 const roleLabel = computed(() => (auth.user?.role === 'admin' ? 'auth.roles.admin' : 'auth.roles.viewer'));
 const { open, root, menu, toggleButton, menuStyle, close } = useDropdownMenu();
+// Signing out leaves the page, so an item form with unsaved edits asks first.
+const leave = () => { if (confirmLeaving()) signOut(); };
 </script>
 
 <template>
@@ -58,7 +61,7 @@ const { open, root, menu, toggleButton, menuStyle, close } = useDropdownMenu();
       <button
         type="button"
         class="dropdown-item"
-        @click="signOut()"
+        @click="leave"
       >
         <IconLogout
           class="dropdown-item-icon"

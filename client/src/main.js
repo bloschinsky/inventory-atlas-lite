@@ -20,6 +20,8 @@ import AIAddItem from './pages/AIAddItem.vue';
 import Settings from './pages/Settings.vue';
 import { defaultSettingsPath, settingsSections } from './settingsSections.js';
 import { installSettingsOverlay, isSettingsRoute } from './settingsOverlay.js';
+import { installItemOverlay } from './itemOverlay.js';
+import { installUnsavedChanges } from './unsavedChanges.js';
 import DemoUnavailable from './components/DemoUnavailable.vue';
 import ScanQr from './pages/ScanQr.vue';
 import PrintLabels from './pages/PrintLabels.vue';
@@ -107,7 +109,9 @@ router.beforeEach(async to => {
   return capabilities.ai.enabled ? true : '/items';
 });
 
+installUnsavedChanges(router);
 installSettingsOverlay(router);
+installItemOverlay(router);
 // A session that ends while the page is open (expired, revoked, signed out elsewhere) leads to sign-in.
 whenSignedOut(() => router.replace({ path: '/login', query: { redirect: router.currentRoute.value.fullPath } }));
 createApp(App).use(i18n).use(router).mount('#app');

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useUnsavedChanges } from '../../settingsOverlay.js';
+import { useUnsavedChanges } from '../../unsavedChanges.js';
 
 /*
   The OAuth app credentials of one cloud storage provider. The saved secret is never sent back by the

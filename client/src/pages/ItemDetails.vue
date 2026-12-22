@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { api } from '../api.js';
@@ -7,10 +7,13 @@ import { can } from '../auth.js';
 import { PERMISSIONS } from '../../../shared/permissions.js';
 import { formatDate, formatDateTime, formatMoney } from '../i18n/index.js';
 import { placementText } from '../itemColumns.js';
+import { closeItemOverlay, itemOverlayKey } from '../itemOverlay.js';
+import { toggleLabelSelection } from '../labelSelection.js';
 import AuditContentsDialog from '../components/AuditContentsDialog.vue';
 import ItemActionBar from '../components/ItemActionBar.vue';
 import ChecklistRunHistory from '../components/ChecklistRunHistory.vue';
 import ColorValue from '../components/ColorValue.vue';
+import ItemDialogLayer from '../components/ItemDialogLayer.vue';
 import ItemPhotoViewer from '../components/ItemPhotoViewer.vue';
 import ItemLifecycleBadge from '../components/ItemLifecycleBadge.vue';
 import ItemNewStatusBadge from '../components/ItemNewStatusBadge.vue';
@@ -23,6 +26,8 @@ import RestoreItemDialog from '../components/RestoreItemDialog.vue';
 import RetireItemDialog from '../components/RetireItemDialog.vue';
 
 const route = useRoute(); const router = useRouter(); const { t } = useI18n();
+// Set when the page is shown over the Items list; its heading then goes into the dialog's fixed header.
+const overlay = inject(itemOverlayKey, null);
 const item = ref(null); const error = ref(''); const qrOpen = ref(false); const auditOpen = ref(false); const loanOpen = ref(false);
 const history = ref(null); const historyLink = ref(null);
 // The due date is a calendar day; the loan is overdue from the day after it, in the browser's time zone.
@@ -44,10 +49,14 @@ const categoryRoute = computed(() => ({
   path: '/items', query: { categoryId: item.value.category_id, ...(retired.value ? { lifecycle: 'all' } : {}) }
 }));
 
+// An answer that arrives after another item was opened is dropped.
 async function load() {
+  const { id } = route.params;
+  error.value = '';
   try {
-    [item.value, audits.value] = await Promise.all([api(`/api/items/${route.params.id}`), api(`/api/items/${route.params.id}/audits`)]);
-  } catch (e) { error.value = e.message; }
+    const [loaded, runs] = await Promise.all([api(`/api/items/${id}`), api(`/api/items/${id}/audits`)]);
+    if (id === route.params.id) [item.value, audits.value] = [loaded, runs];
+  } catch (e) { if (id === route.params.id) error.value = e.message; }
 }
 // A loan or return changes the item (its recipient) and adds to its history.
 async function loanSaved() {
@@ -57,7 +66,12 @@ async function loanSaved() {
 }
 async function remove() {
   if (!confirm(t('itemDetails.confirmDelete', { name: item.value.name }))) return;
-  try { await api(`/api/items/${item.value.id}`, { method: 'DELETE' }); router.push('/items'); } catch (e) { error.value = e.message; }
+  try {
+    await api(`/api/items/${item.value.id}`, { method: 'DELETE' });
+    toggleLabelSelection(item.value.uuid, false);
+    if (overlay) closeItemOverlay(router);
+    else router.push('/items');
+  } catch (e) { error.value = e.message; }
 }
 async function showNotice(message) {
   notice.value = message;
@@ -125,26 +139,34 @@ onMounted(load);
     <div class="page-header mb-3">
       <div class="row g-2 align-items-center">
         <div class="col min-w-0">
-          <nav :aria-label="$t('itemDetails.breadcrumb')">
-            <ol class="breadcrumb page-pretitle mb-1">
-              <li class="breadcrumb-item">
-                <RouterLink to="/items">
-                  {{ $t('itemDetails.allItems') }}
-                </RouterLink>
-              </li>
-              <li class="breadcrumb-item min-w-0">
-                <RouterLink
-                  :to="categoryRoute"
-                  class="text-break"
-                >
-                  {{ item.category_name }}
-                </RouterLink>
-              </li>
-            </ol>
-          </nav>
-          <h1 class="page-title text-break">
-            {{ item.name }}
-          </h1>
+          <Teleport
+            :to="overlay?.header.value"
+            :disabled="!overlay"
+          >
+            <nav :aria-label="$t('itemDetails.breadcrumb')">
+              <ol class="breadcrumb page-pretitle mb-1">
+                <li class="breadcrumb-item">
+                  <RouterLink to="/items">
+                    {{ $t('itemDetails.allItems') }}
+                  </RouterLink>
+                </li>
+                <li class="breadcrumb-item min-w-0">
+                  <RouterLink
+                    :to="categoryRoute"
+                    class="text-break"
+                  >
+                    {{ item.category_name }}
+                  </RouterLink>
+                </li>
+              </ol>
+            </nav>
+            <h1
+              :id="overlay?.titleId"
+              class="page-title text-break"
+            >
+              {{ item.name }}
+            </h1>
+          </Teleport>
           <div
             v-if="retired || item.transferred_to"
             class="d-flex flex-wrap gap-2 mt-2"
@@ -625,36 +647,41 @@ onMounted(load);
       </div>
     </div>
 
-    <ItemQrDialog
-      v-if="qrOpen"
-      :item="item"
-      @close="qrOpen = false"
-    />
-    <AuditContentsDialog
-      v-if="auditOpen"
-      :item="item"
-      @close="auditOpen = false"
-    />
-    <ItemLoanDialog
-      v-if="loanOpen"
-      :item="item"
-      :transfer="item.open_transfer"
-      @close="loanOpen = false"
-      @saved="loanSaved"
-    />
-    <RetireItemDialog
-      v-if="retireOpen"
-      :item="item"
-      @close="retireOpen = false"
-      @retired="retiredDone"
-      @move-contents="moveContentsFirst"
-    />
-    <RestoreItemDialog
-      v-if="restoreOpen"
-      :item="item"
-      @close="restoreOpen = false"
-      @restored="restoredDone"
-    />
+    <ItemDialogLayer v-if="qrOpen">
+      <ItemQrDialog
+        :item="item"
+        @close="qrOpen = false"
+      />
+    </ItemDialogLayer>
+    <ItemDialogLayer v-if="auditOpen">
+      <AuditContentsDialog
+        :item="item"
+        @close="auditOpen = false"
+      />
+    </ItemDialogLayer>
+    <ItemDialogLayer v-if="loanOpen">
+      <ItemLoanDialog
+        :item="item"
+        :transfer="item.open_transfer"
+        @close="loanOpen = false"
+        @saved="loanSaved"
+      />
+    </ItemDialogLayer>
+    <ItemDialogLayer v-if="retireOpen">
+      <RetireItemDialog
+        :item="item"
+        @close="retireOpen = false"
+        @retired="retiredDone"
+        @move-contents="moveContentsFirst"
+      />
+    </ItemDialogLayer>
+    <ItemDialogLayer v-if="restoreOpen">
+      <RestoreItemDialog
+        :item="item"
+        @close="restoreOpen = false"
+        @restored="restoredDone"
+      />
+    </ItemDialogLayer>
     <!-- /items/:id/history: the full history dialog over this page, with the item it already loaded. -->
     <RouterView v-slot="{ Component }">
       <component

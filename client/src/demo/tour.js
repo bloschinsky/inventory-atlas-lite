@@ -120,7 +120,11 @@ async function open(router, path) {
   const current = router.currentRoute.value;
   const record = route => route.matched.at(-1)?.path;
   const samePage = record(current) === record(router.resolve(path));
-  if (current.fullPath !== path) await router.push(path);
+  if (current.fullPath !== path) {
+    const { path: address, query } = router.resolve(path);
+    // The tour shows the ordinary pages, never an item over the list it left.
+    await router.push({ path: address, query, state: { itemOverlay: null } });
+  }
   if (samePage) reloadDemoPage();
   await nextTick();
 }

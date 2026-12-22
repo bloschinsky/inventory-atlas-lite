@@ -843,8 +843,14 @@ to inventory**, and, last and set apart in red, **Delete item**. On a phone the 
 **QR Code**, and **More** in one row, and **Transfer** moves into **More**. **Escape** or a click
 outside closes the menu.
 
-1. Open the item from **Items** and press **Edit**.
-2. Change what you need and press **Save item**.
+An item opened from **Items** appears over the list. Close it with **×**, **Escape**, or a click outside
+it, and the list is as you left it: the same search, filters, sort, page, scroll position, and selection,
+with your changes already in it. An item opened from a link, a QR code, or in a new tab has the whole page.
+
+1. Open the item from **Items** and press **Edit**, or press **Edit** in the list.
+2. Change what you need and press **Save item**. The item page shows the saved values. **Cancel** goes back
+   to where you pressed **Edit**. On a phone both buttons stay at the bottom of the screen. Leaving the
+   form with unsaved changes, new photos included, asks before it discards them.
 3. To delete, choose **More** → **Delete item** on the item page and confirm. The item and its photos are removed.
 4. An item that still contains other items cannot be deleted. The message reports how many items are
    inside; move or delete them first.

@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { loadActiveDatabase, renameActiveDatabase, saveContentLanguage } from '../../activeDatabase.js';
 import { formatDateTime } from '../../i18n/index.js';
-import { useUnsavedChanges } from '../../settingsOverlay.js';
+import { useUnsavedChanges } from '../../unsavedChanges.js';
 import LanguageSelect from '../LanguageSelect.vue';
 import { normalizeContentLanguage } from '../../../../shared/languages.js';
 

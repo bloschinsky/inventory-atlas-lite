@@ -2,11 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { api } from '../api.js';
+import { api, onDataChanged } from '../api.js';
 import { capabilities } from '../capabilities.js';
 import { can } from '../auth.js';
 import { PERMISSIONS } from '../../../shared/permissions.js';
 import { CORE_ITEM_COLUMNS, DEFAULT_ITEM_SORT, ITEMS_VIEW_STORAGE_KEY, labelColumns } from '../itemColumns.js';
+import { isListRoute, itemOverlay } from '../itemOverlay.js';
 import { labelSelection, printLabelsRoute, toggleLabelSelection } from '../labelSelection.js';
 import { CONDITION_GRADES_BEST_FIRST } from '../conditionGrades.js';
 import { colorLabelKey } from '../colors.js';
@@ -30,6 +31,8 @@ const categories = ref([]);
 const result = ref({ items: [], pagination: { page: 1, pages: 1, total: 0 } });
 const loading = ref(true);
 const error = ref('');
+// The list itself could not be read; the alert then offers to read it again.
+const loadFailed = ref(false);
 const notice = ref('');
 const batchOpen = ref(false);
 const moveOpen = ref(false);
@@ -69,7 +72,7 @@ const categoryId = computed({
   set: value => setQuery({ categoryId: value || undefined })
 });
 // While the person leaves for another page, its address reaches this page just before it is unmounted.
-const onListRoute = () => route.matched[0]?.path === '/items';
+const onListRoute = () => isListRoute(route);
 // These run at once, so an address change and the first page it leads to are one request.
 watch(categoryId, () => { filters.page = 1; }, { flush: 'sync' });
 watch(() => route.query.lifecycle, () => {
@@ -111,24 +114,70 @@ function listQuery() {
   const [colorField, colorKey] = color ? color.split('|') : ['', ''];
   return { search, categoryId: categoryId.value, condition, colorField, color: colorKey, lifecycle, sort: view.sort, direction: view.direction };
 }
-// Only the newest request is shown; it already carries the typed search, so a pending debounce is dropped.
-async function load() {
+/*
+  Only the newest request is shown; it already carries the typed search, so a pending debounce is
+  dropped. A `quiet` load keeps the shown items, and with them the scroll position, until the answer
+  arrives. A page that no longer exists, because its last items are gone, gives way to the last one.
+*/
+let clamping = false;
+async function load({ quiet = false } = {}) {
   clearTimeout(timer);
+  clearTimeout(refreshTimer);
+  outdated = false;
   const request = ++lastRequest;
-  loading.value = true; error.value = '';
+  if (!quiet) loading.value = true;
+  error.value = ''; loadFailed.value = false;
   const params = new URLSearchParams(Object.entries({
     ...listQuery(), page: filters.page, fields: customFields.value
   }).filter(([, value]) => value !== ''));
   try {
     const body = await api(`/api/items?${params}`);
-    if (request === lastRequest) result.value = body;
+    if (request !== lastRequest) return;
+    if (filters.page > body.pagination.pages) {
+      clamping = quiet;
+      filters.page = body.pagination.pages;
+      return;
+    }
+    await show(body);
   } catch (e) {
-    if (request === lastRequest) error.value = e.message;
+    if (request !== lastRequest) return;
+    error.value = e.message;
+    loadFailed.value = true;
   } finally {
     if (request === lastRequest) loading.value = false;
   }
 }
-watch(() => [categoryId.value, filters.condition, filters.color, filters.lifecycle, filters.page, view.sort, view.direction, customFields.value], () => { if (ready && onListRoute()) load(); });
+watch(() => [categoryId.value, filters.condition, filters.color, filters.lifecycle, filters.page, view.sort, view.direction, customFields.value], () => {
+  const quiet = clamping;
+  clamping = false;
+  if (ready && onListRoute()) load({ quiet });
+});
+// The row that held the focus may be gone from the new results; the focus then stays with the list.
+async function show(body) {
+  const focused = resultsBox.value?.contains(document.activeElement);
+  result.value = body;
+  loading.value = false;
+  await nextTick();
+  if (focused && document.activeElement === document.body) resultsBox.value?.focus({ preventScroll: true });
+}
+
+/*
+  An item opened over the list may change it. The list follows with its own query while it is still
+  covered; the writes of one save are close together and become one request. Closing the item earlier
+  reads the list at once. Leaving for another page reads nothing.
+*/
+const REFRESH_DELAY = 250;
+const resultsBox = ref(null);
+let refreshTimer;
+let outdated = false;
+const refresh = () => load({ quiet: true });
+const stopListening = onDataChanged(() => {
+  if (!itemOverlay.value) return;
+  outdated = true;
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(refresh, REFRESH_DELAY);
+});
+watch(itemOverlay, open => { if (!open && outdated && isListRoute(router.currentRoute.value)) refresh(); });
 // The person's own choice takes over from the view a link asked for.
 function changeLifecycle(value) {
   chosenLifecycle = value;
@@ -192,7 +241,11 @@ function batchCreated({ items, category }) {
   else categoryId.value = category.id;
 }
 // A search still waiting for its debounce is not sent from the next page.
-onBeforeUnmount(() => clearTimeout(timer));
+onBeforeUnmount(() => {
+  stopListening();
+  clearTimeout(timer);
+  clearTimeout(refreshTimer);
+});
 onMounted(async () => {
   try {
     const [categoryList, catalog] = await Promise.all([api('/api/categories'), api('/api/items/columns')]);
@@ -483,6 +536,14 @@ onMounted(async () => {
     role="alert"
   >
     {{ error }}
+    <button
+      v-if="loadFailed"
+      type="button"
+      class="btn btn-sm ms-2"
+      @click="load({ quiet: result.items.length > 0 })"
+    >
+      {{ $t('common.retry') }}
+    </button>
   </div>
   <div
     v-if="notice"
@@ -499,62 +560,71 @@ onMounted(async () => {
     />
   </div>
 
-  <div
-    v-if="loading"
-    class="card"
+  <!-- Takes the focus when the item it belonged to has left the list. -->
+  <section
+    id="items-results"
+    ref="resultsBox"
+    class="app-items-results"
+    tabindex="-1"
+    :aria-label="$t('items.title')"
   >
-    <div class="card-body d-flex align-items-center gap-2 text-secondary">
-      <span
-        class="spinner-border spinner-border-sm"
-        aria-hidden="true"
-      />
-      {{ $t('items.loading') }}
-    </div>
-  </div>
-  <div
-    v-else-if="!result.items.length"
-    class="card"
-  >
-    <div class="empty">
-      <p class="empty-title">
-        {{ filters.lifecycle === 'retired' && !filters.search.trim() && !categoryId && !filters.condition && !filters.color
-          ? $t('lifecycle.filter.noRetired') : filtered ? $t('items.noMatches') : $t('items.emptyTitle') }}
-      </p>
-      <p class="empty-subtitle text-secondary">
-        {{ filtered ? $t('items.noMatchesText') : $t(can(PERMISSIONS.itemsWrite) ? 'items.emptyText' : 'items.emptyTextReadOnly') }}
-      </p>
-      <div
-        v-if="!filtered && can(PERMISSIONS.itemsWrite)"
-        class="empty-action d-flex flex-wrap justify-content-center gap-2"
-      >
-        <RouterLink
-          v-if="capabilities.ai.enabled && can(PERMISSIONS.toolsUse)"
-          to="/items/ai"
-          class="btn btn-outline-primary"
-        >
-          {{ $t('aiAddItem.title') }}
-        </RouterLink>
-        <RouterLink
-          to="/items/new"
-          class="btn btn-primary"
-        >
-          {{ $t('items.addFirst') }}
-        </RouterLink>
+    <div
+      v-if="loading"
+      class="card"
+    >
+      <div class="card-body d-flex align-items-center gap-2 text-secondary">
+        <span
+          class="spinner-border spinner-border-sm"
+          aria-hidden="true"
+        />
+        {{ $t('items.loading') }}
       </div>
     </div>
-  </div>
-  <div
-    v-else
-    data-tour="item-results"
-  >
-    <ItemResults
-      :items="result.items"
-      :columns="visibleColumns"
-      :sort="view.sort"
-      :direction="view.direction"
-      @sort="sortBy"
-    />
-  </div>
+    <div
+      v-else-if="!result.items.length"
+      class="card"
+    >
+      <div class="empty">
+        <p class="empty-title">
+          {{ filters.lifecycle === 'retired' && !filters.search.trim() && !categoryId && !filters.condition && !filters.color
+            ? $t('lifecycle.filter.noRetired') : filtered ? $t('items.noMatches') : $t('items.emptyTitle') }}
+        </p>
+        <p class="empty-subtitle text-secondary">
+          {{ filtered ? $t('items.noMatchesText') : $t(can(PERMISSIONS.itemsWrite) ? 'items.emptyText' : 'items.emptyTextReadOnly') }}
+        </p>
+        <div
+          v-if="!filtered && can(PERMISSIONS.itemsWrite)"
+          class="empty-action d-flex flex-wrap justify-content-center gap-2"
+        >
+          <RouterLink
+            v-if="capabilities.ai.enabled && can(PERMISSIONS.toolsUse)"
+            to="/items/ai"
+            class="btn btn-outline-primary"
+          >
+            {{ $t('aiAddItem.title') }}
+          </RouterLink>
+          <RouterLink
+            to="/items/new"
+            class="btn btn-primary"
+          >
+            {{ $t('items.addFirst') }}
+          </RouterLink>
+        </div>
+      </div>
+    </div>
+    <div
+      v-else
+      data-tour="item-results"
+    >
+      <ItemResults
+        :items="result.items"
+        :columns="visibleColumns"
+        :sort="view.sort"
+        :direction="view.direction"
+        @sort="sortBy"
+      />
+    </div>
+  </section>
 
   <nav
     v-if="result.pagination.pages > 1"

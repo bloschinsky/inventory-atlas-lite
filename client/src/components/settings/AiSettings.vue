@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { api, jsonOptions } from '../../api.js';
 import { setAiCapabilities } from '../../capabilities.js';
 import { formatDateTime, translateError, translateNotice } from '../../i18n/index.js';
-import { useUnsavedChanges } from '../../settingsOverlay.js';
+import { useUnsavedChanges } from '../../unsavedChanges.js';
 import { AI_PROVIDERS, aiProvider, isLocalNetworkHost } from '../../../../shared/aiProviders.js';
 
 const { t } = useI18n();

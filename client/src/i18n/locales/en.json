@@ -399,7 +399,13 @@
     "lastVerified": "Last verified",
     "neverVerified": "Never"
   },
+  "itemOverlay": {
+    "label": "Item",
+    "close": "Close item"
+  },
   "itemForm": {
+    "discardChanges": "Discard the unsaved changes to this item?",
+    "changedWhileSaving": "The item was saved, but you changed the form while it was being saved. Save again to keep those changes.",
     "editTitle": "Edit item",
     "reviewTitle": "Review AI item",
     "reviewNotice": "Review and edit every suggested value before saving.",
