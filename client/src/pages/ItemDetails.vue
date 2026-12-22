@@ -39,6 +39,11 @@ const displayValue = field => field.type === 'boolean' ? t(field.value === '1' ?
 // An item with neither a container nor contents would only produce an empty storage card.
 const hasStorage = computed(() => Boolean(item.value?.parent || item.value?.children.length));
 
+// A retired item is outside the default Active view, so its category opens with active and retired items.
+const categoryRoute = computed(() => ({
+  path: '/items', query: { categoryId: item.value.category_id, ...(retired.value ? { lifecycle: 'all' } : {}) }
+}));
+
 async function load() {
   try {
     [item.value, audits.value] = await Promise.all([api(`/api/items/${route.params.id}`), api(`/api/items/${route.params.id}/audits`)]);
@@ -120,19 +125,23 @@ onMounted(load);
     <div class="page-header mb-3">
       <div class="row g-2 align-items-center">
         <div class="col min-w-0">
-          <ol class="breadcrumb page-pretitle mb-1">
-            <li class="breadcrumb-item">
-              <RouterLink to="/items">
-                {{ $t('itemDetails.allItems') }}
-              </RouterLink>
-            </li>
-            <li
-              class="breadcrumb-item active"
-              aria-current="page"
-            >
-              {{ item.category_name }}
-            </li>
-          </ol>
+          <nav :aria-label="$t('itemDetails.breadcrumb')">
+            <ol class="breadcrumb page-pretitle mb-1">
+              <li class="breadcrumb-item">
+                <RouterLink to="/items">
+                  {{ $t('itemDetails.allItems') }}
+                </RouterLink>
+              </li>
+              <li class="breadcrumb-item min-w-0">
+                <RouterLink
+                  :to="categoryRoute"
+                  class="text-break"
+                >
+                  {{ item.category_name }}
+                </RouterLink>
+              </li>
+            </ol>
+          </nav>
           <h1 class="page-title text-break">
             {{ item.name }}
           </h1>

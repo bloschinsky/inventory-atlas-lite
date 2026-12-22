@@ -1000,6 +1000,11 @@ enables the live camera.
    after the field (or **Color** when there are several color fields, each in its own group): **All
    colors**, one of the twelve colors, **Custom** (every custom shade, whatever its HEX code), or
    **Not set** (items of the categories with that field that have no color).
+   The chosen category is part of the page address, so a reload, a bookmark, or Back keeps it; an
+   address with a category that no longer exists shows all categories.
+   From an item page, the links above its name lead here: **All items** opens the general list, and the
+   category name opens the items of that category. The category of a retired item opens with **All**,
+   so the retired item is in the list too; your own **Inventory** choice is not changed.
 4. Choose what the list shows with **Columns**: tick or untick Photo, Category, Condition, Condition
    Notes, New, Location, Specific location,
    **Stored inside**, Purchase Date, Purchase Price, Serial Number, Transferred To, Created, Updated,

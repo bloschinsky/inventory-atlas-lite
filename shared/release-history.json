@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.84.1",
+    "date": "2026-12-22",
+    "changes": [
+      "The links above an item's name now both work: All items opens the general list, and the category name opens the items of that category. For a retired item the list also includes retired items.",
+      "The category chosen on the Items page is now part of its address, so reloading, bookmarking, and the browser's Back and Forward buttons keep it."
+    ]
+  },
+  {
     "version": "0.84.0",
     "date": "2026-12-19",
     "changes": [

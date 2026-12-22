@@ -41,21 +41,43 @@ const noticeBox = ref(null);
 /*
   The lifecycle view (Active, All, or Retired) is kept for the browser session, so it survives normal
   navigation while every new session starts with the active inventory. A link may ask for a view
-  through ?lifecycle=, as the Dashboard's retired count does.
+  through ?lifecycle=, as the Dashboard's retired count does; it never replaces the kept choice.
 */
 const LIFECYCLE_STORAGE_KEY = 'inventory-atlas.items.lifecycle';
 const storedLifecycle = () => {
   try { return sessionStorage.getItem(LIFECYCLE_STORAGE_KEY); } catch { return null; }
 };
-const initialLifecycle = [route.query.lifecycle, storedLifecycle()].find(value => LIFECYCLE_FILTERS.includes(value)) ?? 'active';
+let chosenLifecycle = storedLifecycle();
+const requestedLifecycle = () => [route.query.lifecycle, chosenLifecycle].find(value => LIFECYCLE_FILTERS.includes(value)) ?? 'active';
 /*
   `condition` is a grade key, "unset" for items without a grade, or empty for every item. `color` is
   "<Color column key>|<group key or unset>", or empty for every item; the server filters by the group
   key, so Custom matches every custom shade.
 */
-const filters = reactive({ search: '', categoryId: '', condition: '', color: '', lifecycle: initialLifecycle, page: 1 });
+const filters = reactive({ search: '', condition: '', color: '', lifecycle: requestedLifecycle(), page: 1 });
 let timer;
 let ready = false;
+let lastRequest = 0;
+
+const setQuery = values => router.replace({ query: { ...route.query, ...values } });
+/*
+  The category filter lives in the address (?categoryId=), so links, reloads, and Back/Forward always
+  agree with the picker. An ID that is not a known category, or not known yet, means every category.
+*/
+const categoryId = computed({
+  get: () => categories.value.find(category => String(category.id) === route.query.categoryId)?.id ?? '',
+  set: value => setQuery({ categoryId: value || undefined })
+});
+// While the person leaves for another page, its address reaches this page just before it is unmounted.
+const onListRoute = () => route.matched[0]?.path === '/items';
+// These run at once, so an address change and the first page it leads to are one request.
+watch(categoryId, () => { filters.page = 1; }, { flush: 'sync' });
+watch(() => route.query.lifecycle, () => {
+  const requested = requestedLifecycle();
+  if (!onListRoute() || requested === filters.lifecycle) return;
+  filters.lifecycle = requested;
+  filters.page = 1;
+}, { flush: 'sync' });
 
 // The core columns are known at once; the merged custom field columns arrive from the server.
 const columns = ref(CORE_ITEM_COLUMNS.map(column => ({ ...column, core: true })));
@@ -79,27 +101,40 @@ const colorFilterGroups = computed(() => colorColumns.value.map(column => ({
   }))
 })));
 
-const filtered = computed(() => Boolean(filters.search.trim() || filters.categoryId || filters.condition || filters.color
+const filtered = computed(() => Boolean(filters.search.trim() || categoryId.value || filters.condition || filters.color
   || filters.lifecycle !== 'active'));
 const countLabel = computed(() => t('items.count', result.value.pagination.total));
 
 // The inventory query of the list: its search, filters, lifecycle view, and sort, without the page.
 function listQuery() {
-  const { search, categoryId, condition, color, lifecycle } = filters;
+  const { search, condition, color, lifecycle } = filters;
   const [colorField, colorKey] = color ? color.split('|') : ['', ''];
-  return { search, categoryId, condition, colorField, color: colorKey, lifecycle, sort: view.sort, direction: view.direction };
+  return { search, categoryId: categoryId.value, condition, colorField, color: colorKey, lifecycle, sort: view.sort, direction: view.direction };
 }
+// Only the newest request is shown; it already carries the typed search, so a pending debounce is dropped.
 async function load() {
+  clearTimeout(timer);
+  const request = ++lastRequest;
   loading.value = true; error.value = '';
   const params = new URLSearchParams(Object.entries({
     ...listQuery(), page: filters.page, fields: customFields.value
   }).filter(([, value]) => value !== ''));
-  try { result.value = await api(`/api/items?${params}`); } catch (e) { error.value = e.message; } finally { loading.value = false; }
+  try {
+    const body = await api(`/api/items?${params}`);
+    if (request === lastRequest) result.value = body;
+  } catch (e) {
+    if (request === lastRequest) error.value = e.message;
+  } finally {
+    if (request === lastRequest) loading.value = false;
+  }
 }
-watch(() => [filters.categoryId, filters.condition, filters.color, filters.lifecycle, filters.page, view.sort, view.direction, customFields.value], () => { if (ready) load(); });
+watch(() => [categoryId.value, filters.condition, filters.color, filters.lifecycle, filters.page, view.sort, view.direction, customFields.value], () => { if (ready && onListRoute()) load(); });
+// The person's own choice takes over from the view a link asked for.
 function changeLifecycle(value) {
+  chosenLifecycle = value;
   filters.lifecycle = value;
   filters.page = 1;
+  if (route.query.lifecycle !== undefined) setQuery({ lifecycle: undefined });
   try { sessionStorage.setItem(LIFECYCLE_STORAGE_KEY, value); } catch { /* the view simply starts as Active next time */ }
 }
 watch(() => filters.search, () => { clearTimeout(timer); filters.page = 1; timer = setTimeout(load, 250); });
@@ -153,8 +188,8 @@ function batchCreated({ items, category }) {
   notice.value = t('items.batchCreated', { n: items.length, category: category.name }, items.length);
   filters.search = '';
   filters.page = 1;
-  if (filters.categoryId === category.id) load();
-  else filters.categoryId = category.id;
+  if (categoryId.value === category.id) load();
+  else categoryId.value = category.id;
 }
 onMounted(async () => {
   try {
@@ -221,9 +256,8 @@ onMounted(async () => {
         >{{ $t('items.fields.category') }}</label>
         <select
           id="items-category"
-          v-model="filters.categoryId"
+          v-model="categoryId"
           class="form-select"
-          @change="changed"
         >
           <option value="">
             {{ $t('common.allCategories') }}
@@ -481,7 +515,7 @@ onMounted(async () => {
   >
     <div class="empty">
       <p class="empty-title">
-        {{ filters.lifecycle === 'retired' && !filters.search.trim() && !filters.categoryId && !filters.condition && !filters.color
+        {{ filters.lifecycle === 'retired' && !filters.search.trim() && !categoryId && !filters.condition && !filters.color
           ? $t('lifecycle.filter.noRetired') : filtered ? $t('items.noMatches') : $t('items.emptyTitle') }}
       </p>
       <p class="empty-subtitle text-secondary">
@@ -572,7 +606,7 @@ onMounted(async () => {
   <BatchAddItemsDialog
     v-if="batchOpen"
     :categories="categories"
-    :initial-category-id="filters.categoryId"
+    :initial-category-id="categoryId"
     @close="closeBatch"
     @created="batchCreated"
   />
