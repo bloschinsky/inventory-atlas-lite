@@ -81,8 +81,8 @@ presentation layer over the existing API, and no CDN or other runtime internet d
   the viewport, labels wrap instead of being cut, and coarse pointers get taller entries. The header
   actions wrap as whole buttons on phones.
 - One card groups the labelled **Search** and **Category** controls and the **Columns** picker;
-  below `lg` it also holds the compact **Sort** control. Search keeps its 250 ms debounce, and
-  changing a filter or the sort resets to the first page. Column choice and sorting are described in
+  below `lg` it also holds the compact **Sort** control. Search keeps its 250 ms debounce,
+  which leaving the page cancels, and changing a filter or the sort resets to the first page. Column choice and sorting are described in
   [`item-list-columns-and-sorting.md`](item-list-columns-and-sorting.md).
 - The category filter lives in the address as `/items?categoryId=<id>` (the stable ID, as in the API),
   so direct links, reloads, and Back/Forward between list addresses agree with the picker and the
