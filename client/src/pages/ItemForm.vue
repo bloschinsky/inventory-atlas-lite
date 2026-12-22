@@ -113,10 +113,13 @@ async function movePhoto(index, target) {
   const control = document.getElementById(`${photo.key}-${target < index ? 'left' : 'right'}`);
   (control && !control.disabled ? control : document.getElementById(`${photo.key}-delete`))?.focus();
 }
+// Saved photos whose deletion is still running; the form stays open and unsaved until they are gone.
+const removing = ref(0);
 async function removePhoto(photo) {
   if (photo.id) {
     if (!confirm(t('photos.confirmDelete'))) return;
-    try { await api(`/api/photos/${photo.id}`, { method: 'DELETE' }); } catch (e) { error.value = e.message; return; }
+    removing.value++;
+    try { await api(`/api/photos/${photo.id}`, { method: 'DELETE' }); } catch (e) { error.value = e.message; return; } finally { removing.value--; }
     savedOrder.value = savedOrder.value.filter(id => id !== photo.id);
   }
   releasePreview(photo);
@@ -250,7 +253,7 @@ async function savePhotos(id) {
   photos.
 */
 async function save() {
-  if (saving.value) return;
+  if (saving.value || removing.value) return;
   saving.value = true; error.value = '';
   const sent = formState();
   let item = null;
@@ -291,8 +294,11 @@ function cancel() {
 /*
   Unsaved edits of an existing item: its values, category, container, and placement choice against
   `cleanState`, the form as loaded or last saved, and new or reordered photos. A saved photo is
-  deleted at once, so its removal is never pending. While a save runs, nothing closes the form.
+  deleted at once, so its removal is never discarded. While a save or that deletion runs, nothing closes
+  the form. Edit as JSON over the form holds work of its own until it is applied; its Close asks by the
+  same rule.
 */
+const jsonDialog = ref(null);
 const errorBox = ref(null); const cleanState = ref(null);
 let leaving = false;
 const formState = () => JSON.stringify([form.parent_item_id, form.category_id, placement.value, itemEditValues(form, fields.value)]);
@@ -301,7 +307,7 @@ const dirty = () => cleanState.value !== null && (formState() !== cleanState.val
 useUnsavedChanges(to => {
   // Settings opens over the form and comes back to it.
   if (!editing.value || leaving || (to && (isSettingsRoute(to) || to.path === route.path))) return false;
-  return saving.value ? 'busy' : dirty();
+  return saving.value || removing.value ? 'busy' : dirty() || Boolean(jsonDialog.value?.hasUnsavedWork());
 }, { message: 'itemForm.discardChanges', unload: true });
 useKeyboardInset();
 // The saved item is now the form's baseline, and its revision the one a conditional save expects.
@@ -716,7 +722,7 @@ onMounted(async () => {
           <button
             type="button"
             class="btn btn-outline-secondary"
-            :disabled="editing && saving"
+            :disabled="editing && (saving || removing > 0)"
             @click="cancel"
           >
             {{ $t('common.cancel') }}
@@ -724,7 +730,7 @@ onMounted(async () => {
             class="btn btn-primary"
             data-tour="item-save"
             :form="formId"
-            :disabled="saving || !categories.length"
+            :disabled="saving || removing > 0 || !categories.length"
           >
             {{ saving ? $t('common.saving') : $t('itemForm.save') }}
           </button>
@@ -745,6 +751,7 @@ onMounted(async () => {
     </ItemDialogLayer>
     <ItemDialogLayer v-if="jsonOpen">
       <ItemEditJsonDialog
+        ref="jsonDialog"
         :form="form"
         :fields="fields"
         :identity="editIdentity"

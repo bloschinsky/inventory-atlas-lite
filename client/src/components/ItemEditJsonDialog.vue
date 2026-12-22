@@ -176,10 +176,12 @@ function apply() {
   emit('apply', chosen.value.map(row => ({ key: row.key, value: row.proposed })));
 }
 
+// The revised text is the user's work until it is applied: neither closing nor leaving the form's page
+// (which asks the form, and the form this dialog) drops it silently.
+const hasUnsavedWork = () => dirty.value || (step.value === 'review' && reviewEdited());
+defineExpose({ hasUnsavedWork });
 function close() {
-  // The revised text is the user's work until it is applied: closing never drops it silently.
-  const unsaved = dirty.value || (step.value === 'review' && reviewEdited());
-  if (unsaved && !confirm(t('editJson.confirmDiscard'))) return;
+  if (hasUnsavedWork() && !confirm(t('editJson.confirmDiscard'))) return;
   emit('close');
 }
 

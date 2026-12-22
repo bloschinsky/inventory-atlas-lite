@@ -164,7 +164,9 @@ async function show(body) {
 /*
   An item opened over the list may change it. The list follows with its own query while it is still
   covered; the writes of one save are close together and become one request. Closing the item earlier
-  reads the list at once. Leaving for another page reads nothing.
+  reads the list at once, and a write still running then is followed when it finishes. The list's own
+  dialogs load it themselves after their write, which replaces this request. Leaving for another page
+  reads nothing.
 */
 const REFRESH_DELAY = 250;
 const resultsBox = ref(null);
@@ -172,7 +174,7 @@ let refreshTimer;
 let outdated = false;
 const refresh = () => load({ quiet: true });
 const stopListening = onDataChanged(() => {
-  if (!itemOverlay.value) return;
+  if (!ready) return;
   outdated = true;
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(refresh, REFRESH_DELAY);

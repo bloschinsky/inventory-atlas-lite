@@ -29,7 +29,8 @@ to exactly the same list: search, filters, sort, columns, page, scroll position,
 
 A successful change (edit, photo, placement, transfer, retire, restore, delete) reloads the covered list
 with its own query after 250 ms, so the writes of one save are one request; closing earlier reloads it at
-once. The shown items stay until the answer arrives, so the scroll position is kept. An item that no
+once, and a change still running then reloads it when it finishes. Deleting an item closes only that item:
+if another one was opened before the answer, it stays open. The shown items stay until the answer arrives, so the scroll position is kept. An item that no
 longer matches disappears, a page that no longer exists gives way to the last one, and a deleted item
 leaves the selection. A failed reload keeps the items and shows the error with **Retry**.
 
@@ -39,7 +40,9 @@ The edit form of an existing item, in the dialog and on its own page, asks befor
 discarded by Close, Escape, Cancel, Back, Forward, another page, Sign out, or a reload. Changed are the
 values (also those applied from JSON, a URL, or a translation), category, container, placement choice, and
 new or reordered photos; a saved photo is deleted at once and is never pending. Restoring a value leaves
-nothing to discard. While a save runs the form cannot be left. A failed photo save keeps the form open
+nothing to discard. Text or review values changed in **Edit as JSON** and not yet applied count too, by
+the rule of that dialog's own Close. While a save or the deletion of a saved photo runs the form cannot
+be left. A failed photo save keeps the form open
 with its photos, as before, and so do changes made while the save was running. An ended session leads to
 sign-in without a question, because nothing could be saved any more.
 

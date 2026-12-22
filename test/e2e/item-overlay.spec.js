@@ -287,6 +287,214 @@ test('a list that cannot be refreshed says so, keeps its items, and reads them a
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
+// Holds the first request with this method and path until the returned function lets it go.
+async function hold(page, method, path) {
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  let started;
+  const sent = new Promise(resolve => { started = resolve; });
+  await page.route(url => url.pathname === path, async route => {
+    if (route.request().method() !== method) return route.fallback();
+    started();
+    await held;
+    return route.continue();
+  });
+  return { sent, release };
+}
+
+for (const leave of ['Close', 'Back']) {
+  test(`a deletion that finishes after ${leave} updates the list and leaves the item opened meanwhile alone`, async ({ page, request }) => {
+    const { category, items: [first, second, third] } = await setup(request);
+    await openList(page, category, 3);
+    for (const item of [first, second]) await row(page, item).getByRole('checkbox').check();
+    page.on('dialog', dialog => dialog.accept());
+    const leaveItem = () => (leave === 'Close' ? close(page) : page.goBack());
+
+    // Left for the list only.
+    const deletion = await hold(page, 'DELETE', `/api/items/${third.id}`);
+    await row(page, third).getByRole('link', { name: third.name, exact: true }).click();
+    await (await openItemActions(page)).getByRole('button', { name: 'Delete item' }).click();
+    await deletion.sent;
+    await leaveItem();
+    await expect(overlay(page)).toHaveCount(0);
+    await expect(rows(page)).toHaveCount(3);
+    deletion.release();
+    await expect(rows(page)).toHaveCount(2);
+    await expect(page.getByText('2 selected')).toBeVisible();
+
+    // Left for another item.
+    const next = await hold(page, 'DELETE', `/api/items/${first.id}`);
+    await row(page, first).getByRole('link', { name: first.name, exact: true }).click();
+    await (await openItemActions(page)).getByRole('button', { name: 'Delete item' }).click();
+    await next.sent;
+    await leaveItem();
+    await row(page, second).getByRole('link', { name: second.name, exact: true }).click();
+    await expect(heading(page, second)).toBeVisible();
+    const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/items');
+    next.release();
+    await refreshed;
+    await expect(heading(page, second)).toBeVisible();
+    await close(page);
+    await expect(rows(page)).toHaveCount(1);
+    await expect(row(page, second).getByRole('checkbox')).toBeChecked();
+    await expect(page.getByText('1 selected')).toBeVisible();
+  });
+}
+
+test('a deletion answered over a related item removes the right selection and keeps that item open', async ({ page, request }) => {
+  const { category, items: [box] } = await setup(request);
+  const child = await createItem(request, { name: unique('Inner lens'), category_id: category.id, parent_item_id: box.id });
+  await openList(page, category, 4);
+  for (const item of [box, child]) await page.getByRole('checkbox', { name: `Select ${item.name}` }).filter({ visible: true }).check();
+  page.on('dialog', dialog => dialog.accept());
+  const deletion = await hold(page, 'DELETE', `/api/items/${child.id}`);
+  await page.getByRole('link', { name: child.name, exact: true }).filter({ visible: true }).click();
+  await (await openItemActions(page)).getByRole('button', { name: 'Delete item' }).click();
+  await deletion.sent;
+  // The same details page now shows the container.
+  await overlay(page).getByRole('link', { name: box.name }).first().click();
+  await expect(heading(page, box)).toBeVisible();
+  const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/items');
+  deletion.release();
+  await refreshed;
+  await expect(heading(page, box)).toBeVisible();
+  await close(page);
+  await expect(rows(page)).toHaveCount(3);
+  await expect(page.getByRole('checkbox', { name: `Select ${box.name}` }).filter({ visible: true })).toBeChecked();
+  await expect(page.getByText('1 selected')).toBeVisible();
+});
+
+test('a photo deletion and a transfer that finish after closing still reach the list', async ({ page, request }) => {
+  const { category, items: [item] } = await setup(request);
+  const upload = await request.post(`/api/items/${item.id}/photos`, { multipart: { photos: { name: 'cover.png', mimeType: 'image/png', buffer: PNG } } });
+  const [photo] = await upload.json();
+  await openList(page, category, 3);
+  page.on('dialog', dialog => dialog.accept());
+  const thumbnail = row(page, item).locator('.item-thumb img');
+  await expect(thumbnail).toHaveCount(1);
+  const deletion = await hold(page, 'DELETE', `/api/photos/${photo.id}`);
+  await row(page, item).getByRole('link', { name: item.name, exact: true }).click();
+  await overlay(page).getByRole('button', { name: 'Delete photo' }).click();
+  await deletion.sent;
+  await close(page);
+  await expect(overlay(page)).toHaveCount(0);
+  deletion.release();
+  await expect(thumbnail).toHaveCount(0);
+
+  const transfer = await hold(page, 'POST', `/api/items/${item.id}/transfers`);
+  await row(page, item).getByRole('link', { name: item.name, exact: true }).click();
+  await overlay(page).getByRole('button', { name: 'Transfer' }).click();
+  await page.locator('#loan-recipient').fill('Borrower');
+  await page.locator('#loan-note').click();
+  await page.getByRole('dialog', { name: /Transfer/ }).locator('button[type=submit]').click();
+  await transfer.sent;
+  await page.goBack();
+  await expect(overlay(page)).toHaveCount(0);
+  transfer.release();
+  await expect(row(page, item)).toContainText('Transferred to: Borrower');
+});
+
+test('the form waits for the deletion of a saved photo', async ({ page, request }) => {
+  const { category, items: [item] } = await setup(request);
+  const upload = await request.post(`/api/items/${item.id}/photos`, { multipart: { photos: { name: 'cover.png', mimeType: 'image/png', buffer: PNG } } });
+  const [photo] = await upload.json();
+  await openList(page, category, 3);
+  page.on('dialog', dialog => dialog.accept());
+  const deletion = await hold(page, 'DELETE', `/api/photos/${photo.id}`);
+  await row(page, item).getByRole('link', { name: `Edit ${item.name}` }).click();
+  await overlay(page).getByRole('button', { name: /^Delete .*cover\.png/ }).click();
+  await deletion.sent;
+  await close(page);
+  await expect(editHeading(page)).toBeVisible();
+  await expect(save(overlay(page))).toBeDisabled();
+  deletion.release();
+  await expect(save(overlay(page))).toBeEnabled();
+  await close(page);
+  await expect(overlay(page)).toHaveCount(0);
+  await expect(row(page, item).locator('.item-thumb img')).toHaveCount(0);
+});
+
+test('Back and reload ask before unapplied JSON work is lost, by the rule of its own Close', async ({ page, request }) => {
+  const { category, items: [item] } = await setup(request);
+  const answers = [];
+  const asked = [];
+  page.on('dialog', dialog => {
+    asked.push(dialog.type());
+    return answers.shift() ? dialog.accept() : dialog.dismiss();
+  });
+  await openList(page, category, 3);
+  const json = page.getByRole('dialog', { name: 'Edit item as JSON' });
+  const text = json.getByLabel('Item JSON');
+  const open = async () => {
+    await row(page, item).getByRole('link', { name: item.name, exact: true }).click();
+    await (await openItemActions(page)).getByRole('link', { name: 'Edit as JSON' }).click();
+    await expect(text).not.toHaveValue('');
+  };
+  const back = () => page.evaluate(() => history.back());
+  const revise = async description => {
+    const document = JSON.parse(await text.inputValue());
+    document.item = { description };
+    await text.fill(JSON.stringify(document));
+  };
+
+  // Untouched text has nothing to lose.
+  await open();
+  await back();
+  await expect(overlay(page)).toHaveCount(0);
+  expect(asked).toEqual([]);
+
+  // Changed text: Escape, Back, and a reload ask; a refusal keeps it.
+  await open();
+  await revise('From JSON');
+  const revised = await text.inputValue();
+  await text.press('Escape');
+  await expect.poll(() => asked).toEqual(['confirm']);
+  await back();
+  await expect.poll(() => asked).toEqual(['confirm', 'confirm']);
+  await page.evaluate(() => { window.location.reload(); }).catch(() => {});
+  await expect.poll(() => asked).toEqual(['confirm', 'confirm', 'beforeunload']);
+  await expect(text).toHaveValue(revised);
+  await expect(page).toHaveURL(new RegExp(`/items/${item.id}/edit`));
+
+  // An edited proposal is work too, and an accepted question is asked once.
+  await json.getByRole('button', { name: 'Preview changes' }).click();
+  const proposal = json.locator('#item-edit-description');
+  await proposal.fill('Edited in the review');
+  await back();
+  await expect.poll(() => asked.length).toBe(4);
+  await expect(proposal).toHaveValue('Edited in the review');
+  answers.push(true);
+  await back();
+  await expect(overlay(page)).toHaveCount(0);
+  await expect(json).toHaveCount(0);
+  expect(asked).toHaveLength(5);
+
+  // Discarded in the dialog: the form below is clean and leaves silently.
+  await open();
+  await revise('Discarded');
+  answers.push(true);
+  await text.press('Escape');
+  await expect(json).toHaveCount(0);
+  await expect(editHeading(page)).toBeVisible();
+  await close(page);
+  await expect(overlay(page)).toHaveCount(0);
+  expect(asked).toHaveLength(6);
+
+  // Applied: the form holds the change, asks once, and is silent after Save.
+  await open();
+  await revise('Applied');
+  await json.getByRole('button', { name: 'Preview changes' }).click();
+  await json.getByRole('button', { name: /^Apply/ }).click();
+  await expect(json).toHaveCount(0);
+  await back();
+  await expect.poll(() => asked.length).toBe(7);
+  await save(overlay(page)).click();
+  await expect(detail(overlay(page), 'Description')).toHaveText('Applied');
+  await close(page);
+  await expect(overlay(page)).toHaveCount(0);
+  expect(asked).toHaveLength(7);
+});
+
 test('direct, reloaded, and new-tab addresses are standalone pages with working breadcrumbs', async ({ page, request, context }) => {
   const { category, items: [item] } = await setup(request);
   for (const id of [item.id, item.uuid]) {

@@ -26,6 +26,8 @@ export const itemOverlayKey = Symbol('itemOverlay');
 export const isListRoute = route => route.matched[0]?.path === '/items';
 export const isEditRoute = route => route.matched[0]?.path === '/items/:id/edit';
 const isItemRoute = route => route.matched[0]?.path === '/items/:id' || isEditRoute(route);
+// Whether an address shows this item, by its number or its UUID.
+export const showsItem = (route, { id, uuid }) => isItemRoute(route) && [String(id), uuid].includes(route.params.id);
 
 // `routes` are the list's own addresses by history position; `opener` is the link that opened the item.
 let session = null;

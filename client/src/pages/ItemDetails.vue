@@ -7,7 +7,7 @@ import { can } from '../auth.js';
 import { PERMISSIONS } from '../../../shared/permissions.js';
 import { formatDate, formatDateTime, formatMoney } from '../i18n/index.js';
 import { placementText } from '../itemColumns.js';
-import { closeItemOverlay, itemOverlayKey } from '../itemOverlay.js';
+import { closeItemOverlay, itemOverlay, itemOverlayKey, showsItem } from '../itemOverlay.js';
 import { toggleLabelSelection } from '../labelSelection.js';
 import AuditContentsDialog from '../components/AuditContentsDialog.vue';
 import ItemActionBar from '../components/ItemActionBar.vue';
@@ -64,14 +64,21 @@ async function loanSaved() {
   await load();
   history.value?.reload();
 }
+// The person may leave or open another item before the answer, so only the deleted item is ever closed.
+const deleting = new Set();
 async function remove() {
-  if (!confirm(t('itemDetails.confirmDelete', { name: item.value.name }))) return;
+  const { id, uuid, name } = item.value;
+  if (deleting.has(id) || !confirm(t('itemDetails.confirmDelete', { name }))) return;
+  deleting.add(id);
   try {
-    await api(`/api/items/${item.value.id}`, { method: 'DELETE' });
-    toggleLabelSelection(item.value.uuid, false);
-    if (overlay) closeItemOverlay(router);
+    await api(`/api/items/${id}`, { method: 'DELETE' });
+    toggleLabelSelection(uuid, false);
+    if (!showsItem(router.currentRoute.value, { id, uuid })) return;
+    if (itemOverlay.value) closeItemOverlay(router);
     else router.push('/items');
-  } catch (e) { error.value = e.message; }
+  } catch (e) {
+    if (item.value.id === id) error.value = e.message;
+  } finally { deleting.delete(id); }
 }
 async function showNotice(message) {
   notice.value = message;
@@ -97,7 +104,11 @@ async function moveContentsFirst() {
 }
 async function removePhoto(id) {
   if (!confirm(t('photos.confirmDelete'))) return;
-  try { await api(`/api/photos/${id}`, { method: 'DELETE' }); await load(); } catch (e) { error.value = e.message; }
+  const shown = item.value.id;
+  try {
+    await api(`/api/photos/${id}`, { method: 'DELETE' });
+    if (item.value.id === shown) await load();
+  } catch (e) { if (item.value.id === shown) error.value = e.message; }
 }
 // The same component serves every /items/:id, so parent and contents links must reload it.
 watch(() => route.params.id, () => {
