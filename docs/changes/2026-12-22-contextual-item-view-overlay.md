@@ -21,24 +21,32 @@
 - **Phones.** Save item and Cancel stay at the bottom of the edit form, above the on-screen keyboard. The
   title of the standalone edit page no longer shares its row with the actions, which broke long
   Ukrainian titles into single letters.
+- **Review follow-up.** A deletion, photo deletion, or transfer that finishes after its item was closed still
+  updates the list and never closes or deselects another item. The form waits for a running photo
+  deletion. Unapplied work in Edit as JSON is asked about on Back and reload, not only on its Close.
 - No API, database, or route change. Details: [Contextual item view](../features/contextual-item-view.md).
 
 ## Verification
 
-Windows 10, Node.js 24. The browser suite ran in parts, each in its own copy of the working tree with its
-own database and ports (`APP_VERSION` set), while the change was being finished; it was not repeated as
-one run on the final commit.
+Windows 10, Node.js 24, on commit `a9c2c2c` (the final code; only this record changed after it) in clean
+checkouts with LF line endings. The browser suite ran complete, as two parallel halves and the tour, each
+with its own database and ports.
 
 - `npm run lint` and `npm run build`: clean.
-- `npm test`: 590 tests, 586 passed, 3 failed, 1 skipped. Two are the guide tests that fail in a CRLF working
-  copy; `test/landing.test.js` passes 20 of 20 with LF guides. The third, in `auth.test.js`, could not
-  delete a temporary file (`EBUSY`) on the busy machine; the file passes 7 of 7 on its own.
-- Playwright: every spec ran at least once, `tour` 16 of 16. New: `test/e2e/item-overlay.spec.js`.
-  `items.spec.js` and `print-labels.spec.js` were adapted to an item that opens over the list. The last
-  run after these edits (`item-overlay`, `items`, `print-labels`, `demo`) passed 46 of 46. Single timeouts
-  in `auth.spec.js` and `location-autocomplete.spec.js` on the loaded machine passed when repeated.
-- One known unstable test still fails: `condition-grading.spec.js`, *the info button beside Condition…*, line
-  81, where the expanded sidebar covers the button. Side by side it failed 4 of 6 times on `master` and
-  3 of 6 on this branch. It was left unchanged.
+- `npm test`: 590 tests, 588 passed, 2 skipped, none failed.
+- Playwright `app`: 431 tests, 430 passed, 1 failed. Playwright `tour`: 16 tests, 15 passed, 1 failed.
+- The `tour` failure, *the self-hosted application never shows the public tour*, waited five seconds in vain for
+  the Dashboard while other browser runs loaded the machine. Repeated, it passed 5 of 5.
+- The `app` failure is *Batch Add from JSON suggests locations…* in `location-autocomplete.spec.js`. The Batch
+  Add dialog and its suggestion list are not changed here. The test is unstable in two places:
+  - Line 185, the more frequent one, is a race in the test: once the answer without suggestions is there,
+    its Escape closes the whole dialog. Unmodified, it failed there 2 of 5 and 2 of 6 times on this branch
+    and 0 of 5 and 1 of 6 on `master`; with a one second pause before Escape, 3 of 3 on `master`.
+  - Line 170, where the list is replaced during the click, is where the full run and one later run of the
+    file stopped, both on this branch. It was not reproduced on `master`, so its cause is not proven.
+- `condition-grading.spec.js`, *the info button beside Condition…*, passed in this run but is unstable: side by
+  side it failed 4 of 6 times on `master` and 3 of 6 on this branch.
+- New regressions hold the server's answer and then close, go back, or open another item; others cover the
+  JSON dialog with changed text, changed review values, a refused and an accepted question, and Apply.
 - Screenshots of the details and the form were checked on a desktop and on a dark 360 px phone. A real
   phone keyboard was not available; the test simulates it through `visualViewport`.
