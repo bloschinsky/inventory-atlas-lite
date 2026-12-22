@@ -35,7 +35,7 @@ See [Item quantity](../features/item-quantity.md).
 
 ## Verification
 
-- New: `test/item-quantity.test.js` (12 tests), `test/e2e/item-quantity.spec.js` (7 tests), one AI draft test, and
+- New: `test/item-quantity.test.js` (12 tests), `test/e2e/item-quantity.spec.js` (8 tests), one AI draft test, and
   one MCP mapping test. Tests that name the schema version expect 16; tests that list every item
   property, the parent of a bulk move, or the first rows of the Details card include the quantity.
 - `npm run lint` and `npm run build`: clean. `npm run mcp:test`: 86 passed.
@@ -46,3 +46,12 @@ See [Item quantity](../features/item-quantity.md).
   card). Both were fixed in `ItemDetails.vue`; the 298 tests of every spec that opens Item details then
   passed, those two included. `tour`: 16 passed.
 - The landing screenshots were captured again from the demo and checked visually.
+
+After the review fixes (the AI quantity suggestion and the migration fixture with a real event), everything
+ran again on commit `c2678c8` in a clean clone with LF line endings, on Windows:
+
+- `npm test`: 611 passed, 0 failed. `npm run mcp:test`: 86 passed. Lint and build: clean.
+- Playwright `app`, in two parts running side by side: 443 passed, 4 failed (one test each in
+  `bulk-replace`, `photos`, `settings-navigation`, and `translate-field`). Run without the parallel load,
+  each of the four passed three times in a row, and their four files passed completely (34 tests).
+  `tour`: 16 passed.
