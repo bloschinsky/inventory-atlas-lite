@@ -382,6 +382,7 @@
   },
   "itemDetails": {
     "loading": "Loading item…",
+    "breadcrumb": "Breadcrumb",
     "allItems": "All items",
     "details": "Details",
     "inventory": "Inventory",

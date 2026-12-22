@@ -84,6 +84,11 @@ presentation layer over the existing API, and no CDN or other runtime internet d
   below `lg` it also holds the compact **Sort** control. Search keeps its 250 ms debounce, and
   changing a filter or the sort resets to the first page. Column choice and sorting are described in
   [`item-list-columns-and-sorting.md`](item-list-columns-and-sorting.md).
+- The category filter lives in the address as `/items?categoryId=<id>` (the stable ID, as in the API),
+  so direct links, reloads, and Back/Forward between list addresses agree with the picker and the
+  results. Choosing or clearing a category replaces the current history entry. An ID that is missing,
+  malformed, or not an existing category means all categories; the address is not redirected. The
+  other filters are not part of the address. Only the newest list request is ever shown.
 - From `lg` upwards the results are a Tabler `card-table` with the selection checkbox, the chosen
   columns, and Actions; sortable headers use Tabler's `table-sort` button. A long value is truncated
   with its full text in the `title` attribute, and the container is a link to its own page. The table
@@ -108,8 +113,9 @@ in [`dashboard.md`](dashboard.md).
 
 ### Item details
 
-- The page starts with a Tabler breadcrumb (**All items** / category), the item name as the only
-  `h1`, and the action bar (`ItemActionBar.vue`). A populated Transferred To value adds an
+- The page starts with a Tabler breadcrumb navigation of two links, **All items** (`/items`) and the
+  item's category (`/items?categoryId=<id>`, with `&lifecycle=all` for a retired item, so the list
+  includes it), the item name as the only `h1`, and the action bar (`ItemActionBar.vue`). A populated Transferred To value adds an
   informational `bg-azure-lt` badge under the name.
 - The action bar shows compact, icon-assisted labelled buttons: the primary **Edit**, **Transfer**
   (only for an active item without an open loan; a lent item is returned from its **Loan** card), and

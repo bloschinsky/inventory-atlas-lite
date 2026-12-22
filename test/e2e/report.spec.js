@@ -422,7 +422,7 @@ test('Settings reopened by Forward over the report owns the keyboard, and the re
   await expect(settings).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(settings).toHaveCount(0);
-  await expect(page).toHaveURL(/\/items$/);
+  await expect(page).toHaveURL(`/items?categoryId=${category.id}`);
 
   const dialog = await openReport(page);
   await expect(preview(dialog)).toContainText(names[0]);
@@ -446,7 +446,7 @@ test('Settings reopened by Forward over the report owns the keyboard, and the re
   // Escape belongs to Settings: it closes, and the report is back with its title and the focus.
   await page.keyboard.press('Escape');
   await expect(settings).toHaveCount(0);
-  await expect(page).toHaveURL(/\/items$/);
+  await expect(page).toHaveURL(`/items?categoryId=${category.id}`);
   await expect(dialog).toBeVisible();
   await expect(panel).not.toHaveAttribute('inert', '');
   await expect(dialog.getByLabel('Report title')).toHaveValue('Kept title');
