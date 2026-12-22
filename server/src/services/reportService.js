@@ -1,7 +1,7 @@
 import { httpError } from '../httpError.js';
 import { listedItemResponse, readListPage } from './itemService.js';
 import { NAME_FIELD, REPORT_CORE_FIELDS, REPORT_FORMATS, REPORT_LAYOUTS, REPORT_LIMITS, REPORT_PRESETS, REPORT_SCOPES,
-  REPORT_WIDTHS, coreFieldLabelKey, customFieldIdOf, customFieldKey, presetFields } from '../../../shared/reportOptions.js';
+  REPORT_WIDTHS, coreFieldLabelKey, customFieldIdOf, customFieldKey, customFieldRef, presetFields } from '../../../shared/reportOptions.js';
 import { CORE_ITEM_COLUMNS, customColumnKey } from '../../../shared/itemColumns.js';
 import { buildReportModel, formatTimestamp } from '../reports/reportModel.js';
 import { REPORT_LOCALES, createTranslator } from '../reports/reportMessages.js';
@@ -146,12 +146,17 @@ export class ReportService {
 
   /*
     Resolves the requested field keys to report columns. Core keys come from the allowlist; a custom
-    key names one field id, and a field that no longer exists is refused, never replaced. Selected
+    key names one field id, or one durable reference (customFieldRef()), and a field that no longer exists is refused, never replaced. Selected
     custom fields with the same name (ignoring case) and type, from different categories, share one
     column, which holds at most one field of each category. Labels are normalized onto one line, and a
     remaining clash of labels is told apart by the translated type, then by the first field id.
   */
-  resolveColumns(keys, allFields, t) {
+  resolveColumns(requested, allFields, t) {
+    let keys = requested;
+    if (Array.isArray(requested)) {
+      const keyOfRef = new Map(allFields.map(field => [customFieldRef(field), customFieldKey(field.id)]));
+      keys = requested.map(key => keyOfRef.get(key) ?? key);
+    }
     const typeLabel = field => t(`fieldTypes.${field.type}`);
     if (!Array.isArray(keys) || !keys.length || keys.length > REPORT_LIMITS.maxFields
       || keys.some(key => typeof key !== 'string') || new Set(keys).size !== keys.length || !keys.includes(NAME_FIELD)) {
@@ -168,7 +173,7 @@ export class ReportService {
         continue;
       }
       const field = fieldById.get(customFieldIdOf(key));
-      if (!field) throw httpError(400, 'REPORT_FIELD_NOT_FOUND', { key: key.slice(0, 40) });
+      if (!field) throw httpError(400, 'REPORT_FIELD_NOT_FOUND', { key: key.slice(0, 50) });
       const mergeKey = customColumnKey(field.type, field.name);
       if (!merged.has(mergeKey)) merged.set(mergeKey, []);
       // An item has one category, so a column holds at most one field of each: that is the field it shows.
@@ -247,7 +252,7 @@ export class ReportService {
       const customFields = this.fields.listAll()
         .filter(field => counts.has(field.category_id))
         .map(field => ({
-          key: customFieldKey(field.id), fieldId: field.id, name: field.name, type: field.type,
+          key: customFieldKey(field.id), ref: customFieldRef(field), fieldId: field.id, name: field.name, type: field.type,
           categoryId: field.category_id, categoryName: names.get(field.category_id), itemCount: counts.get(field.category_id)
         }))
         .sort((a, b) => a.categoryName.localeCompare(b.categoryName) || a.categoryId - b.categoryId || a.fieldId - b.fieldId);

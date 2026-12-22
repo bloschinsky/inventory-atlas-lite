@@ -2,19 +2,23 @@ import fs from 'node:fs';
 
 /*
   One small JSON document on disk, written atomically with owner-only permissions, the same way the
-  AI settings file is. A missing or unreadable file reads as the defaults instead of failing.
+  AI settings file is. A missing file reads as the defaults, and so does an unreadable one unless the
+  store is `strict`: then reading fails, so what the file still holds is never written over.
 */
 export class JsonFileStore {
-  constructor({ file, defaults }) {
+  constructor({ file, defaults, strict = false }) {
     this.file = file;
     this.defaults = defaults;
+    this.strict = strict;
   }
 
   read() {
     try {
       const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       if (saved && typeof saved === 'object' && !Array.isArray(saved)) return { ...this.defaults(), ...saved };
+      if (this.strict) throw new Error(`${this.file} does not hold a JSON object.`);
     } catch (error) {
+      if (this.strict && error.code !== 'ENOENT') throw error;
       if (error.code !== 'ENOENT') console.warn(`Ignoring unreadable ${this.file}.`);
     }
     return this.defaults();

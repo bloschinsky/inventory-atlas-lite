@@ -1,4 +1,4 @@
-import { IconAdjustmentsHorizontal, IconCloudUpload, IconDatabase, IconDevices, IconKey, IconSparkles, IconUsers } from '@tabler/icons-vue';
+import { IconAdjustmentsHorizontal, IconCloudUpload, IconDatabase, IconDevices, IconKey, IconReport, IconSparkles, IconUsers } from '@tabler/icons-vue';
 import { PERMISSIONS } from '../../shared/permissions.js';
 import { can } from './auth.js';
 import AiSettings from './components/settings/AiSettings.vue';
@@ -6,6 +6,7 @@ import ApiAccessSettings from './components/settings/ApiAccessSettings.vue';
 import CloudBackupSettings from './components/settings/CloudBackupSettings.vue';
 import DatabaseSettings from './components/settings/DatabaseSettings.vue';
 import InterfaceSettings from './components/settings/InterfaceSettings.vue';
+import ReportPresetsSettings from './components/settings/ReportPresetsSettings.vue';
 import SessionsSettings from './components/settings/SessionsSettings.vue';
 import UsersSettings from './components/settings/UsersSettings.vue';
 
@@ -20,7 +21,8 @@ const { settingsManage, securityManage } = PERMISSIONS;
 
 export const settingsGroups = [
   { id: 'general', label: 'settings.groups.general', sections: [
-    { path: 'interface', label: 'settings.interface.title', icon: IconAdjustmentsHorizontal, component: InterfaceSettings }
+    { path: 'interface', label: 'settings.interface.title', icon: IconAdjustmentsHorizontal, component: InterfaceSettings },
+    { path: 'report-presets', label: 'reportPresets.title', icon: IconReport, component: ReportPresetsSettings, permission: settingsManage }
   ] },
   { id: 'data', label: 'settings.groups.data', sections: [
     { path: 'database', label: 'settings.database.title', icon: IconDatabase, component: DatabaseSettings, permission: settingsManage },

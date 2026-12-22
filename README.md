@@ -317,6 +317,11 @@ another computer use its LAN address, such as `http://192.168.1.50:11434/v1`. Se
 `ai-settings.json` under `DATA_DIR`, is not returned to the browser after saving, and is not included
 in SQLite backups. Back up or reconfigure this secret separately when moving an installation.
 
+Saved report presets (**Settings → Report Presets**) are shared by the whole installation and stored as
+`report-presets.json` under `DATA_DIR`, outside SQLite backups; a restore or reset keeps them. Copy the
+file with the rest of `DATA_DIR` when moving an installation. See
+[`docs/features/item-reports.md`](docs/features/item-reports.md#saved-presets).
+
 **Settings → Cloud Backup** uploads the same snapshot to Dropbox (App folder access) or Google Drive
 (`drive.file` scope) on demand or on a daily or weekly schedule run by the server. Enable a provider by
 entering its app key and secret (or client ID and secret) in Settings — the secret is never returned

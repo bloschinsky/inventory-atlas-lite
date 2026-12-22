@@ -1066,6 +1066,7 @@ enables the live camera.
 6. Under **Options**, turn the header and closing line on or off, number the records, hide empty
    fields, group by category, or **Include the active search and filters** in the header (off by
    default, because a search text can be private). **Report title** names the report and its file.
+   To use the same settings again, save them as a preset (see below).
 7. The **Preview** shows the first 25 records exactly as the report prints them, in a fixed-width
    font that scrolls sideways instead of wrapping. It updates as you change the settings; **Refresh**
    reads the inventory again.
@@ -1077,7 +1078,26 @@ enables the live camera.
    page.
 9. Close the dialog with **Close**, the cross, or Escape. While a report is being generated for Copy
    or Download the settings are locked; closing then cancels it, and nothing is copied or saved.
-   Nothing is stored: the next report starts from Standard Report again.
+   The report itself is never stored, and the next one starts from Standard Report again.
+
+**Saved presets.** A preset keeps the fields and their order, the format, layout, width, options, and
+an optional report title. Everyone who uses the installation shares the same presets. A preset never
+contains a search, a filter, or items.
+
+- **Use one:** choose it under **Saved preset** at the top of the Report Generator. Your search,
+  filters, view, and sort stay as they are, and nothing is copied or downloaded until you ask.
+  Sensitive fields in the preset are listed in the warning as usual. You can change the settings for
+  this report; **Apply it again** goes back to the preset.
+- **Save one (administrators):** set up the report, press **Save as preset…**, and enter a name. After
+  you change an applied preset, **Update** saves the changes for everyone.
+- **Manage them (administrators):** **Settings → Report Presets** creates, edits, renames, duplicates,
+  and deletes presets, and offers the fields of every category. **Quick List** and **Standard Report**
+  are built in: duplicate one to start from it.
+- **Missing fields:** a field that the matching items do not have, or that was deleted, is marked
+  **Skipped** and named in a warning, and the report is made without it. It is never replaced by a
+  field with a similar name, and it stays in the preset until someone removes it.
+- **Two people at once:** if someone else changed the preset meanwhile, nothing is saved until you
+  have chosen between their version and yours.
 
 ### Record where an item was transferred
 
@@ -1325,7 +1345,7 @@ backup first when in doubt.
 ### Find a setting
 
 **Settings** opens as a dialog over the page you are on, which stays as you left it underneath. It is
-split into sections: **Interface** under *General*, **Database** and **Cloud Backup** under *Data*,
+split into sections: **Interface** and **Report Presets** under *General*, **Database** and **Cloud Backup** under *Data*,
 **AI** under *Services*, and **Users**, **API Access**, and **Sessions** under *Security & Access*.
 Viewers see only **Interface** and **Sessions**. On a computer the sections are listed on the left of the dialog and the
 open one is highlighted; on a phone Settings fills the screen and you choose the section from the
@@ -1759,6 +1779,12 @@ daily or weekly schedule, and can keep only the newest N cloud copies. The provi
 app credentials entered in Settings are stored in `cloud-backup-credentials.json` under `DATA_DIR` (readable only by the service user) and the
 schedule and history in `cloud-backup.json`; neither is part of a SQLite backup, so back them up or
 reconnect the provider when moving an installation.
+
+The saved report presets belong to the installation, not to the inventory: they are stored in
+`report-presets.json` under `DATA_DIR` and are not part of a SQLite backup. Restoring a backup or
+resetting the inventory keeps them; copy the file too when you move an installation. Fields that the
+restored inventory does not have are shown as missing and work again once that inventory is back.
+After restoring a backup made before version 0.86.0, choose the category fields of your presets again.
 
 For a personal homelab, download a backup after every larger cataloguing session, or schedule a cloud
 backup, and keep the copies on a different machine than the server.

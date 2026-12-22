@@ -9,16 +9,21 @@ export const reportGeneratorOpen = ref(false);
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { IconArrowDown, IconArrowUp, IconCopy, IconDownload, IconRefresh, IconX } from '@tabler/icons-vue';
+import { IconCopy, IconDownload, IconRefresh } from '@tabler/icons-vue';
 import { aboutOpen, versionHistoryOpen } from '../about.js';
 import { api, onDataChanged, readOnlyPost } from '../api.js';
 import { reauthPending } from '../auth.js';
 import { formatDateTime, formatFileSize } from '../i18n/index.js';
 import { wrapFocus } from '../modalFocus.js';
+import { coreReportFields, customFieldGroups, savedReportField } from '../reportFields.js';
 import { isSettingsRoute } from '../settingsOverlay.js';
 import { downloadText, writeClipboard } from '../textExport.js';
 import { whatsNewReleases } from '../whatsNew.js';
-import { NAME_FIELD, REPORT_CORE_FIELDS, REPORT_LIMITS, coreFieldLabelKey, reportQueryOf } from '../../../shared/reportOptions.js';
+import { REPORT_LIMITS, reportQueryOf } from '../../../shared/reportOptions.js';
+import { REPORT_PRESET_DEFAULTS, REPORT_PRESET_OPTIONS } from '../../../shared/reportPresets.js';
+import ReportFieldPicker from './ReportFieldPicker.vue';
+import ReportFormatFields from './ReportFormatFields.vue';
+import ReportPresetBar from './ReportPresetBar.vue';
 
 /*
   The Report Generator: a text or Markdown report of every record an inventory query matches, made
@@ -31,8 +36,11 @@ import { NAME_FIELD, REPORT_CORE_FIELDS, REPORT_LIMITS, coreFieldLabelKey, repor
   it is current, so an answer to older settings is never presented as the current report. Copy and
   Download ask the server for the complete report and use exactly its text; the settings are locked
   while one runs, and closing the dialog, the end of the session, or a data reset cancels it before
-  any of its text reaches the clipboard or a file. Nothing is stored: Phase 03 presets join through
-  the `presets` slot, which receives the current configuration and a function that applies one.
+  any of its text reaches the clipboard or a file. No report is stored; ReportPresetBar.vue saves
+  and applies named configurations, which never carry the query, the scope, or a result.
+
+  A chosen custom field is held by its durable reference, not by its number, so fields read again
+  after the database was replaced are never taken for the chosen ones.
 */
 const props = defineProps({
   context: { type: Object, required: true },
@@ -53,14 +61,16 @@ const panel = ref(null);
 const closeButton = ref(null);
 const titleInput = ref(null);
 const manualField = ref(null);
+const presetBar = ref(null);
 
 const catalog = ref(null);
 const catalogError = ref('');
 const catalogLoading = ref(false);
-const config = reactive({
-  title: '', preset: 'standard', fields: [], format: 'txt', layout: 'table', width: 80, scope: 'all',
-  header: true, footer: true, includeFilters: false, numbering: false, hideEmpty: false, groupByCategory: false
-});
+const config = reactive({ ...REPORT_PRESET_DEFAULTS, preset: 'standard', fields: [], scope: 'all' });
+// Chosen fields the matching items do not have and the person agreed to leave out of this report.
+const skipped = ref([]);
+// Every custom field seen so far, by reference: the name of one that is no longer offered.
+const known = new Map();
 // The newest preview answer, success or failure, with the settings key it was made for.
 const previewResult = ref(null);
 const busy = ref('');
@@ -68,28 +78,22 @@ const busy = ref('');
 const exported = ref(null);
 let closed = false;
 
-// Field descriptors by key: core fields first, then the custom fields of the matching categories.
-const coreFields = computed(() => REPORT_CORE_FIELDS.map(field => ({
-  key: field.key, label: t(coreFieldLabelKey(field.attribute)), sensitive: field.sensitive, required: Boolean(field.required)
-})));
-const customGroups = computed(() => {
-  const groups = new Map();
-  for (const field of catalog.value?.customFields ?? []) {
-    if (!groups.has(field.categoryId)) groups.set(field.categoryId, { id: field.categoryId, name: field.categoryName, itemCount: field.itemCount, fields: [] });
-    groups.get(field.categoryId).fields.push({
-      key: field.key, label: field.name, sensitive: false,
-      meta: t('reportGenerator.fields.meta', { category: field.categoryName, type: te(`fieldTypes.${field.type}`) ? t(`fieldTypes.${field.type}`) : field.type })
-    });
-  }
-  return [...groups.values()];
-});
-const fieldsByKey = computed(() => new Map([...coreFields.value, ...customGroups.value.flatMap(group => group.fields)].map(field => [field.key, field])));
+// Field descriptors by reference: core fields first, then the custom fields of the matching categories.
+const coreFields = computed(() => coreReportFields(t));
+const customGroups = computed(() => customFieldGroups(catalog.value?.customFields ?? [], { t, te }));
+const fieldsByRef = computed(() => new Map([...coreFields.value, ...customGroups.value.flatMap(group => group.fields)].map(field => [field.ref, field])));
 
 const custom = computed(() => config.preset === 'custom');
 const presetKeys = preset => catalog.value?.presets[preset] ?? [];
 const selectedKeys = computed(() => (custom.value ? config.fields : presetKeys(config.preset)));
-const selectedFields = computed(() => selectedKeys.value.map(key => fieldsByKey.value.get(key) ?? { key, label: key, unavailable: true }));
-const unavailable = computed(() => selectedFields.value.some(field => field.unavailable));
+const selectedFields = computed(() => selectedKeys.value.map(ref => fieldsByRef.value.get(ref)
+  ?? { ...(known.has(ref) ? savedReportField(known.get(ref), { t, te }) : { ref, label: ref }), unavailable: true, skipped: skipped.value.includes(ref) }));
+const unavailableFields = computed(() => selectedFields.value.filter(field => field.unavailable));
+// Unavailable fields stop the report until each is removed or knowingly skipped.
+const unavailable = computed(() => unavailableFields.value.some(field => !field.skipped));
+const skippedLabels = computed(() => unavailableFields.value.filter(field => field.skipped).map(field => field.label));
+const skipUnavailable = () => { skipped.value = unavailableFields.value.map(field => field.ref); };
+const removeUnavailable = () => { config.fields = config.fields.filter(ref => fieldsByRef.value.has(ref)); };
 const sensitiveLabels = computed(() => [
   ...selectedFields.value.filter(field => field.sensitive).map(field => field.label),
   ...(config.includeFilters ? [t('reportGenerator.filtersSensitive')] : [])
@@ -105,7 +109,7 @@ function requestBody(limit) {
     query: config.scope === 'page' ? { ...query, page: props.page.page, pageSize: props.page.pageSize } : query,
     scope: config.scope,
     preset: config.preset,
-    ...(custom.value ? { fields: [...config.fields] } : {}),
+    ...(custom.value ? { fields: config.fields.filter(ref => !skipped.value.includes(ref) || fieldsByRef.value.has(ref)) } : {}),
     format: config.format,
     layout: config.layout,
     width: config.width,
@@ -121,7 +125,7 @@ function requestBody(limit) {
     ...(limit ? { preview: { limit } } : {})
   };
 }
-// Settings can be sent once the field catalog is read and current and every chosen field exists.
+// Settings can be sent once the field catalog is read and current and every chosen field exists or is skipped.
 const ready = computed(() => Boolean(catalog.value) && !catalogLoading.value && !catalogError.value && !unavailable.value);
 // The exact current request: what a preview or an export is made for. Empty while nothing can be sent.
 const settingsKey = computed(() => (ready.value ? JSON.stringify(requestBody(0)) : ''));
@@ -139,6 +143,7 @@ async function loadCatalog() {
   try {
     const result = await api('/api/items/report/fields', readOnlyPost({ query }));
     if (closed || current !== catalogRequest) return;
+    for (const field of result.customFields) known.set(field.ref, { ...field, available: true });
     catalog.value = result;
   } catch (error) {
     if (!closed && current === catalogRequest) catalogError.value = t('reportGenerator.fieldsFailed', { reason: error.message });
@@ -187,6 +192,7 @@ watch(settingsKey, key => {
 function refresh() {
   previewResult.value = null;
   loadCatalog();
+  presetBar.value?.load();
 }
 
 const tooWide = computed(() => previewError.value?.code === 'REPORT_LAYOUT_TOO_WIDE');
@@ -202,30 +208,21 @@ function customize() {
 watch(() => config.preset, (preset, previous) => {
   if (preset === 'custom' && !config.fields.length) config.fields = [...presetKeys(previous)];
 });
-function toggleField(key, checked) {
-  if (checked && !config.fields.includes(key)) config.fields.push(key);
-  if (!checked && key !== NAME_FIELD) config.fields = config.fields.filter(item => item !== key);
-}
-async function moveField(index, offset, control) {
-  const fields = [...config.fields];
-  [fields[index], fields[index + offset]] = [fields[index + offset], fields[index]];
-  config.fields = fields;
-  // Focus follows the moved field, or stays in the list when it reached an end.
-  await nextTick();
-  const target = document.getElementById(`report-field-${control}-${index + offset}`);
-  (target && !target.disabled ? target : document.getElementById(`report-field-${control === 'up' ? 'down' : 'up'}-${index + offset}`))?.focus();
-}
-const removeField = key => toggleField(key, false);
-const resetFields = () => { config.fields = [...presetKeys('standard')]; };
-const nameOnly = () => { config.fields = [NAME_FIELD]; };
-const atLimit = computed(() => config.fields.length >= REPORT_LIMITS.maxFields);
-
-// The Phase 03 preset slot reads and applies only these settings.
-const PRESET_SETTINGS = ['preset', 'fields', 'format', 'layout', 'width', 'header', 'footer', 'includeFilters', 'numbering', 'hideEmpty', 'groupByCategory'];
-const configuration = computed(() => Object.fromEntries(PRESET_SETTINGS.map(key => [key, key === 'fields' ? [...selectedKeys.value] : config[key]])));
-function applyConfiguration(settings) {
+// What a preset saves, and what applying one sets: never the query or the scope.
+const configuration = computed(() => ({
+  ...Object.fromEntries(REPORT_PRESET_OPTIONS.map(key => [key, config[key]])), fields: [...selectedKeys.value]
+}));
+/*
+  Applies a saved preset. Its fields that the matching items do not have stay in the selection, marked
+  and named in a warning, and are left out of this report; nothing is chosen in their place.
+*/
+function applyPreset(preset) {
   if (busy.value) return;
-  for (const key of PRESET_SETTINGS) if (settings[key] !== undefined) config[key] = key === 'fields' ? [...settings[key]] : settings[key];
+  for (const field of preset.fields) if (field.name) known.set(field.ref, field);
+  for (const key of REPORT_PRESET_OPTIONS) config[key] = preset[key];
+  config.fields = preset.fields.map(field => field.ref);
+  config.preset = 'custom';
+  skipUnavailable();
 }
 
 /*
@@ -473,10 +470,10 @@ onBeforeUnmount(() => {
                   {{ $t('reportGenerator.noMatches') }}
                 </div>
 
-                <slot
-                  name="presets"
+                <ReportPresetBar
+                  ref="presetBar"
                   :configuration="configuration"
-                  :apply="applyConfiguration"
+                  @apply="applyPreset"
                 />
 
                 <div class="mb-3">
@@ -556,267 +553,23 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
 
-                <div class="row g-3 mb-3">
-                  <div class="col-6">
-                    <label
-                      class="form-label"
-                      for="report-format"
-                    >{{ $t('reportGenerator.format.label') }}</label>
-                    <select
-                      id="report-format"
-                      v-model="config.format"
-                      class="form-select"
-                    >
-                      <option
-                        v-for="format in catalog.formats"
-                        :key="format"
-                        :value="format"
-                      >
-                        {{ $t(`reportGenerator.format.${format}`) }}
-                      </option>
-                    </select>
-                  </div>
-                  <div class="col-6">
-                    <label
-                      class="form-label"
-                      for="report-layout"
-                    >{{ $t('reportGenerator.layout.label') }}</label>
-                    <select
-                      id="report-layout"
-                      v-model="config.layout"
-                      class="form-select"
-                    >
-                      <option
-                        v-for="layout in catalog.layouts"
-                        :key="layout"
-                        :value="layout"
-                      >
-                        {{ $t(`reportGenerator.layout.${layout}`) }}
-                      </option>
-                    </select>
-                  </div>
-                  <div
-                    v-if="config.format === 'txt'"
-                    class="col-12"
-                  >
-                    <label
-                      class="form-label"
-                      for="report-width"
-                    >{{ $t('reportGenerator.width.label') }}</label>
-                    <select
-                      id="report-width"
-                      v-model="config.width"
-                      class="form-select"
-                      aria-describedby="report-width-hint"
-                    >
-                      <option
-                        v-for="width in catalog.widths"
-                        :key="width"
-                        :value="width"
-                      >
-                        {{ $t(`reportGenerator.width.${width === 'auto' ? 'auto' : `w${width}`}`) }}
-                      </option>
-                    </select>
-                    <div
-                      id="report-width-hint"
-                      class="form-hint"
-                    >
-                      {{ $t('reportGenerator.width.hint') }}
-                    </div>
-                  </div>
-                </div>
+                <ReportFormatFields
+                  id-prefix="report"
+                  :settings="config"
+                  @change="Object.assign(config, $event)"
+                />
 
-                <fieldset class="mb-3">
-                  <legend class="form-label">
-                    {{ $t('reportGenerator.options.label') }}
-                  </legend>
-                  <label
-                    v-for="option in ['header', 'footer', 'numbering', 'hideEmpty', 'groupByCategory', 'includeFilters']"
-                    :key="option"
-                    class="form-check"
-                  >
-                    <input
-                      v-model="config[option]"
-                      class="form-check-input"
-                      type="checkbox"
-                    >
-                    <span class="form-check-label">{{ $t(`reportGenerator.options.${option}`) }}</span>
-                  </label>
-                </fieldset>
-
-                <section aria-labelledby="report-fields-heading">
-                  <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-                    <h3
-                      id="report-fields-heading"
-                      class="form-label m-0"
-                    >
-                      {{ $t('reportGenerator.fields.selected', { n: selectedKeys.length, max: REPORT_LIMITS.maxFields }) }}
-                    </h3>
-                    <div
-                      v-if="custom"
-                      class="btn-list ms-auto"
-                    >
-                      <button
-                        type="button"
-                        class="btn btn-sm"
-                        @click="resetFields"
-                      >
-                        {{ $t('reportGenerator.fields.reset') }}
-                      </button>
-                      <button
-                        type="button"
-                        class="btn btn-sm"
-                        @click="nameOnly"
-                      >
-                        {{ $t('reportGenerator.fields.nameOnly') }}
-                      </button>
-                    </div>
-                    <button
-                      v-else
-                      type="button"
-                      class="btn btn-sm ms-auto"
-                      @click="customize"
-                    >
-                      {{ $t('reportGenerator.fields.customize') }}
-                    </button>
-                  </div>
-                  <ol class="list-group list-group-numbered mb-3">
-                    <li
-                      v-for="(field, index) in selectedFields"
-                      :key="field.key"
-                      class="list-group-item d-flex align-items-center gap-2"
-                      :class="{ 'list-group-item-warning': field.unavailable }"
-                    >
-                      <span class="min-w-0 flex-grow-1">
-                        <span class="text-break">{{ field.label }}</span>
-                        <small
-                          v-if="field.meta"
-                          class="d-block text-secondary text-break"
-                        >{{ field.meta }}</small>
-                        <small
-                          v-if="field.unavailable"
-                          class="d-block"
-                        >{{ $t('reportGenerator.fields.unavailableHelp') }}</small>
-                      </span>
-                      <span
-                        v-if="field.sensitive"
-                        class="badge bg-warning-lt"
-                      >{{ $t('reportGenerator.fields.sensitive') }}</span>
-                      <span
-                        v-if="field.unavailable"
-                        class="badge bg-warning-lt"
-                      >{{ $t('reportGenerator.fields.unavailable') }}</span>
-                      <template v-if="custom">
-                        <button
-                          :id="`report-field-up-${index}`"
-                          type="button"
-                          class="btn btn-sm btn-icon btn-ghost-secondary"
-                          :disabled="index === 0"
-                          :aria-label="$t('reportGenerator.fields.moveUp', { name: field.label })"
-                          :title="$t('reportGenerator.fields.moveUp', { name: field.label })"
-                          @click="moveField(index, -1, 'up')"
-                        >
-                          <IconArrowUp
-                            :size="16"
-                            aria-hidden="true"
-                          />
-                        </button>
-                        <button
-                          :id="`report-field-down-${index}`"
-                          type="button"
-                          class="btn btn-sm btn-icon btn-ghost-secondary"
-                          :disabled="index === selectedFields.length - 1"
-                          :aria-label="$t('reportGenerator.fields.moveDown', { name: field.label })"
-                          :title="$t('reportGenerator.fields.moveDown', { name: field.label })"
-                          @click="moveField(index, 1, 'down')"
-                        >
-                          <IconArrowDown
-                            :size="16"
-                            aria-hidden="true"
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          class="btn btn-sm btn-icon btn-ghost-secondary"
-                          :disabled="field.key === NAME_FIELD"
-                          :aria-label="$t('reportGenerator.fields.remove', { name: field.label })"
-                          :title="$t('reportGenerator.fields.remove', { name: field.label })"
-                          @click="removeField(field.key)"
-                        >
-                          <IconX
-                            :size="16"
-                            aria-hidden="true"
-                          />
-                        </button>
-                      </template>
-                    </li>
-                  </ol>
-
-                  <template v-if="custom">
-                    <fieldset class="mb-3">
-                      <legend class="form-label">
-                        {{ $t('reportGenerator.fields.core') }}
-                      </legend>
-                      <div class="row row-cols-1 row-cols-sm-2 g-0">
-                        <label
-                          v-for="field in coreFields"
-                          :key="field.key"
-                          class="form-check col"
-                        >
-                          <input
-                            class="form-check-input"
-                            type="checkbox"
-                            :checked="config.fields.includes(field.key)"
-                            :disabled="field.required || (atLimit && !config.fields.includes(field.key))"
-                            @change="toggleField(field.key, $event.target.checked)"
-                          >
-                          <span class="form-check-label">
-                            {{ field.label }}
-                            <span
-                              v-if="field.sensitive"
-                              class="badge bg-warning-lt ms-1"
-                            >{{ $t('reportGenerator.fields.sensitive') }}</span>
-                          </span>
-                        </label>
-                      </div>
-                    </fieldset>
-                    <fieldset
-                      v-for="group in customGroups"
-                      :key="group.id"
-                      class="mb-3"
-                    >
-                      <legend class="form-label text-break">
-                        {{ $t('reportGenerator.fields.categoryGroup', { name: group.name, n: group.itemCount }, group.itemCount) }}
-                      </legend>
-                      <label
-                        v-for="field in group.fields"
-                        :key="field.key"
-                        class="form-check"
-                      >
-                        <input
-                          class="form-check-input"
-                          type="checkbox"
-                          :checked="config.fields.includes(field.key)"
-                          :disabled="atLimit && !config.fields.includes(field.key)"
-                          @change="toggleField(field.key, $event.target.checked)"
-                        >
-                        <span class="form-check-label text-break">{{ field.label }} <small class="text-secondary">· {{ field.meta }}</small></span>
-                      </label>
-                    </fieldset>
-                    <p
-                      v-if="!customGroups.length"
-                      class="text-secondary"
-                    >
-                      {{ $t('reportGenerator.fields.noCustom') }}
-                    </p>
-                    <p
-                      v-if="atLimit"
-                      class="text-secondary"
-                    >
-                      {{ $t('reportGenerator.fields.limit', { max: REPORT_LIMITS.maxFields }) }}
-                    </p>
-                  </template>
-                </section>
+                <ReportFieldPicker
+                  id-prefix="report"
+                  :fields="selectedFields"
+                  :editable="custom"
+                  :core="coreFields"
+                  :groups="customGroups"
+                  :standard="presetKeys('standard')"
+                  :empty-text="$t('reportGenerator.fields.noCustom')"
+                  @change="config.fields = $event"
+                  @customize="customize"
+                />
               </fieldset>
 
               <div class="col-12 col-lg-7 app-report-output">
@@ -826,6 +579,35 @@ onBeforeUnmount(() => {
                   role="status"
                 >
                   {{ $t('reportGenerator.sensitiveWarning', { list: sensitiveLabels.join(', ') }) }}
+                </div>
+                <div
+                  v-if="unavailableFields.length"
+                  class="alert alert-warning d-block"
+                  role="status"
+                  data-testid="report-unavailable"
+                >
+                  <p class="mb-2">
+                    {{ unavailable ? $t('reportGenerator.fields.unavailableBlocked') : $t('reportGenerator.fields.skippedWarning', { list: skippedLabels.join(', ') }) }}
+                  </p>
+                  <div class="btn-list">
+                    <button
+                      v-if="unavailable"
+                      type="button"
+                      class="btn btn-sm"
+                      :disabled="Boolean(busy)"
+                      @click="skipUnavailable"
+                    >
+                      {{ $t('reportGenerator.fields.skipUnavailable') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      :disabled="Boolean(busy)"
+                      @click="removeUnavailable"
+                    >
+                      {{ $t('reportGenerator.fields.removeUnavailable') }}
+                    </button>
+                  </div>
                 </div>
                 <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
                   <h3
@@ -922,12 +704,6 @@ onBeforeUnmount(() => {
                   aria-hidden="true"
                 >
                   <span class="spinner-border spinner-border-sm" />
-                </div>
-                <div
-                  v-else-if="unavailable"
-                  class="text-secondary"
-                >
-                  {{ $t('reportGenerator.fields.unavailableHelp') }}
                 </div>
 
                 <div

@@ -78,6 +78,11 @@ export const ROUTE_POLICY = [
   // Reports only read the matching items; POST carries the query and the options.
   ['POST', '/api/items/report/fields', R],
   ['POST', '/api/items/report', R],
+  // Report presets: every reader may use the shared configurations; changing them is configuration.
+  ['GET', '/api/report-presets', R],
+  ['POST', '/api/report-presets', S],
+  ['PUT', '/api/report-presets/:id', S],
+  ['DELETE', '/api/report-presets/:id', S],
   // Items: writes, including the previews of bulk writes, which exist only to prepare them.
   ['POST', '/api/items', W],
   ['POST', '/api/items/batch', W],

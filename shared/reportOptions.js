@@ -1,8 +1,8 @@
 /*
   The vocabulary of the item report engine (POST /api/items/report), shared so a client can offer
   exactly what the server accepts. Field keys are stable identities: `core:<key>` names a core item
-  attribute, `field:<id>` one custom field by its database id, which a rename never changes. The
-  merged column keys of the Items view are name-derived and are deliberately not used here.
+  attribute, `field:<id>` one custom field by its database id, which a rename never changes. Outside
+  one open database a custom field is named by its durable reference (customFieldRef()). The merged column keys of the Items view are name-derived and are deliberately not used here.
 */
 
 export const REPORT_FORMATS = ['txt', 'md'];
@@ -103,4 +103,10 @@ export function presetFields(preset, lifecycle = 'active') {
 
 const CUSTOM_KEY = /^field:([1-9]\d{0,9})$/;
 export const customFieldKey = id => `field:${id}`;
+/*
+  The durable reference of a custom field: the random UUID it got when it was created. A rename, a
+  backup, and a restore keep it, and no other field, in this database or in a copy of it, has the
+  same one, so a saved reference never finds an unrelated field.
+*/
+export const customFieldRef = field => `field:${field.uuid}`;
 export const customFieldIdOf = key => (typeof key === 'string' && CUSTOM_KEY.test(key) ? Number(key.slice(6)) : null);

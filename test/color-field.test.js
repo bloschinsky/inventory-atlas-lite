@@ -122,16 +122,17 @@ test('a fresh database accepts the color type, and a version 9 database is rebui
   const fresh = build();
   const category = fresh.categoryService.create({ name: 'Paint' });
   assert.equal(fresh.fieldService.create(category.id, { name: 'Color', type: 'color' }).type, 'color');
-  assert.equal(SCHEMA_VERSION, 14);
+  assert.equal(SCHEMA_VERSION, 15);
 
   const db = versionNineDatabase();
   assert.throws(() => db.prepare("INSERT INTO custom_fields (category_id, name, type) VALUES (1, 'Shade', 'color')").run(), /CHECK/);
   const before = db.prepare('SELECT * FROM custom_fields ORDER BY id').all();
   const lastUpdated = db.prepare('SELECT last_updated_at FROM database_metadata').get();
   applySchema(db);
-  assert.equal(Number(db.pragma('user_version', { simple: true })), 14);
+  assert.equal(Number(db.pragma('user_version', { simple: true })), 15);
   assert.equal(Number(db.pragma('foreign_keys', { simple: true })), 1);
-  assert.deepEqual(db.prepare('SELECT * FROM custom_fields ORDER BY id').all(), before);
+  const uuids = db.prepare('SELECT uuid FROM custom_fields ORDER BY id').pluck().all();
+  assert.deepEqual(db.prepare('SELECT * FROM custom_fields ORDER BY id').all(), before.map((field, index) => ({ ...field, uuid: uuids[index] })));
   assert.deepEqual(db.prepare('SELECT item_id, field_id, value FROM item_field_values ORDER BY id').all(),
     [{ item_id: 5, field_id: 1, value: 'Dulux' }, { item_id: 5, field_id: 2, value: '1' }]);
   assert.deepEqual(db.prepare('SELECT field_id, value FROM item_template_field_values ORDER BY id').all(),
@@ -139,7 +140,7 @@ test('a fresh database accepts the color type, and a version 9 database is rebui
   assert.deepEqual(db.pragma('foreign_key_check'), []);
   // The migration is not an inventory edit, and the touch triggers are back.
   assert.deepEqual(db.prepare('SELECT last_updated_at FROM database_metadata').get(), lastUpdated);
-  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'custom_fields'").get().count, 3);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'custom_fields'").get().count, 4);
   // The deleted field's id is never reused, so its kept template value cannot attach to a new field.
   const id = db.prepare("INSERT INTO custom_fields (category_id, name, type) VALUES (1, 'Shade', 'color')").run().lastInsertRowid;
   assert.equal(id, 4);

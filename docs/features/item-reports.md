@@ -8,8 +8,8 @@ GitHub-flavored Markdown (`.md`) document. It is read-only, runs on the server (
 demo's in-browser backend), and has no hardcoded categories or field names: it works on any
 inventory, including a fresh installation with no categories. This is Phase 01 of the Report
 Generator (#129); Phase 02 (#130) is the [Report Generator](#report-generator-items-page) of the
-Items page, which previews, copies, and downloads these reports. Saved custom presets are Phase 03
-(#131).
+Items page, which previews, copies, and downloads these reports, and Phase 03 (#131) its
+[saved presets](#saved-presets).
 
 ## API
 
@@ -28,7 +28,7 @@ show:
   "lifecycle": "active",
   "coreFields": [{ "key": "core:name", "type": "text", "required": true, "sensitive": false, "numeric": false }, "…"],
   "customFields": [
-    { "key": "field:12", "fieldId": 12, "name": "Brand", "type": "text", "categoryId": 3, "categoryName": "Cameras", "itemCount": 17 }
+    { "key": "field:12", "ref": "field:9b2f6c1e-…", "fieldId": 12, "name": "Brand", "type": "text", "categoryId": 3, "categoryName": "Cameras", "itemCount": 17 }
   ],
   "presets": { "quick": ["core:name"], "standard": ["core:name", "core:category", "core:condition", "core:isNew"] },
   "formats": ["txt", "md"], "layouts": ["list", "table", "records"], "widths": [80, 132, "auto"],
@@ -112,6 +112,16 @@ a report: its fields are chosen separately.
   the key; a deleted field is refused with `REPORT_FIELD_NOT_FOUND` and is never replaced by another
   field of the same name. The Items view's merged column keys (`custom:<type>:<name>`) are derived
   from names and are not accepted.
+- A custom field also has a **durable reference** `field:<UUID>` (`ref`, `customFieldRef()`), which
+  `fields` accepts in place of the key. The UUID is `custom_fields.uuid` (schema version 15): random,
+  given by a trigger when the field is created, and kept by a rename, a backup, and a restore. A field
+  of another database, one that reused the number after an older backup was restored, and one created
+  at the same moment in a copy of the same database all have another UUID, so a request or a preset
+  made for the first is refused or reported as missing. The Report Generator and the presets use only
+  references.
+- The migration gives existing fields a random UUID as well, never one derived from the id and the
+  creation time, which two copies could share. A backup made before version 15 therefore gives its
+  fields new UUIDs each time it is restored, and presets report the fields they had as missing.
 - Selected custom fields of different categories with the same name (ignoring case) and type share
   one column labeled with the first selected field's name; `columns[].fieldIds` lists them. A column
   holds at most one field of each category, so every item shows the one field of its own category.
@@ -253,7 +263,7 @@ page, selection, and scroll, and focus returns to **Report** on close.
   ordered selection has up, down, and remove buttons (focus follows the moved field), **Reset to
   Standard**, and **Name only**; Name cannot be removed, and at most 40 fields can be chosen. A
   selected field that a later catalog read no longer offers is shown as *Unavailable* and stops the
-  preview and export until it is removed. Sensitive fields carry a badge, and while any of them, or
+  preview and export until it is removed or skipped in this report. Sensitive fields carry a badge, and while any of them, or
   the active filters, are in the report a warning lists them.
 - **Preview.** A bounded server render (`preview: { limit: 25 }`) in a monospace `<pre>` that keeps
   every space and line and scrolls sideways instead of wrapping. Every answer, success or error, is
@@ -286,14 +296,88 @@ page, selection, and scroll, and focus returns to **Report** on close.
   downloaded text are kept with the settings key of their export and disappear when the settings
   change. After a data change or a lapsed session, the dialog sets its fields and preview aside and
   asks to read them again instead of retrying by itself.
-- **Nothing is stored.** Settings live only while the dialog is open. Phase 03 joins through the
-  dialog's `presets` slot, which receives the current `configuration` (preset, fields, format,
-  layout, width, and the options) and an `apply(settings)` function.
+- **No report is stored.** Settings live only while the dialog is open, unless an administrator saves
+  them as a preset.
 - The report requests are `POST`s that only read: they are sent with `readOnlyPost()` from
   `client/src/api.js`, so they do not tell `onDataChanged()` listeners that data changed, and the
   public demo runs the whole dialog on its in-browser backend without any server request.
 
+## Saved presets
+
+A preset is a named configuration of the Report Generator that belongs to the **installation**: every
+account and device sees the same presets, whichever inventory database is open. It holds its name, the
+ordered field references (Name among them), `title`, `format`, `layout`, `width`, `header`, `footer`,
+`includeFilters`, `numbering`, `hideEmpty`, and `groupByCategory`. It never holds a search, filter
+values, the scope, a report, item data, or anything about an account. A new installation has none;
+Quick List and Standard Report stay built in and immutable.
+
+### Using and managing them
+
+- **Report Generator** (`ReportPresetBar.vue`): **Saved preset** applies one as a Custom configuration.
+  The query, the scope, and the list stay as they are, and nothing is copied or downloaded. The usual
+  warning names its sensitive fields at once. After a change, *Changed since … was applied* offers
+  **Apply it again**. With `settings:manage` there are also **Save as preset…** and, for a changed
+  preset, **Update**. The list is read when the dialog opens and on **Refresh**; if it cannot be read,
+  Retry is offered and the report works without it.
+- **Settings → General → Report Presets** (`ReportPresetsSettings.vue`, `settings:manage`): the
+  built-in configurations (Duplicate only) and the presets (Edit, Duplicate, Delete with a
+  confirmation), **New preset**, and a form with the same field picker and options as the report. Its
+  fields come from every category, whether or not an item uses it.
+- **Fields the report cannot show.** A field of a category without a matching item, a deleted field, and
+  a field of another database keep their place in the selection. Applying the preset marks them
+  *Skipped*, names them in a warning, and makes the report without them; **Remove them from the
+  selection** drops them. The preset itself changes only when someone saves it. Settings counts the
+  fields that the open database does not have. A missing field is described by the name, type, and
+  category it had when the preset was last saved.
+
+### API
+
+| Route | Permission | |
+| --- | --- | --- |
+| `GET /api/report-presets` | `inventory:read` | `{ presets, customFields }`: the presets by name, each field with its `ref` and `available` and, for a custom field, its current (or last saved) `name`, `type`, and `categoryName`; and every custom field of the open database with its `ref`. |
+| `POST /api/report-presets` | `settings:manage` | Creates one from `name`, `fields` (references), and any of the options; answers 201. |
+| `PUT /api/report-presets/:id` | `settings:manage` | Replaces the whole preset; `revision` is required. |
+| `DELETE /api/report-presets/:id?revision=` | `settings:manage` | Deletes it; answers 204. |
+
+- Unknown properties and invalid values are refused with the report's own codes. A field reference must
+  name a core field, a field of the open database, or a field that some preset already stores, which is
+  how an edit or a duplicate keeps a missing field; anything else is `REPORT_FIELD_NOT_FOUND`.
+- **Names** have 1–80 characters on one line and are unique without regard to case
+  (`REPORT_PRESET_NAME_INVALID`, `REPORT_PRESET_NAME_TAKEN`). There are at most 100 presets
+  (`REPORT_PRESET_LIMIT`).
+- **Concurrent edits conflict; nobody overwrites unseen.** Every save raises `revision`, and a change
+  made from an older one is refused with `REPORT_PRESET_CHANGED` (409), one of a deleted preset with
+  `REPORT_PRESET_NOT_FOUND` (404). The interface keeps the person's settings, loads the latest version,
+  and lets them choose. **Refresh** in the report also reads newer versions, but Update keeps the
+  revision that was applied until the person applies the preset again or has seen the refusal; until
+  then the dialog says that a newer version exists.
+- No API token can change presets, and browser sessions need the anti-CSRF header.
+
+### Storage, backup, and upgrade
+
+- The presets are one document, `{ "version": 1, "presets": [ … ] }`, in `DATA_DIR/report-presets.json`,
+  written atomically by the same `JsonFileStore` as the cloud backup settings. It is not in the
+  inventory database, so changing a preset does not touch the inventory's *Last updated*, and a future
+  database switch (#86) keeps the presets. The Dashboard configuration (#124) can use the same store.
+- **Backup:** neither the downloaded nor the cloud backup contains it. Copy the file with the rest of
+  `DATA_DIR` to move or fully recover an installation.
+- **Restore and reset** leave it as it is, whatever the age of the backup. Fields the new inventory
+  does not have become missing; restoring the inventory they belong to brings them back, unless that
+  backup is older than schema version 15 (see [Field identity](#field-identity)).
+- **Upgrade and restart** keep it. An option missing from a stored preset, or a value this release does
+  not know, reads as its default. A damaged file, or one written by a newer format version, is reported
+  with `REPORT_PRESETS_UNREADABLE` and is never written over.
+- **Demo:** the same service over memory; a reload, **Reset demo**, and a language change start again
+  without presets.
+
 ## Implementation overview
+
+- `shared/reportPresets.js` — the preset limits, option defaults, and the comparable shape of a
+  configuration; `server/src/services/reportPresetService.js` — validation, references, revisions, and
+  the document; `server/src/routes/reportPresetRoutes.js` — the four routes.
+- `client/src/reportPresets.js` (requests), `client/src/reportFields.js` (field descriptors),
+  `ReportFieldPicker.vue` and `ReportFormatFields.vue` (shared by the dialog and the preset form),
+  `ReportPresetBar.vue`, and `settings/ReportPresetsSettings.vue`.
 
 - `shared/reportOptions.js` — formats, layouts, widths, scopes, presets, limits, the core field
   allowlist with its `sensitive` and `numeric` flags, and the field key helpers.
@@ -334,6 +418,14 @@ read, rendering stopped by its output size), selected versus rendered columns, t
 preview, the demo, the HTTP contract with CSRF, the Report Generator's query context
 (`reportQueryOf()`), and the core field labels in both locales. `test/auth.test.js` checks the
 Viewer and a read-only token.
+
+`test/report-presets.test.js` covers the presets: an empty installation, order and every option, strict
+validation, names, the limit, revisions, renamed, deleted, and recreated fields, another database and
+a reused number, two fields made in the same second in copies of one database, the version 15 migration, damaged and
+newer files, references in a report, the demo, and over HTTP two accounts,
+a restart, an older backup, a reset, the viewer, CSRF, and API tokens. `test/e2e/report-presets.spec.js`
+covers Settings, saving and updating in the report, a viewer on another device, unavailable fields,
+conflicts, a failed read, a Ukrainian phone, and the demo.
 
 `test/e2e/report.spec.js` (12 tests) covers the dialog: a filtered, sorted list of 137 items on page 2 whose
 complete report (Custom fields reordered, a sensitive field with its warning, a custom title) is
