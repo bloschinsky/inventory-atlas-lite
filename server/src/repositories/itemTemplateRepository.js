@@ -36,24 +36,24 @@ export class ItemTemplateRepository {
   insert(attributes) {
     return this.db.prepare(`
       INSERT INTO item_templates (name, category_id, item_name, description, is_new, condition_grade, condition_notes, location,
-        location_detail, purchase_date, purchase_price_amount, purchase_price_currency, serial_number, transferred_to)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        location_detail, purchase_date, purchase_price_amount, purchase_price_currency, serial_number, transferred_to, quantity)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(attributes.name, attributes.categoryId, attributes.itemName, attributes.description, storedFlag(attributes.isNew),
       attributes.conditionGrade, attributes.conditionNotes, attributes.location, attributes.locationDetail, attributes.purchaseDate,
       attributes.purchasePriceAmount,
-      attributes.purchasePriceCurrency, attributes.serialNumber, attributes.transferredTo).lastInsertRowid;
+      attributes.purchasePriceCurrency, attributes.serialNumber, attributes.transferredTo, attributes.quantity).lastInsertRowid;
   }
 
   update(id, attributes) {
     this.db.prepare(`
       UPDATE item_templates SET name = ?, category_id = ?, item_name = ?, description = ?, is_new = ?, condition_grade = ?,
         condition_notes = ?, location = ?, location_detail = ?, purchase_date = ?, purchase_price_amount = ?, purchase_price_currency = ?,
-        serial_number = ?, transferred_to = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+        serial_number = ?, transferred_to = ?, quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
     `).run(attributes.name, attributes.categoryId, attributes.itemName, attributes.description, storedFlag(attributes.isNew),
       attributes.conditionGrade, attributes.conditionNotes, attributes.location, attributes.locationDetail, attributes.purchaseDate,
       attributes.purchasePriceAmount,
       attributes.purchasePriceCurrency,
-      attributes.serialNumber, attributes.transferredTo, id);
+      attributes.serialNumber, attributes.transferredTo, attributes.quantity, id);
   }
 
   // The stored values are replaced as a whole, which also drops values of fields that no longer exist.

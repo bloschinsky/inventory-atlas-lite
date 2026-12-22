@@ -3,11 +3,12 @@ import { httpError } from '../httpError.js';
 // The timeline filters and the event types each one shows. Every event type appears under All.
 export const HISTORY_FILTERS = {
   all: ['location_changed', 'container_changed', 'recipient_changed', 'transferred', 'returned', 'retired', 'restored',
-    'new_status_changed', 'condition_changed'],
+    'new_status_changed', 'condition_changed', 'quantity_changed'],
   location: ['location_changed', 'container_changed'],
   transfer: ['recipient_changed', 'transferred', 'returned'],
   lifecycle: ['retired', 'restored'],
-  condition_usage: ['new_status_changed', 'condition_changed']
+  condition_usage: ['new_status_changed', 'condition_changed'],
+  quantity: ['quantity_changed']
 };
 
 // The New flag as a stable, language-neutral history value.
@@ -48,7 +49,7 @@ const byItem = rows => {
   hidden behind an inherited one is never reported as a move. An item below a changed one names that
   item as the one it moved with. The New flag (`new` / `used`) and the Condition grade (a grade key,
   or null when unset) belong to the item alone: each records an event only when the item's own value
-  changed, never for its contents and never inferred from the other. Nothing is recorded for an item
+  changed, never for its contents and never inferred from the other; the Quantity follows the same rule. Nothing is recorded for an item
   whose visible state stayed the same.
 */
 export function detectChanges(beforeRows, afterRows) {
@@ -86,6 +87,9 @@ export function detectChanges(beforeRows, afterRows) {
         from_value: previous.condition_grade ?? null, to_value: after.condition_grade ?? null
       });
     }
+    if (previous.quantity !== after.quantity) {
+      events.push({ item_id: id, event_type: 'quantity_changed', from_value: String(previous.quantity), to_value: String(after.quantity) });
+    }
   }
   return events;
 }
@@ -102,6 +106,8 @@ const presentEvent = row => ({
   to: row.to_value,
   from_detail: row.from_detail,
   to_detail: row.to_detail,
+  // The signed change of a Quantity event, whose values are stored as text like every other value.
+  ...(row.event_type === 'quantity_changed' && { delta: Number(row.to_value) - Number(row.from_value) }),
   from_item: reference(row.from_item_id, row.from_item_name, row.from_item_exists),
   to_item: reference(row.to_item_id, row.to_item_name, row.to_item_exists),
   via_item: reference(row.via_item_id, row.via_item_name, row.via_item_exists),

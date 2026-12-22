@@ -50,12 +50,15 @@ then writes an ordinary import document per category. It contains no item data.
 - `category` must name the category selected in the dialog (compared trimmed and case-insensitively).
   The selected category is authoritative; the document cannot redirect items to another one.
 - `items` must contain between 1 and 100 entries.
-- An item accepts only `name`, `new`, `conditionGrade`, `conditionNotes`, `location`, `locationDetail`, `description`,
+- An item accepts only `name`, `quantity`, `new`, `conditionGrade`, `conditionNotes`, `location`, `locationDetail`, `description`,
   `transferredTo`, `purchaseDate`, `purchasePrice` (`amount` and `currency` only), `serialNumber`,
   `sourceUrl`, `customFields`, `photos` (its [image sources](#image-sources-in-the-document)), and the legacy `condition`.
   All of them are optional in the document; the name is required before the batch can be created.
   Server-owned values — IDs, UUIDs, timestamps, and the containing item — cannot be expressed, and
   any such property is rejected as unsupported.
+- `quantity` is the item's [Quantity](item-quantity.md), a JSON number. A string, `null`, or another type
+  is refused (`IMPORT_ITEM_NUMBER_EXPECTED`); a number outside the range or a fraction stays in the preview
+  with an inline `INVALID_QUANTITY` error. An omitted `quantity` means 1, so earlier documents stay valid.
 - `new` is the item's [New flag](item-new-flag.md). It must be `true` or `false`; any other value,
   including `null`, `"yes"`, or `1`, is refused (`IMPORT_ITEM_BOOLEAN_EXPECTED`) in the preview and
   the API alike. An omitted `new` creates the item with New = No. It is never read from the condition.

@@ -90,7 +90,7 @@ name, value, and serial number is invented.
 - **Locations and containers:** Camera Bag and Electronics Drawer in *Home / Office*, Archive Box in
   *Home / Storage*, Tool Cabinet in *Workshop*, and Camping Box in *Travel gear*. Their items inherit
   the container's location.
-- **Items:** 22 in total — Nikon F65, Nikkor 50mm lens, Speedlight flash, and film rolls in the Camera
+- **Items:** 22 in total — Nikon F65, Nikkor 50mm lens, Speedlight flash, and film rolls (quantity 5) in the Camera
   Bag; power bank, USB-C charger, and portable SSD in the Electronics Drawer; multimeter, cordless
   drill, and precision screwdriver set in the Tool Cabinet; handheld radio, compact flashlight, and
   first-aid pouch in the Camping Box; photo negatives, a magazine box, and a document folder in the

@@ -13,9 +13,9 @@ import { categoryList, categoryWithFields, fitResult, historyResult, inventorySu
 // server/src/services/itemHistoryService.js by mcp/test/tools.test.js; the image ships without them.
 export const CONDITION_FILTERS = ['broken', 'poor', 'fair', 'good', 'excellent', 'unset'];
 export const LIFECYCLE_FILTERS = ['active', 'all', 'retired'];
-export const HISTORY_TYPES = ['all', 'location', 'transfer', 'lifecycle', 'condition_usage'];
+export const HISTORY_TYPES = ['all', 'location', 'transfer', 'lifecycle', 'condition_usage', 'quantity'];
 // Atlas's sortable core columns that make sense to a conversation, under their Atlas keys.
-export const SORT_KEYS = ['name', 'category', 'condition', 'location', 'created', 'updated'];
+export const SORT_KEYS = ['name', 'category', 'condition', 'location', 'quantity', 'created', 'updated'];
 
 export const MAX_PAGE = 10000;
 export const MAX_PAGE_SIZE = 25;
@@ -39,6 +39,7 @@ export const TOOL_DEFINITIONS = {
     title: 'Search items',
     description: 'Search Inventory Atlas items by name and the text attributes Atlas searches (Specific location, serial number, Transferred To), ' +
       'optionally within one category, condition, or lifecycle view. Returns one bounded page of compact rows with ids for get_item. ' +
+      'One row is one record, which may stand for several identical units (quantity). ' +
       `Plain text matching, not semantic search. ${UNTRUSTED}`,
     inputSchema: z.object({
       query: z.string().trim().max(200).optional().describe('Text to look for; leave out to list every item of the view.'),
@@ -53,7 +54,7 @@ export const TOOL_DEFINITIONS = {
   },
   get_item: {
     title: 'Get item',
-    description: 'Read one item: description, category, condition, stored and inherited location, container and contents, custom field values, ' +
+    description: 'Read one item: description, quantity (the identical units the record stands for; the purchase price is their total), category, condition, stored and inherited location, container and contents, custom field values, ' +
       `purchase data, the open loan, and retirement. Photos are counted, never sent. ${UNTRUSTED}`,
     inputSchema: z.object({ item: itemId }).strict()
   },
@@ -66,7 +67,8 @@ export const TOOL_DEFINITIONS = {
   get_item_history: {
     title: 'Get item history',
     description: 'Read one page of an item\'s recorded activity history (moves, container changes, loans and returns, retire and restore, ' +
-      'New/Used changes with from/to new or used, and Condition grade changes with from/to a grade or null for not set), ' +
+      'New/Used changes with from/to new or used, Condition grade changes with from/to a grade or null for not set, ' +
+      'and Quantity changes with from/to and the signed delta), ' +
       `newest first. Pass next_cursor back as cursor for the following page; only recorded events exist. ${UNTRUSTED}`,
     inputSchema: z.object({
       item: itemId,
@@ -77,7 +79,7 @@ export const TOOL_DEFINITIONS = {
   },
   get_inventory_summary: {
     title: 'Get inventory summary',
-    description: 'Read the Dashboard figures Atlas computes: active and retired item counts, photo coverage, placement, items added in the ' +
+    description: 'Read the Dashboard figures Atlas computes: active and retired item counts, active physical units (the sum of quantities), photo coverage, placement, items added in the ' +
       'last 30 days, and the category, condition, and location breakdowns, for the whole inventory or one category.',
     inputSchema: z.object({ category_id: categoryId.optional().describe('Limit the summary to this category.') }).strict()
   },

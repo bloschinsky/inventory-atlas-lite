@@ -237,6 +237,8 @@
     "emptyCategoryText": "This category is valid but does not contain any items.",
     "emptyText": "Add your first item to start building the inventory dashboard.",
     "totalItems": "Total items",
+    "physicalUnits": "Physical units",
+    "physicalUnitsText": "Sum of the quantities of these items",
     "photoCoverage": "Photo coverage",
     "withPhotos": "{n} with photos",
     "withoutPhotos": "{n} without",
@@ -314,6 +316,7 @@
       "name": "Name",
       "category": "Category",
       "isNew": "New",
+      "quantity": "Quantity",
       "condition": "Condition",
       "conditionNotes": "Condition Notes",
       "location": "Location",
@@ -371,6 +374,16 @@
       "broken": "The item does not work correctly. Repair or replacement is necessary."
     },
     "notesHint": "Use Condition Notes for details that are not described by the grade."
+  },
+  "quantity": {
+    "badge": "Quantity: {n}",
+    "decrease": "Decrease quantity",
+    "increase": "Increase quantity",
+    "help": "How many identical units this record stands for. Units in another place, in another condition, or with their own serial number need separate records. An item that holds other items always has quantity 1.",
+    "duplicateHint": "The quantity was copied from the original: the new record stands for its own group of that size.",
+    "priceHelp": "Enter the total paid for all units of this record, not the price of one. Changing the quantity never changes the price.",
+    "priceTotal": "Total for all units of this record",
+    "wholeGroup": "This applies to the whole record (quantity: {n}), never to a part of it."
   },
   "tableView": {
     "columns": "Columns",
@@ -460,12 +473,13 @@
       "location": "Locations",
       "transfer": "Transfers",
       "lifecycle": "Lifecycle",
-      "condition_usage": "Condition & Usage"
+      "condition_usage": "Condition & Usage",
+      "quantity": "Quantity"
     },
     "loading": "Loading history…",
     "empty": "No changes recorded yet.",
     "emptyFiltered": "No changes of this kind recorded yet.",
-    "trackingNote": "History records moves, container changes, transfers, retirements, restorations, and New/Used and Condition changes from the moment each began to be tracked. Earlier changes are not shown.",
+    "trackingNote": "History records moves, container changes, transfers, retirements, restorations, and New/Used, Condition, and Quantity changes from the moment each began to be tracked. Earlier changes are not shown.",
     "loadMore": "Load more",
     "noLocation": "No location",
     "topLevel": "Top level",
@@ -487,7 +501,8 @@
       "retired": "Retired: {reason}",
       "restored": "Restored to inventory",
       "new_status_changed": "Usage status changed",
-      "condition_changed": "Condition changed"
+      "condition_changed": "Condition changed",
+      "quantity_changed": "Quantity changed"
     },
     "operations": {
       "bulk_move": "Bulk move",
@@ -2283,6 +2298,7 @@
     "IMPORT_DUPLICATE_CUSTOM_FIELD": "Item {index} sets custom field \"{field}\" more than once.",
     "IMPORT_ITEMS_MISSING": "The document must contain an \"items\" array.",
     "IMPORT_ITEM_NOT_OBJECT": "Item {index} must be a JSON object.",
+    "IMPORT_ITEM_NUMBER_EXPECTED": "Item {index} \"{property}\" must be a number without quotes.",
     "IMPORT_ITEM_BOOLEAN_EXPECTED": "Item {index} \"{property}\" must be true or false.",
     "IMPORT_ITEM_CONDITION_CONFLICT": "Item {index} has both \"condition\" and \"conditionNotes\". Keep only \"conditionNotes\".",
     "IMPORT_ITEM_TEXT_EXPECTED": "Item {index} \"{property}\" must be text or null.",
@@ -2319,11 +2335,14 @@
     "INVALID_PURCHASE_PRICE_AMOUNT": "Purchase price amount must be a non-negative decimal with up to four decimal places.",
     "INVALID_PURCHASE_PRICE_CURRENCY": "Purchase price currency must be a valid ISO 4217 code.",
     "INVALID_REQUEST": "The request is invalid.",
+    "INVALID_QUANTITY": "Quantity must be a whole number from 1 to {max}.",
     "INVALID_IS_NEW": "New must be true or false.",
     "INVALID_CONDITION_GRADE": "Condition must be Excellent, Good, Fair, Poor, Broken, or not set.",
     "INVALID_SERIAL_NUMBER": "Serial number must be text.",
     "INVALID_TRANSFERRED_TO": "Transferred To must be text.",
     "INVALID_LOCATION_DETAIL": "Specific location must be text.",
+    "ITEM_GROUP_CANNOT_CONTAIN": "“{name}” stands for {quantity} units, so nothing can be stored inside it. Only an item with quantity 1 can be a container.",
+    "ITEM_CONTAINER_QUANTITY": "This item contains {count} item, so its quantity must stay 1. Move the contents out first. | This item contains {count} items, so its quantity must stay 1. Move the contents out first.",
     "ITEM_CANNOT_CONTAIN_ITSELF": "An item cannot be stored inside itself.",
     "ITEM_HAS_CHILDREN": "This item contains {count} item. Move or delete it first. | This item contains {count} items. Move or delete them first.",
     "ITEM_NAME_REQUIRED": "Item name is required.",
@@ -2581,6 +2600,7 @@
     "ITEM_EDIT_ITEM_NOT_OBJECT": "\"item\" must be an object with the values of the item.",
     "ITEM_EDIT_ITEM_UNSUPPORTED_PROPERTY": "\"item\" has an unsupported property \"{property}\". Only these can be edited: {supported}.",
     "ITEM_EDIT_TEXT_EXPECTED": "\"{property}\" must be text or null.",
+    "ITEM_EDIT_NUMBER_EXPECTED": "\"{property}\" must be a number without quotes.",
     "ITEM_EDIT_BOOLEAN_EXPECTED": "\"{property}\" must be true or false.",
     "ITEM_EDIT_PRICE_NOT_OBJECT": "\"purchasePrice\" must be an object with \"amount\" and \"currency\", or null.",
     "ITEM_EDIT_PRICE_UNSUPPORTED_PROPERTY": "\"purchasePrice\" has an unsupported property \"{property}\". Supported properties: {supported}.",

@@ -16,6 +16,9 @@ separate container, room, or shelf entity.
 - Every container change and every effective-location change it causes, including those of all
   descendants of a moved container, is recorded in the [Item activity history](item-activity-history.md).
 - The selector never offers the edited item itself or anything already stored inside it.
+- An item with a [Quantity](item-quantity.md) above 1 is never a container: the selectors do not offer it,
+  and the API refuses it on every path (`ITEM_GROUP_CANNOT_CONTAIN`). An item with contents keeps
+  quantity 1 (`ITEM_CONTAINER_QUANTITY`).
 - **Item details** shows `Stored inside` with a link to the parent, and a **Contents** section
   listing the direct children with their thumbnails and links.
 - **Audit contents** in that **Contents** section starts a Verification run of the container's direct

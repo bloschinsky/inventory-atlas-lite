@@ -1,6 +1,7 @@
 import { httpError } from '../httpError.js';
 import { detectImageMime } from '../imageMime.js';
 import { CONDITION_GRADES, isConditionGrade } from '../../../shared/conditionGrades.js';
+import { isItemQuantity } from '../../../shared/itemQuantity.js';
 import { COLOR_PRESETS, customColor, encodeColor, normalizeHex, presetColor, readColor } from '../../../shared/colors.js';
 
 const baseFieldNames = [
@@ -12,7 +13,9 @@ const nullableString = { type: ['string', 'null'] };
 const IS_NEW = 'is_new';
 // The structured Condition: one of the fixed grade keys, or null when the evidence does not settle it.
 const CONDITION_GRADE = 'condition_grade';
-const extraBaseFields = [IS_NEW, CONDITION_GRADE];
+// How many identical units the user says they have, or null; never read from a photo or a pack size.
+const QUANTITY = 'quantity';
+const extraBaseFields = [IS_NEW, CONDITION_GRADE, QUANTITY];
 
 function responseSchema(categories) {
   return {
@@ -31,7 +34,8 @@ function responseSchema(categories) {
         properties: {
           ...Object.fromEntries(baseFieldNames.map(name => [name, nullableString])),
           [IS_NEW]: { type: 'boolean' },
-          [CONDITION_GRADE]: { type: ['string', 'null'], enum: [null, ...CONDITION_GRADES] }
+          [CONDITION_GRADE]: { type: ['string', 'null'], enum: [null, ...CONDITION_GRADES] },
+          [QUANTITY]: { type: ['integer', 'null'] }
         }
       },
       dynamicFields: {
@@ -68,6 +72,7 @@ Distinguish the commercial product name from model numbers, part numbers, serial
 Treat facts the user states in the description and clearly readable markings in the image as supported evidence. When both sources agree, combine them. When they add different details, merge the supported facts. When they conflict, do not silently choose one: use the most strongly supported value and add a warning that names the conflict so the user can resolve it during review.
 Set is_new to true only when the evidence explicitly establishes that the item is new or unused: the user says so, or readable labeling or context states it. Never infer it from a box, clean packaging, a pristine look, or the absence of visible wear; otherwise set is_new to false. Never derive is_new from the condition, or the condition from is_new.
 Set condition_grade only when the evidence clearly supports one grade: excellent (works correctly, no significant damage, at most very small signs of use), good (works correctly, visible signs of normal use), fair (works, significant wear or minor defects), poor (serious defects, works only partly or needs repair), or broken (does not work correctly, needs repair or replacement). Otherwise set condition_grade to null; never guess it. Put specific details of the physical state, such as scratches, defects, wear, missing parts, or battery state, in condition_notes, and never write New, Used, or a similar lifecycle state there.
+Set quantity only when the user's written description explicitly states how many identical physical units they own; otherwise set it to null. Never count units in the image, and never use a pack size, piece count, or capacity from a product name or label as the quantity.
 For a field of type color, return the lowercase preset name (${COLOR_PRESETS.map(preset => preset.key).join(', ')}) when the item's main color clearly belongs to that group; return an exact #RRGGBB value only when a specific shade is clearly established and no preset name fits; otherwise return null.
 Use only supported facts. Never invent unsupported values, serial numbers, purchase prices, purchase dates, locations, exact model or part numbers, or hidden technical specifications. Explicit user-provided values and visible image markings may be used. Use null when a value is unknown. Choose only a supplied category and only its field IDs. Return JSON only.`;
 
@@ -93,7 +98,7 @@ export function cleanString(value, maximum = 5000) {
   The model output is untrusted input: its shape is verified, unknown categories and fields are
   dropped, and every value is normalized to what the item form can actually accept.
 */
-function normalizeDraft(raw, categories, fields, hasImage) {
+function normalizeDraft(raw, categories, fields, { hasImage, hasDescription }) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw httpError(502, 'AI_INVALID_RESPONSE');
   const topLevelNames = ['observedMarkings', 'categoryId', 'confidence', 'needsDetailedImageAnalysis', 'baseFields', 'dynamicFields', 'warnings'];
   if (Object.keys(raw).some(name => !topLevelNames.includes(name)) ||
@@ -157,6 +162,8 @@ function normalizeDraft(raw, categories, fields, hasImage) {
   baseFields.is_new = source[IS_NEW] === true;
   // A grade outside the fixed scale is dropped rather than mapped to a near one.
   baseFields.condition_grade = isConditionGrade(source[CONDITION_GRADE]) ? source[CONDITION_GRADE] : null;
+  // Only the user's own words can state a quantity, so without a description there is none.
+  baseFields.quantity = hasDescription && isItemQuantity(source[QUANTITY]) ? source[QUANTITY] : null;
   return {
     categoryId: category?.id ?? null,
     confidence: Number.isFinite(raw.confidence) ? Math.min(1, Math.max(0, raw.confidence)) : null,
@@ -205,6 +212,6 @@ export class AiItemAnalysisService {
       schema: responseSchema(categories),
       task: 'create the item draft'
     });
-    return normalizeDraft(data, categories, fields, Boolean(upload));
+    return normalizeDraft(data, categories, fields, { hasImage: Boolean(upload), hasDescription: Boolean(description) });
   }
 }

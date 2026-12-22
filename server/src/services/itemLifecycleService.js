@@ -95,6 +95,7 @@ export class ItemLifecycleService {
       const parent = Number.isInteger(parentId) ? this.items.findRef(parentId) : null;
       if (!parent) throw httpError(400, 'PARENT_ITEM_NOT_FOUND');
       if (parent.lifecycle_status !== 'active') throw httpError(400, 'ITEM_PARENT_LIFECYCLE_MISMATCH');
+      this.itemService.assertSingleUnit(parent);
     }
     const location = body.location === undefined ? undefined : limitedText(body.location, Infinity);
     const locationDetail = body.location_detail === undefined ? undefined : validateLocationDetail(body.location_detail);

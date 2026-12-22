@@ -1,6 +1,7 @@
 import { CONDITION_GRADES } from '../../shared/conditionGrades.js';
 import { LIFECYCLE_STATUSES, RETIREMENT_REASONS } from '../../shared/itemLifecycle.js';
 import { FIELD_TYPES } from '../../shared/fieldDefinitions.js';
+import { MAX_ITEM_QUANTITY } from '../../shared/itemQuantity.js';
 
 /*
   The database schema and its migrations. Nothing here touches the file system or a particular
@@ -25,11 +26,13 @@ import { FIELD_TYPES } from '../../shared/fieldDefinitions.js';
   item_templates.location_detail, and the from_detail/to_detail of item_events; version 13 added
   database_metadata.content_language, the Preferred Content Language of the inventory; version 14 allowed
   the new_status_changed and condition_changed types in item_events.event_type; version 15 added
-  custom_fields.uuid, the identity of a field that a saved report preset refers to.
+  custom_fields.uuid, the identity of a field that a saved report preset refers to; version 16 added
+  the Quantity: items.quantity (1 for every existing item), the optional item_templates.quantity,
+  checklist_run_items.quantity_snapshot, and the quantity_changed type in item_events.event_type.
   user_version stays the source of truth: database_metadata.schema_version mirrors it and is written
   in the same transaction, so the two never disagree.
 */
-export const SCHEMA_VERSION = 15;
+export const SCHEMA_VERSION = 16;
 
 export const DEFAULT_DATABASE_NAME = 'Inventory Atlas';
 
@@ -45,7 +48,7 @@ export const TRACKED_TABLES = ['categories', 'custom_fields', 'items', 'item_fie
 // The kinds of user action that group history events, and the kinds of event one item can record.
 export const ITEM_OPERATION_TYPES = ['item_update', 'bulk_move', 'bulk_replace', 'transfer', 'return', 'retire', 'restore'];
 export const ITEM_EVENT_TYPES = ['location_changed', 'container_changed', 'recipient_changed', 'transferred', 'returned', 'retired', 'restored',
-  'new_status_changed', 'condition_changed'];
+  'new_status_changed', 'condition_changed', 'quantity_changed'];
 const quotedList = values => values.map(value => `'${value}'`).join(', ');
 
 // The custom field types a row may have; FIELD_TYPES is the one list of them.
@@ -54,6 +57,13 @@ const EVENT_TYPE_CHECK = `CHECK(event_type IN (${quotedList(ITEM_EVENT_TYPES)}))
 
 // Only a fixed grade key, or NULL for an unset Condition, can be stored, whatever writes the row.
 const CONDITION_GRADE_CHECK = `CHECK (condition_grade IN (${quotedList(CONDITION_GRADES)}))`;
+
+// How many identical units one record stands for: a stored integer from 1 to the shared bound. An
+// existing item, and an item of an older restored backup, is one unit.
+const QUANTITY_CHECK = `CHECK (typeof(quantity) = 'integer' AND quantity BETWEEN 1 AND ${MAX_ITEM_QUANTITY})`;
+const ITEM_QUANTITY = `INTEGER NOT NULL DEFAULT 1 ${QUANTITY_CHECK}`;
+// NULL means that a template sets no quantity.
+const TEMPLATE_QUANTITY = `INTEGER CHECK (quantity IS NULL OR (typeof(quantity) = 'integer' AND quantity BETWEEN 1 AND ${MAX_ITEM_QUANTITY}))`;
 
 /*
   The lifecycle columns of items. Every existing and new item is active with no retirement data; the
@@ -95,19 +105,20 @@ export const CURRENT_SCHEMA = {
   ...CORE_SCHEMA,
   categories: [...CORE_SCHEMA.categories, 'created_at', 'updated_at'],
   items: [...CORE_SCHEMA.items, 'condition_grade', 'condition_notes', 'purchase_date', 'purchase_price_amount', 'purchase_price_currency',
-    'serial_number', 'transferred_to', 'parent_item_id', 'last_verified_at', 'is_new', 'source_url', 'location_detail', 'created_at',
+    'serial_number', 'transferred_to', 'parent_item_id', 'last_verified_at', 'is_new', 'source_url', 'location_detail', 'quantity', 'created_at',
     'updated_at', ...LIFECYCLE_COLUMNS.map(([name]) => name)],
   custom_fields: [...CORE_SCHEMA.custom_fields, 'created_at', 'updated_at', 'uuid'],
   item_photos: [...CORE_SCHEMA.item_photos, 'sort_order', 'created_at'],
   item_templates: ['id', 'name', 'category_id', 'item_name', 'description', 'condition_grade', 'condition_notes', 'location', 'location_detail',
-    'purchase_date', 'purchase_price_amount', 'purchase_price_currency', 'serial_number', 'transferred_to', 'is_new', 'created_at', 'updated_at'],
+    'purchase_date', 'purchase_price_amount', 'purchase_price_currency', 'serial_number', 'transferred_to', 'is_new', 'quantity', 'created_at',
+    'updated_at'],
   item_template_field_values: ['id', 'template_id', 'field_id', 'value'],
   database_metadata: ['id', 'database_uuid', 'name', 'created_at', 'last_updated_at', 'schema_version', 'content_language'],
   checklists: ['id', 'name', 'description', 'mode', 'created_at', 'updated_at'],
   checklist_items: ['id', 'checklist_id', 'item_id', 'item_name_snapshot', 'sort_order', 'created_at'],
   checklist_runs: ['id', 'checklist_id', 'checklist_name_snapshot', 'mode', 'status', 'started_at', 'completed_at', 'created_at',
     'source', 'source_container_item_id', 'source_container_name_snapshot', 'audit_scope', 'skipped_retired_count'],
-  checklist_run_items: ['id', 'run_id', 'item_id', 'item_name_snapshot', 'position', 'status', 'checked_at', 'note'],
+  checklist_run_items: ['id', 'run_id', 'item_id', 'item_name_snapshot', 'position', 'status', 'checked_at', 'note', 'quantity_snapshot'],
   item_operations: ['id', 'type', 'created_at'],
   item_events: ['id', 'operation_id', 'item_id', 'event_type', 'occurred_at', 'from_value', 'to_value', 'from_item_id',
     'from_item_name', 'to_item_id', 'to_item_name', 'via_item_id', 'via_item_name', 'transfer_id', 'from_detail', 'to_detail'],
@@ -158,7 +169,7 @@ const inCheckPattern = column => new RegExp(`CHECK\\s*\\(\\s*${column}\\s+IN\\s*
 
 /*
   The tables whose list CHECK grew in a later version: custom_fields.type (version 10, the color type)
-  and item_events.event_type (version 14, the New/Used and Condition events).
+  and item_events.event_type (version 14, the New/Used and Condition events; version 16, the Quantity event).
 */
 const CHECK_REBUILDS = [
   { table: 'custom_fields', pattern: inCheckPattern('type'), check: FIELD_TYPE_CHECK },
@@ -245,6 +256,7 @@ const migrate = (connection, rebuilds) => connection.transaction(() => {
       last_verified_at TEXT,
       is_new INTEGER NOT NULL DEFAULT 0 CHECK (is_new IN (0, 1)),
       source_url TEXT,
+      quantity ${ITEM_QUANTITY},
       ${LIFECYCLE_COLUMNS.map(([name, definition]) => `${name} ${definition},`).join(' ')}
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -295,6 +307,7 @@ const migrate = (connection, rebuilds) => connection.transaction(() => {
       transferred_to TEXT,
       -- NULL leaves the New flag of items created from the template at its own default.
       is_new INTEGER CHECK (is_new IN (0, 1)),
+      quantity ${TEMPLATE_QUANTITY},
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
@@ -364,7 +377,9 @@ const migrate = (connection, rebuilds) => connection.transaction(() => {
       position INTEGER NOT NULL,
       status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'confirmed', 'missing')),
       checked_at TEXT,
-      note TEXT
+      note TEXT,
+      -- The expected units when the run started; NULL for runs older than the Quantity.
+      quantity_snapshot INTEGER
     );
     -- Item activity history: one operation per confirmed user action, and one compact event per
     -- meaningful change of one item. Events keep exact snapshots (location text, container and
@@ -447,7 +462,9 @@ const migrate = (connection, rebuilds) => connection.transaction(() => {
     // Version 11: existing items have no source page.
     ['source_url', 'TEXT'],
     // Version 12: existing items have no Specific location.
-    ['location_detail', 'TEXT']
+    ['location_detail', 'TEXT'],
+    // Version 16: every existing item is one unit; no history event is made up for it.
+    ['quantity', ITEM_QUANTITY]
   ];
   for (const [name, definition] of missingItemColumns) {
     if (!itemColumns.has(name)) connection.exec(`ALTER TABLE items ADD COLUMN ${name} ${definition}`);
@@ -456,6 +473,10 @@ const migrate = (connection, rebuilds) => connection.transaction(() => {
   const templateColumns = new Set(connection.prepare('PRAGMA table_info(item_templates)').all().map(column => column.name));
   if (!templateColumns.has('is_new')) connection.exec('ALTER TABLE item_templates ADD COLUMN is_new INTEGER CHECK (is_new IN (0, 1))');
   if (!templateColumns.has('location_detail')) connection.exec('ALTER TABLE item_templates ADD COLUMN location_detail TEXT');
+  if (!templateColumns.has('quantity')) connection.exec(`ALTER TABLE item_templates ADD COLUMN quantity ${TEMPLATE_QUANTITY}`);
+  // Version 16: older runs never recorded a quantity, so theirs stays unknown instead of being guessed.
+  const runItemColumns = new Set(connection.prepare('PRAGMA table_info(checklist_run_items)').all().map(column => column.name));
+  if (!runItemColumns.has('quantity_snapshot')) connection.exec('ALTER TABLE checklist_run_items ADD COLUMN quantity_snapshot INTEGER');
   // Version 12: events recorded before it named no Specific location, so theirs stays unset.
   const eventColumns = new Set(connection.prepare('PRAGMA table_info(item_events)').all().map(column => column.name));
   for (const name of ['from_detail', 'to_detail']) {

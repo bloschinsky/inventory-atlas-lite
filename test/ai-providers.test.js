@@ -488,6 +488,34 @@ test('AI Add Item offers the New flag and only keeps an explicit true', async ()
   }
 });
 
+test('AI Add Item takes a quantity only from the written description, never from a photo alone', async () => {
+  let quantity;
+  let categoryId;
+  const reply = () => ({
+    observedMarkings: [], categoryId, confidence: 0.9, needsDetailedImageAnalysis: false,
+    baseFields: {
+      name: 'AA batteries, pack of 24', description: null, condition_notes: null, location: null, purchase_date: null,
+      purchase_price_amount: null, purchase_price_currency: null, serial_number: null, is_new: true, quantity
+    },
+    dynamicFields: [], warnings: []
+  });
+  const features = buildFeatures({ settings: ollama, capabilities: { imageInput: true }, reply });
+  categoryId = features.categoryService.create({ name: 'Supplies' }).id;
+  const draft = async (image, description) => (await features.aiItemAnalysisService.analyze(image, description)).baseFields.quantity;
+
+  quantity = 3;
+  assert.equal(await draft(null, 'I have three packs of batteries'), 3);
+  assert.equal(await draft({ buffer: pngBytes, mimetype: 'image/png' }, ''), null, 'a count read from the image is dropped');
+  // Anything that is no quantity leaves the form at its own value.
+  for (const value of [null, 0, 2.5, '3']) {
+    quantity = value;
+    assert.equal(await draft(null, 'Some batteries'), null);
+  }
+  const { schema, instructions } = features.calls[0].request;
+  assert.deepEqual(schema.properties.baseFields.properties.quantity, { type: ['integer', 'null'] });
+  assert.match(instructions, /never use a pack size/);
+});
+
 test('AI Add Item proposes a structured Condition only from the fixed grades and keeps details as notes', async () => {
   let grade;
   let categoryId;

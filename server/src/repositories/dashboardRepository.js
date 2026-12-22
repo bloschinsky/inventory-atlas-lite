@@ -23,12 +23,14 @@ export class DashboardRepository {
     };
   }
 
+  // physicalUnits is the one figure that adds up quantities; every other one counts records.
   // A purchase date or price counts only in the form the item validation stores: a real calendar
   // date, and an amount together with its currency.
   itemMetrics(categoryId, now) {
     const { clause, params } = this.scope(categoryId);
     return this.db.prepare(`
       SELECT COUNT(*) AS totalItems,
+        COALESCE(SUM(i.quantity), 0) AS physicalUnits,
         COALESCE(SUM(EXISTS(SELECT 1 FROM item_photos p WHERE p.item_id = i.id)), 0) AS withPhotos,
         COALESCE(SUM(CASE WHEN i.parent_item_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS insideContainer,
         COALESCE(SUM(CASE WHEN i.parent_item_id IS NULL AND TRIM(COALESCE(i.location, '')) != '' THEN 1 ELSE 0 END), 0) AS directLocation,

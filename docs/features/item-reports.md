@@ -104,7 +104,7 @@ a report: its fields are chosen separately.
 ## Field identity
 
 - **Core fields** have stable keys `core:<attribute>`: `name`, `category`, `description`, `condition`,
-  `conditionNotes`, `isNew`, `lifecycle`, `location`, `locationDetail`, `storedInside`,
+  `conditionNotes`, `isNew`, `quantity`, `lifecycle`, `location`, `locationDetail`, `storedInside`,
   `purchaseDate`, `purchasePrice`, `serialNumber`, `transferredTo`, `sourceUrl`, `retiredAt`,
   `retiredReason`, `retiredRecipient`, `retiredNote`, `created`, `updated`. Photos, ids, and other
   internal columns are not reportable.

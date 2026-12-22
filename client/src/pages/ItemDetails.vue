@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n';
 import { api } from '../api.js';
 import { can } from '../auth.js';
 import { PERMISSIONS } from '../../../shared/permissions.js';
-import { formatDate, formatDateTime, formatMoney } from '../i18n/index.js';
+import { formatDate, formatDateTime, formatMoney, formatNumber } from '../i18n/index.js';
 import { placementText } from '../itemColumns.js';
 import { closeItemOverlay, itemOverlay, itemOverlayKey, showsItem } from '../itemOverlay.js';
 import { toggleLabelSelection } from '../labelSelection.js';
@@ -17,6 +17,7 @@ import ItemDialogLayer from '../components/ItemDialogLayer.vue';
 import ItemPhotoViewer from '../components/ItemPhotoViewer.vue';
 import ItemLifecycleBadge from '../components/ItemLifecycleBadge.vue';
 import ItemNewStatusBadge from '../components/ItemNewStatusBadge.vue';
+import ItemQuantityBadge from '../components/ItemQuantityBadge.vue';
 import ItemQrDialog from '../components/ItemQrDialog.vue';
 import ConditionGradeBadge from '../components/ConditionGradeBadge.vue';
 import ItemThumbnail from '../components/ItemThumbnail.vue';
@@ -353,6 +354,12 @@ onMounted(load);
           <div class="card-body">
             <dl class="row mb-0">
               <dt class="col-sm-4">
+                {{ $t('items.fields.quantity') }}
+              </dt>
+              <dd class="col-sm-8">
+                {{ formatNumber(item.quantity) }}
+              </dd>
+              <dt class="col-sm-4">
                 {{ $t('itemDetails.inventory') }}
               </dt>
               <dd class="col-sm-8">
@@ -425,7 +432,12 @@ onMounted(load);
                   {{ $t('items.fields.purchasePrice') }}
                 </dt>
                 <dd class="col-sm-8 text-break">
-                  {{ formatMoney(item.purchase_price.amount, item.purchase_price.currency) }}
+                  {{ formatMoney(item.purchase_price.amount, item.purchase_price.currency) }}<span
+                    v-if="item.quantity > 1"
+                    class="d-block meta-text"
+                  >
+                    {{ $t('quantity.priceTotal') }}
+                  </span>
                 </dd>
               </template>
               <template v-if="item.serial_number">
@@ -557,6 +569,10 @@ onMounted(load);
                   >
                     {{ child.name }}
                   </RouterLink>
+                  <ItemQuantityBadge
+                    class="ms-2"
+                    :quantity="child.quantity"
+                  />
                   <ItemLifecycleBadge
                     class="ms-2"
                     :status="child.lifecycle_status"

@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.87.0",
+    "date": "2026-12-22",
+    "changes": [
+      "An item can now stand for several identical units, such as 12 cables or 4 chairs. Set the Quantity in the item form; every existing item has quantity 1.",
+      "The Items list marks such items with ×12 beside the name, and Quantity can be shown as a sortable column. Every change is listed in the item's History with the old and new number and the difference.",
+      "The Dashboard shows Physical units, the sum of all quantities, next to the number of items.",
+      "Moving, lending, or retiring an item applies to its whole quantity. An item with more than one unit cannot hold other items, and the purchase price is always the total for all units.",
+      "Quantity also works in templates, Duplicate, Batch Add from JSON, Edit as JSON, reports, and checklists. AI Add Item fills it only when you write how many you have."
+    ]
+  },
+  {
     "version": "0.86.0",
     "date": "2026-12-22",
     "changes": [

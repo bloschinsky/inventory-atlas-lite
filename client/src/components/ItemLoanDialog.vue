@@ -1,6 +1,7 @@
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { api, jsonOptions } from '../api.js';
+import { formatNumber } from '../i18n/index.js';
 import FieldAutocomplete from './FieldAutocomplete.vue';
 
 /*
@@ -80,6 +81,12 @@ onBeforeUnmount(() => {
         <div class="modal-body">
           <p class="text-secondary">
             {{ transfer ? $t('transfer.returnIntro', { name: transfer.recipient }) : $t('transfer.intro') }}
+          </p>
+          <p
+            v-if="item.quantity > 1"
+            class="text-secondary"
+          >
+            {{ $t('quantity.wholeGroup', { n: formatNumber(item.quantity) }) }}
           </p>
           <div
             v-if="!transfer"

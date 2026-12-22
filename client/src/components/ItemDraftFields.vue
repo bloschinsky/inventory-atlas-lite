@@ -7,6 +7,7 @@ import ConditionHelpDialog from './ConditionHelpDialog.vue';
 import FieldAutocomplete from './FieldAutocomplete.vue';
 import ItemDialogLayer from './ItemDialogLayer.vue';
 import LocationAutocomplete from './LocationAutocomplete.vue';
+import QuantityInput from './QuantityInput.vue';
 import TranslateFieldButton from './TranslateFieldButton.vue';
 import TranslateFieldDialog from './TranslateFieldDialog.vue';
 import { CONDITION_GRADES_BEST_FIRST } from '../conditionGrades.js';
@@ -14,7 +15,7 @@ import { CONDITION_GRADES_BEST_FIRST } from '../conditionGrades.js';
 /*
   The item values shared by the item form and the template editor, bound to the form state of
   useItemDraftForm. For a template every value is an optional default: the item name may stay empty
-  and a yes/no field may stay unset. An existing item's yes/no field that has no value (and a copy
+  and the Quantity or a yes/no field may stay unset. An existing item's yes/no field that has no value (and a copy
   of one, or one cleared through Edit as JSON) offers and shows Not set, so the form never sets it
   unasked; a new item's starts at No. A duplicated item only gets a hint next to its copied serial
   number. The default slot sits before the description, for the item's container picker.
@@ -107,6 +108,28 @@ async function applyTranslation(text) {
         {{ c.name }}
       </option>
     </select>
+  </div>
+  <div class="mb-3">
+    <label
+      class="form-label"
+      for="item-quantity"
+    >{{ $t('items.fields.quantity') }}</label>
+    <QuantityInput
+      v-model="form.quantity"
+      input-id="item-quantity"
+      :required="!template"
+      describedby="item-quantity-help"
+      :placeholder="template ? $t('templates.notSet') : undefined"
+    />
+    <div
+      id="item-quantity-help"
+      class="form-text"
+    >
+      {{ $t('quantity.help') }}
+      <template v-if="duplicate && form.quantity > 1">
+        {{ $t('quantity.duplicateHint') }}
+      </template>
+    </div>
   </div>
   <!-- New is the item's own yes/no state; Condition and Condition Notes describe the physical state on their own. -->
   <div
@@ -353,6 +376,9 @@ async function applyTranslation(text) {
       </select>
     </div>
     <div class="form-text">
+      <template v-if="form.quantity > 1">
+        {{ $t('quantity.priceHelp') }}
+      </template>
       {{ $t('itemForm.priceHelp') }}
     </div>
   </div>

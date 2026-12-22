@@ -15,7 +15,7 @@ sourcing: nothing is ever rebuilt from the log.
 - **Item details** has a **History** card with the five newest entries and **View full history**,
   which opens `/items/:id/history` as an **Item History** dialog over the same Item details page
   (see *Full history dialog* below): a Tabler timeline, newest first, with **All | Locations |
-  Transfers | Lifecycle | Condition & Usage** filters (separate buttons that wrap on narrow screens),
+  Transfers | Lifecycle | Condition & Usage | Quantity** filters (separate buttons that wrap on narrow screens),
   **Load more** (20 per page), loading, empty, and error states, and a closing note that changes from
   before they were tracked are not shown. Both work on phones (no horizontal scrolling) and in
   English and Ukrainian.
@@ -72,6 +72,7 @@ before and after `mutate()` inside one transaction and records only real differe
 | `restored` | Restore to inventory, for the item and its contents | `to_value`/`to_detail` the effective location and specific location it came back to, `to_item_*` its new container; contents get `via_item_*` |
 | `new_status_changed` | the item's own `is_new` changed (schema version 14) | `from_value`/`to_value` the stable keys `new` or `used` |
 | `condition_changed` | the item's own `condition_grade` changed, in either direction (schema version 14) | `from_value`/`to_value` a grade key (`excellent`, `good`, `fair`, `poor`, `broken`) or `NULL` for Not set |
+| `quantity_changed` | the item's own [Quantity](item-quantity.md) changed (schema version 16) | `from_value`/`to_value` the old and new number as text |
 
 - Free-text locations and recipients are compared trimmed and case-insensitively (the same rule the
   Hierarchy groups by); blank is no value. Snapshots keep the exact text.
@@ -162,14 +163,15 @@ start, due date, end, and notes in one row; the `transferred`/`returned` events 
 
 ## API
 
-- `GET /api/items/:id/history?type=all|location|transfer|lifecycle|condition_usage&limit=1..50&cursor=<event id>` →
+- `GET /api/items/:id/history?type=all|location|transfer|lifecycle|condition_usage|quantity&limit=1..50&cursor=<event id>` →
   `{ events, next_cursor }`, ordered by `occurred_at DESC, id DESC` with keyset pagination (default
   20). The cursor is the last event id of the previous page and must belong to the item. Codes:
   `INVALID_HISTORY_FILTER`, `INVALID_HISTORY_CURSOR`, `ITEM_NOT_FOUND`.
 - An event: `id`, `operation_id`, `operation_type`, `type`, `occurred_at`, `from`, `to`, `from_item`,
   `to_item`, `via_item` (`{ id, name, exists }` or `null`), and `transfer` (the loan row or `null`).
   Types are stable keys; the browser translates them, so events read the same in every language.
-  `condition_usage` shows `new_status_changed` and `condition_changed`; `all` shows every type, and the
+  A `quantity_changed` event also has `delta`, the signed difference as a number.
+  `condition_usage` shows `new_status_changed` and `condition_changed`, `quantity` shows `quantity_changed`; `all` shows every type, and the
   other filters are unchanged. An unset grade travels as JSON `null`, never the string `"null"`. The
   read-only MCP adapter's `get_item_history` accepts the same filter.
 - `POST /api/items/:id/transfers` `{ recipient, transferred_at?, expected_return_on?, note? }` → 201

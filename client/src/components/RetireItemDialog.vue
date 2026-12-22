@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api, jsonOptions } from '../api.js';
+import { formatNumber } from '../i18n/index.js';
 import { MAX_RETIREMENT_NOTE, MAX_RETIREMENT_RECIPIENT, RETIREMENT_REASONS } from '../../../shared/itemLifecycle.js';
 
 /*
@@ -101,6 +102,12 @@ onBeforeUnmount(() => {
             class="text-secondary"
           >
             {{ $t('lifecycle.retire.intro') }}
+          </p>
+          <p
+            v-if="item.quantity > 1"
+            class="text-secondary"
+          >
+            {{ $t('quantity.wholeGroup', { n: formatNumber(item.quantity) }) }}
           </p>
           <fieldset
             v-if="contentCount && !loan"

@@ -13,7 +13,8 @@ the Details card when populated. Existing items remain valid with all three prop
   `purchase_price_currency` columns. The amount is a validated fixed-point decimal string with up
   to four decimal places, avoiding JavaScript floating-point conversion. Currency is an uppercase
   ISO 4217 code. The API exposes the pair as `purchase_price: { amount, currency }`, or `null` when
-  no amount is set.
+  no amount is set. It is always the total for the record: an item with a [Quantity](item-quantity.md)
+  above 1 says so in the form and the details, and no quantity change recalculates it.
 - `serial_number` is nullable text limited to 255 characters. Outer whitespace is trimmed, while
   case, separators, spaces inside the value, and leading zeroes are preserved.
 - The server rejects malformed dates, negative or non-decimal amounts, unsupported currency codes,

@@ -19,7 +19,8 @@ which offers **Retry**.
 Row 1 — four responsive KPI cards:
 
 - **Total items**: the number of all items in scope, including items used as containers, with the
-  scope name. No chart.
+  scope name. No chart. Below it, **Physical units** is the sum of the [quantities](item-quantity.md) of
+  the same items (`physicalUnits`); every other figure of the page counts records.
 - **Photo coverage**: a radial gauge with the percentage in its center, and the with-photos and
   without-photos counts as text below it.
 - **Placement status**: a 100% stacked horizontal bar of Inside a container, Direct location, and

@@ -107,7 +107,7 @@ test('the Details card labels Inventory, New / Used, and Condition apart', async
 
   await page.goto(`/items/${graded.id}`);
   await expect(detail(page, 'Condition Notes')).toBeVisible();
-  expect((await detailsTerms(page).allInnerTexts()).slice(0, 4)).toEqual(['Inventory', 'New / Used', 'Condition', 'Condition Notes']);
+  expect((await detailsTerms(page).allInnerTexts()).slice(0, 5)).toEqual(['Quantity', 'Inventory', 'New / Used', 'Condition', 'Condition Notes']);
   await expect(page.locator('dt:text-is("New")')).toHaveCount(0);
   await expect(detail(page, 'Inventory')).toHaveText('Active');
   await expect(detail(page, 'Inventory').locator('.badge')).toHaveClass(/bg-primary-subtle text-primary-emphasis/);

@@ -4,7 +4,7 @@ import { itemImportRequestBody, readItemImportDocument } from '../../../shared/i
 import { readBatchPhotos, verifyBatchPhotos } from '../../../shared/batchPhotos.js';
 import { isCustomColumnKey } from '../../../shared/itemColumns.js';
 import { buildItemColumns } from './itemColumns.js';
-import { readFieldValues, readItemDetails, requiredText, validateIsNew, validateSourceUrl } from '../../../shared/itemValidation.js';
+import { readFieldValues, readItemDetails, requiredText, validateIsNew, validateQuantity, validateSourceUrl } from '../../../shared/itemValidation.js';
 import { isConditionGrade } from '../../../shared/conditionGrades.js';
 import { COLOR_KEYS } from '../../../shared/colors.js';
 import { LIFECYCLE_FILTERS } from '../../../shared/itemLifecycle.js';
@@ -282,6 +282,7 @@ export class ItemService {
     const parent = Number.isInteger(parentId) ? this.items.findRef(parentId) : null;
     if (!parent) throw httpError(400, 'PARENT_ITEM_NOT_FOUND');
     this.assertSameLifecycle(parent, item?.lifecycle_status ?? 'active');
+    this.assertSingleUnit(parent);
     if (item) this.assertCanContain(parentId, [item.id]);
     return parentId;
   }
@@ -289,6 +290,21 @@ export class ItemService {
   // A container and its contents always share one lifecycle status.
   assertSameLifecycle(parent, status) {
     if (parent.lifecycle_status !== status) throw httpError(400, 'ITEM_PARENT_LIFECYCLE_MISMATCH');
+  }
+
+  /*
+    A record of several units stands for all of them at once, so it can lie inside a container but is
+    never one itself: which unit would hold the contents is unknown. This is the destination side of the
+    rule, for every way of storing something; assertQuantityFits() is the other side.
+  */
+  assertSingleUnit(parent) {
+    if (parent.quantity > 1) throw httpError(409, 'ITEM_GROUP_CANNOT_CONTAIN', { name: parent.name, quantity: parent.quantity });
+  }
+
+  // An item that holds others, active or retired, stays one unit until its contents are moved out.
+  assertQuantityFits(item, quantity) {
+    const contained = quantity > 1 ? this.items.countChildren(item.id) : 0;
+    if (contained) throw httpError(409, 'ITEM_CONTAINER_QUANTITY', { count: contained });
   }
 
   /*
@@ -359,6 +375,7 @@ export class ItemService {
       const parent = Number.isInteger(parentId) ? this.items.findRef(parentId) : null;
       if (!parent) throw httpError(400, 'PARENT_ITEM_NOT_FOUND');
       this.assertSameLifecycle(parent, 'active');
+      this.assertSingleUnit(parent);
       const retired = selected.filter(item => item.lifecycle_status !== 'active').length;
       if (retired) throw httpError(409, 'BULK_MOVE_RETIRED_ITEMS', { count: retired });
       const roots = this.selectionRoots(selected);
@@ -383,11 +400,14 @@ export class ItemService {
     const categoryId = Number.parseInt(body?.category_id);
     if (!this.categories.findById(categoryId)) throw httpError(400, 'CATEGORY_REQUIRED');
     const values = readFieldValues(body.field_values, this.fields.listTypesByCategory(categoryId));
+    const quantity = validateQuantity(body.quantity, item?.quantity);
+    if (item) this.assertQuantityFits(item, quantity);
     const parentId = this.resolveParentId(body.parent_item_id, item);
     return {
       values,
       attributes: {
-        name, categoryId, isNew: validateIsNew(body.is_new), ...readItemDetails(body, item), sourceUrl: validateSourceUrl(body.source_url), parentId
+        name, categoryId, quantity, isNew: validateIsNew(body.is_new), ...readItemDetails(body, item),
+        sourceUrl: validateSourceUrl(body.source_url), parentId
       }
     };
   }

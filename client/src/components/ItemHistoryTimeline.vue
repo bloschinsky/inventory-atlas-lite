@@ -2,10 +2,10 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
-  IconArchive, IconArrowBackUp, IconBox, IconHeartbeat, IconMapPin, IconRestore, IconSparkles, IconUserEdit, IconUserShare
+  IconArchive, IconArrowBackUp, IconBox, IconHeartbeat, IconMapPin, IconRestore, IconSparkles, IconStack2, IconUserEdit, IconUserShare
 } from '@tabler/icons-vue';
 import { api } from '../api.js';
-import { formatDate, formatDateTime } from '../i18n/index.js';
+import { formatDate, formatDateTime, formatNumber } from '../i18n/index.js';
 import { placementText } from '../itemColumns.js';
 import ConditionGradeBadge from './ConditionGradeBadge.vue';
 import ItemNewStatusBadge from './ItemNewStatusBadge.vue';
@@ -22,7 +22,7 @@ const props = defineProps({
 });
 
 const { t } = useI18n();
-const FILTERS = ['all', 'location', 'transfer', 'lifecycle', 'condition_usage'];
+const FILTERS = ['all', 'location', 'transfer', 'lifecycle', 'condition_usage', 'quantity'];
 const PREVIEW_SIZE = 5;
 const PAGE_SIZE = 20;
 const ICONS = {
@@ -34,7 +34,8 @@ const ICONS = {
   retired: { icon: IconArchive, color: 'bg-secondary-lt' },
   restored: { icon: IconRestore, color: 'bg-teal-lt' },
   new_status_changed: { icon: IconSparkles, color: 'bg-lime-lt' },
-  condition_changed: { icon: IconHeartbeat, color: 'bg-purple-lt' }
+  condition_changed: { icon: IconHeartbeat, color: 'bg-purple-lt' },
+  quantity_changed: { icon: IconStack2, color: 'bg-cyan-lt' }
 };
 
 // New/Used and Condition changes show the same badges as the item itself, with their text.
@@ -87,6 +88,10 @@ const toPlacement = event => placementText(event.to, event.to_detail) || t('hist
 function change(event) {
   if (event.type === 'location_changed') return [fromPlacement(event), toPlacement(event)];
   if (event.type === 'recipient_changed') return [event.from || t('history.nobody'), event.to || t('history.nobody')];
+  if (event.type === 'quantity_changed') {
+    const delta = `${event.delta > 0 ? '+' : '−'}${formatNumber(Math.abs(event.delta))}`;
+    return [formatNumber(Number(event.from)), `${formatNumber(Number(event.to))} (${delta})`];
+  }
   return null;
 }
 
@@ -106,7 +111,7 @@ defineExpose({ reload: () => load() });
 
 <template>
   <div>
-    <!-- Separate buttons that wrap, so five filters never overflow a phone screen. -->
+    <!-- Separate buttons that wrap, so the filters never overflow a phone screen. -->
     <div
       v-if="!preview"
       class="d-flex flex-wrap gap-2 mb-3"

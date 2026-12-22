@@ -31,6 +31,7 @@ not a backup format, an item creation flow, or a second update API.
   "category": "Books & Publications",
   "item": {
     "name": "Example book",
+    "quantity": 1,
     "new": false,
     "conditionGrade": "good",
     "conditionNotes": "",
@@ -90,7 +91,7 @@ order, with an `AppError` code each:
 - Only own properties are read, so a `__proto__` key is just an unknown property, and so is an empty
   name (`""`) at any level.
 - **Omitted** properties, custom fields, and price members keep the current value. An explicit `""` or
-  `null` asks to clear where the type permits; `new` must be a boolean, and the name cannot be cleared
+  `null` asks to clear where the type permits; `quantity` must be a number, `new` must be a boolean, and the name cannot be cleared
   (its review row shows `ITEM_NAME_REQUIRED`). `false` and `0` are values, never empty.
 - A yes/no custom field is nullable, as stored: an item without a value exports it as `null`, never as
   `false`, and the edit form keeps it **Not set** (`draftFromItem()` keeps unset values), so saving the
@@ -122,7 +123,7 @@ order, with an `AppError` code each:
   value, the yes/no select, the color picker, date and text inputs. The change kind and error are
   recomputed on every edit.
 - A row starts selected only for a valid ordinary change: never a clearing, never an invalid value, and
-  never a sensitive attribute (location, Specific location, New, Condition, purchase date and price,
+  never a sensitive attribute (Quantity, location, Specific location, New, Condition, purchase date and price,
   serial number, Transferred To). **Select all** selects every valid change; **Select none** clears.
 - **Apply N changes** is disabled with nothing to apply. It refuses if the form changed since the
   preview, then `applyItemEdit()` writes only the chosen values into the form. Nothing is stored:

@@ -100,6 +100,10 @@ body.app-menu-open { overflow: hidden; }
 .vue-flow__node.selected .hierarchy-node { outline: 2px solid var(--tblr-primary); outline-offset: 2px; }
 
 /* Item cards on narrow screens */
+/* The minus and plus buttons replace the browser's own spinner. */
+.app-quantity-input { max-width: 14rem; }
+.app-quantity-input input { appearance: textfield; }
+.app-quantity-input input::-webkit-inner-spin-button, .app-quantity-input input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .item-card-link { color: var(--tblr-body-color); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
 .item-card-link:hover { color: var(--tblr-primary); text-decoration: underline; }
 .item-card .btn { min-height: 44px; }

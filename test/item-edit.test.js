@@ -63,7 +63,7 @@ const create = ({ items, books, fields }, changes = {}) => items.create({
 // The item form as the browser fills it from the item details (useItemDraftForm and draftFromItem):
 // an unset custom value, a yes/no one included, stays unset.
 const formOf = item => ({
-  name: item.name, category_id: item.category_id, description: item.description || '', is_new: item.is_new,
+  name: item.name, category_id: item.category_id, description: item.description || '', quantity: item.quantity, is_new: item.is_new,
   condition_grade: item.condition_grade || null, condition_notes: item.condition_notes || '', location: item.location || '',
   location_detail: item.location_detail || '', purchase_date: item.purchase_date || '',
   purchase_price: item.purchase_price ? { ...item.purchase_price } : { amount: '', currency: 'UAH' }, serial_number: item.serial_number || '',
@@ -101,7 +101,7 @@ test('the export carries the identity and every value with its type, and a round
   assert.match(document.schema, /^[0-9a-f]{64}$/);
   assert.equal(document.category, 'Books & Publications');
   assert.deepEqual(document.item, {
-    name: 'Кобзар', new: false, conditionGrade: 'good', conditionNotes: '', location: 'Shelf A', locationDetail: '',
+    name: 'Кобзар', quantity: 1, new: false, conditionGrade: 'good', conditionNotes: '', location: 'Shelf A', locationDetail: '',
     description: 'Перше видання 🙂', transferredTo: '', purchaseDate: '2026-12-10',
     // 12.50 is kept as written: as a number it would read back as 12.5.
     purchasePrice: { amount: '12.50', currency: 'EUR' }, serialNumber: '', sourceUrl: '',
@@ -116,7 +116,7 @@ test('the export carries the identity and every value with its type, and a round
   assert.ok(json.endsWith('\n'));
   assert.equal(itemEditFileName(item.uuid), `item-${item.uuid}-edit.json`);
   const all = rows(JSON.parse(json));
-  assert.equal(all.length, 12 + FIELDS.length);
+  assert.equal(all.length, 13 + FIELDS.length);
   assert.ok(all.every(row => itemEditChange(row, row.proposed) === 'unchanged' && !row.selected), 'a round trip proposes no change');
   // Unset values export as their empty value and read back unchanged too.
   const blank = create(setup, { name: 'Blank', condition_grade: null, purchase_date: '', purchase_price: null, field_values: {} });
@@ -258,7 +258,7 @@ test('a repeated member or an empty unknown name refuses the document instead of
   duplicate(json.replace('"Pages":', '"Pag\\u0065s": 1, "Pages":'), 'item.customFields.Pages');
   // The same name in different objects, and a string value that looks like a name, are fine.
   assert.deepEqual(Object.keys(parse(json.replace('"description": "Перше видання 🙂"', '"description": "\\"name\\": 1, {\\"name\\"}"'))), [
-    'name', 'new', 'conditionGrade', 'conditionNotes', 'location', 'locationDetail', 'description', 'transferredTo', 'purchaseDate', 'purchasePrice',
+    'name', 'quantity', 'new', 'conditionGrade', 'conditionNotes', 'location', 'locationDetail', 'description', 'transferredTo', 'purchaseDate', 'purchasePrice',
     'serialNumber', 'sourceUrl', ...fields.map(field => `field:${field.id}`)
   ]);
   // Format JSON reads the text as strictly: a duplicate is never formatted away.

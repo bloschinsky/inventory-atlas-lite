@@ -7,6 +7,7 @@
 import { AppError } from './appError.js';
 import { isConditionGrade } from './conditionGrades.js';
 import { encodeColor, readColor } from './colors.js';
+import { DEFAULT_ITEM_QUANTITY, MAX_ITEM_QUANTITY, isItemQuantity } from './itemQuantity.js';
 
 const invalid = (code, params) => new AppError(code, params, 400);
 
@@ -100,6 +101,20 @@ export const validateIsNew = value => {
 
 // A template may leave the New flag unset (null), so items created from it keep their own default.
 export const validateTemplateIsNew = value => (value === null || value === undefined ? null : validateIsNew(value));
+
+/*
+  The Quantity is a whole JSON number from 1 to MAX_ITEM_QUANTITY. Only an omitted one is filled in:
+  with the saved quantity of an update, so a client that predates it never resets it, or with 1 for a
+  new item. An explicit null, a numeric string, or a fraction is refused, never rounded or guessed.
+*/
+export const validateQuantity = (value, current = DEFAULT_ITEM_QUANTITY) => {
+  if (value === undefined) return current;
+  if (!isItemQuantity(value)) throw invalid('INVALID_QUANTITY', { max: MAX_ITEM_QUANTITY });
+  return value;
+};
+
+// A template may leave the Quantity unset (null), so items created from it start at 1.
+export const validateTemplateQuantity = (value, current = null) => (value === null || value === '' ? null : validateQuantity(value, current));
 
 // The structured Condition is one of the fixed grade keys or unset (null). Nothing else is guessed.
 export const validateConditionGrade = value => {

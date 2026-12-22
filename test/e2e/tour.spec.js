@@ -244,7 +244,7 @@ test('the presentation waits for each scene action across eight chapters and end
   await expect(card(page)).toContainText(scene('items', 'result', { name: tourItem.name }), PLAY);
   await expect(visibleLinks(page, tourItem.name)).toHaveCount(1);
   await expect(visibleLinks(page, 'Nikon F65')).toHaveCount(1);
-  await expect(visibleLinks(page, 'Film rolls (5 pack)')).toHaveCount(0);
+  await expect(visibleLinks(page, 'Film rolls')).toHaveCount(0);
   await expectComplete(page);
 
   await nextButton(page).click();
