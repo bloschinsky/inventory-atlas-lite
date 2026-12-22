@@ -49,16 +49,21 @@
 
 ## Verification
 
-- `test/report-presets.test.js` (8 tests) and `test/e2e/report-presets.spec.js` (7 tests) are new.
-  `report.spec.js` now allows the dialog's read of the presets, and `settings-navigation.spec.js` knows
-  the new section.
-- `npm run lint`: clean. `npm run build`: succeeds.
-- `npm test`: 595 passed, 2 failed. The two are the guide tests of `test/landing.test.js`, which fail on
+Results after the review fixes:
+
+- `test/report-presets.test.js` (10 tests) and `test/e2e/report-presets.spec.js` (8 tests) are new. They
+  include two fields with the same number, creation time, and database UUID, the version 15 migration,
+  and another administrator's change followed by Refresh and Update. `report.spec.js` now allows the
+  dialog's read of the presets, `settings-navigation.spec.js` knows the new section, and the tests that
+  name the schema version expect 15.
+- `npm run lint`: clean. `npm run mcp:test`: 85 passed.
+- `npm test`: 597 passed, 2 failed. The two are the guide tests of `test/landing.test.js`, which fail on
   this Windows working copy because the guides are checked out with CRLF; in a copy with LF that file
   passes completely (20/20).
-- Playwright (`APP_VERSION=0.86.0`), run as three isolated parts, each with its own server and
-  database: `tour` 16 passed; `app` 436 passed, 2 failed. The two (*audits a container…* in
-  `checklists.spec.js` and *the info button beside Condition…* in `condition-grading.spec.js`) timed out
-  while the parts shared the machine; both spec files then passed three times in a row.
-- Checked visually at 1440 and 390 px.
-- `npm run mcp:test` was not run: no endpoint the MCP adapter reads was changed.
+- Playwright (`APP_VERSION=0.86.0`), run in isolated parts, each with its own server and database:
+  `tour` 16 passed; `app` 436 passed, 3 failed: one test each in `condition-grading.spec.js`,
+  `location-detail.spec.js`, and `photos.spec.js`. They are unstable on `master` too: repeated 30 times
+  each with both trees running side by side, they failed 26, 2, and 8 times on this branch and 24, 2,
+  and 3 times on `master` (0.85.0). This branch does not change the pages they use and does not fix
+  them.
+- Checked visually at 1440 and 390 px before the review fixes.
