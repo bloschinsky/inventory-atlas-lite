@@ -166,11 +166,11 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   const checklistService = new ChecklistService({ checklistRepository, checklistRunRepository, itemRepository });
   const checklistRunService = new ChecklistRunService({ checklistRepository, checklistRunRepository, itemRepository });
   const photoService = new PhotoService({ itemRepository, itemPhotoRepository });
-  const reportService = new ReportService({ itemRepository, customFieldRepository, categoryRepository, databaseMetadataRepository, itemService });
+  const reportService = new ReportService({ itemRepository, customFieldRepository, categoryRepository, itemService });
   // Report presets belong to the installation: their own file, outside every inventory backup, restore, and reset.
   const reportPresetService = new ReportPresetService({
     store: new JsonFileStore({ file: path.join(dataDir, 'report-presets.json'), defaults: emptyReportPresets, strict: true }),
-    customFieldRepository, categoryRepository, databaseMetadataRepository
+    customFieldRepository, categoryRepository
   });
   const dashboardService = new DashboardService({ dashboardRepository, categoryRepository });
   const imageService = new ImageService({ removeBackground });

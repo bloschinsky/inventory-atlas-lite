@@ -11,10 +11,14 @@ import initSqlJs from 'sql.js';
 process.env.DATA_DIR = await mkdtemp(path.join(os.tmpdir(), 'inventory-report-presets-test-'));
 
 const { applySchema } = await import('../server/src/db.js');
+const { SCHEMA_VERSION } = await import('../server/src/schema.js');
+const { ItemRepository } = await import('../server/src/repositories/itemRepository.js');
+const { ItemPhotoRepository } = await import('../server/src/repositories/itemPhotoRepository.js');
+const { ItemService } = await import('../server/src/services/itemService.js');
+const { ReportService } = await import('../server/src/services/reportService.js');
 const { JsonFileStore } = await import('../server/src/cloudBackup/jsonFileStore.js');
 const { CategoryRepository } = await import('../server/src/repositories/categoryRepository.js');
 const { CustomFieldRepository } = await import('../server/src/repositories/customFieldRepository.js');
-const { DatabaseMetadataRepository } = await import('../server/src/repositories/databaseMetadataRepository.js');
 const { ReportPresetService, emptyReportPresets } = await import('../server/src/services/reportPresetService.js');
 const { createDemoServices } = await import('../client/src/demo/services.js');
 const { REPORT_PRESET_DEFAULTS, REPORT_PRESET_LIMITS, samePresetSettings } = await import('../shared/reportPresets.js');
@@ -25,8 +29,8 @@ const removeDir = dir => rm(dir, { recursive: true, force: true, maxRetries: 20,
 const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 // One open inventory database; `connect(store)` is the installation's preset service while it is open.
-function openInventory() {
-  const db = new Database(':memory:');
+function openInventory(snapshot = ':memory:') {
+  const db = new Database(snapshot);
   db.pragma('foreign_keys = ON');
   applySchema(db);
   const customFieldRepository = new CustomFieldRepository(db);
@@ -38,8 +42,13 @@ function openInventory() {
     field: (categoryId, name, type = 'text') => customFieldRepository.insert(categoryId, name, type),
     rename: (id, name) => customFieldRepository.updateName(id, name),
     remove: id => customFieldRepository.deleteById(id),
+    report: fields => {
+      const itemRepository = new ItemRepository(db);
+      const itemService = new ItemService({ itemRepository, customFieldRepository, itemPhotoRepository: new ItemPhotoRepository(db), categoryRepository });
+      return new ReportService({ itemRepository, customFieldRepository, categoryRepository, itemService }).generate({ fields }).content;
+    },
     connect: store => new ReportPresetService({
-      store, customFieldRepository, categoryRepository, databaseMetadataRepository: new DatabaseMetadataRepository(db), clock: () => new Date('2026-12-22T10:00:00Z')
+      store, customFieldRepository, categoryRepository, clock: () => new Date('2026-12-22T10:00:00Z')
     })
   };
 }
@@ -160,8 +169,68 @@ test('fields of another database with the same number, name, and type are never 
 
   // An older backup of the same database was restored and its next field reused the number.
   first.remove(brand.id);
-  first.db.prepare("INSERT INTO custom_fields (id, category_id, name, type, created_at) VALUES (?, 1, 'Brand', 'text', '2031-01-01 00:00:00')").run(brand.id);
+  first.db.prepare("INSERT INTO custom_fields (id, category_id, name, type, created_at) VALUES (?, 1, 'Brand', 'text', ?)").run(brand.id, brand.created_at);
   assert.equal(service.list().presets[0].fields[1].available, false);
+});
+
+test('two fields made in the same second in copies of one database are told apart, in presets and in reports', () => {
+  const baseline = openInventory();
+  const books = baseline.category('Books');
+  const snapshot = baseline.db.serialize();
+  const copy = (name, value) => {
+    const inventory = openInventory(snapshot);
+    const { id } = inventory.field(books, name);
+    inventory.db.prepare("UPDATE custom_fields SET created_at = '2026-12-22 18:22:04' WHERE id = ?").run(id);
+    const item = inventory.db.prepare("INSERT INTO items (uuid, name, category_id) VALUES ('00000000-0000-4000-8000-000000000001', 'Book', ?)").run(books).lastInsertRowid;
+    inventory.db.prepare('INSERT INTO item_field_values (item_id, field_id, value) VALUES (?, ?, ?)').run(item, id, value);
+    return inventory;
+  };
+  const author = copy('Author', 'Lem');
+  const secret = copy('Confidential account number', 'SECRET-42');
+  // Everything the reference could have been built from is the same.
+  const shared = ({ db }) => db.prepare('SELECT f.id, f.created_at, m.database_uuid FROM custom_fields f, database_metadata m').all();
+  assert.deepEqual(shared(author), shared(secret));
+
+  const store = memoryStore();
+  const ref = refOf(author.connect(store), 'Author');
+  author.connect(store).create({ name: 'Authors', fields: ['core:name', ref] });
+  assert.deepEqual(secret.connect(store).list().presets[0].fields[1], { ref, available: false, name: 'Author', type: 'text', categoryName: 'Books' });
+  assert.match(author.report(['core:name', ref]), /Lem/);
+  assert.match(secret.report(['core:name', refOf(secret.connect(store), 'Confidential account number')]), /SECRET-42/);
+  refuses(() => secret.report(['core:name', ref]), 400, 'REPORT_FIELD_NOT_FOUND');
+  // Restoring a backup of the first copy finds the field again.
+  assert.equal(openInventory(author.db.serialize()).connect(store).list().presets[0].fields[1].available, true);
+});
+
+test('schema version 15 gives every existing field its own UUID once, without touching the inventory', () => {
+  const inventory = openInventory();
+  const { db } = inventory;
+  const cameras = inventory.category('Cameras');
+  inventory.field(cameras, 'Brand');
+  inventory.field(cameras, 'Mount');
+  // A version 14 database had neither the column nor what depends on it.
+  db.exec('DROP TRIGGER custom_fields_insert_sets_uuid; DROP INDEX idx_custom_fields_uuid; ALTER TABLE custom_fields DROP COLUMN uuid');
+  db.pragma('user_version = 14');
+  const state = () => ({
+    fields: db.prepare('SELECT id, category_id, name, type, created_at, updated_at FROM custom_fields ORDER BY id').all(),
+    updated: db.prepare('SELECT last_updated_at FROM database_metadata').get()
+  });
+  const uuids = () => db.prepare('SELECT uuid FROM custom_fields ORDER BY id').pluck().all();
+  const before = state();
+  applySchema(db);
+  assert.equal(Number(db.pragma('user_version', { simple: true })), SCHEMA_VERSION);
+  assert.deepEqual(state(), before);
+  const given = uuids();
+  assert.equal(new Set(given).size, 2);
+  for (const uuid of given) assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  applySchema(db);
+  assert.deepEqual(uuids(), given, 'a later start keeps them');
+  // Fields added afterwards get theirs, a rename keeps it, and an edit still counts as one.
+  const added = inventory.field(cameras, 'Year');
+  assert.match(added.uuid, /^[0-9a-f-]{36}$/);
+  inventory.rename(added.id, 'Made in');
+  assert.equal(uuids()[2], added.uuid);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'custom_fields'").get().count, 4);
 });
 
 test('a damaged or newer preset file is reported and never written over; unknown values read as defaults', async () => {

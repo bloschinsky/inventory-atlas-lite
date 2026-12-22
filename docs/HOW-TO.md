@@ -1784,6 +1784,7 @@ The saved report presets belong to the installation, not to the inventory: they 
 `report-presets.json` under `DATA_DIR` and are not part of a SQLite backup. Restoring a backup or
 resetting the inventory keeps them; copy the file too when you move an installation. Fields that the
 restored inventory does not have are shown as missing and work again once that inventory is back.
+After restoring a backup made before version 0.86.0, choose the category fields of your presets again.
 
 For a personal homelab, download a backup after every larger cataloguing session, or schedule a cloud
 backup, and keep the copies on a different machine than the server.

@@ -222,6 +222,44 @@ test('a change someone else made is never overwritten unseen, in Settings and in
   expect((await listPresets(request)).presets[0].title).toBe('From the report');
 });
 
+test('Refresh between someone else\'s change and Update does not let Update replace it unseen', async ({ page, request }) => {
+  const { category } = await seed(request, unique('Prf'));
+  const preset = await savePreset(request, { name: 'Refreshed', title: 'First', fields: ['core:name', 'core:category'] });
+  const dialog = await openReport(page, category);
+  await dialog.getByLabel('Saved preset').selectOption('Refreshed');
+  await expect(preview(dialog)).toContainText('First');
+  const theirs = async (revision, title) => expect((await request.put(`/api/report-presets/${preset.id}`, {
+    data: { revision, name: 'Refreshed', title, fields: ['core:category', 'core:name'] }
+  })).ok()).toBeTruthy();
+  const refresh = async () => {
+    const read = page.waitForResponse(response => response.url().endsWith('/api/report-presets') && response.request().method() === 'GET');
+    await dialog.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await (await read).finished();
+  };
+
+  // Nothing was changed here, so a newer version is announced as such and not as a local change.
+  await theirs(1, 'Theirs');
+  await refresh();
+  await expect(dialog.getByText('“Refreshed” has a newer version than the one applied here')).toBeVisible();
+  await expect(dialog.getByText('Changed since')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Update “Refreshed”' })).toHaveCount(0);
+  await expect(dialog.getByLabel('Report title')).toHaveValue('First');
+
+  await dialog.getByLabel('Report title').fill('Mine');
+  await dialog.getByRole('button', { name: 'Update “Refreshed”' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('nothing was saved');
+  const [kept] = (await listPresets(request)).presets;
+  expect([kept.revision, kept.title, kept.fields.map(field => field.ref)]).toEqual([2, 'Theirs', ['core:category', 'core:name']]);
+
+  // Applying it again takes over their version, and an update made from it is accepted.
+  await dialog.getByRole('button', { name: 'Apply it again' }).click();
+  await expect(dialog.getByLabel('Report title')).toHaveValue('Theirs');
+  await dialog.getByLabel('Report title').fill('Agreed');
+  await dialog.getByRole('button', { name: 'Update “Refreshed”' }).click();
+  await expect(dialog.getByText('Preset “Refreshed” updated.')).toBeVisible();
+  expect((await listPresets(request)).presets[0].title).toBe('Agreed');
+});
+
 test('presets that cannot be read offer Retry, and the report works without them', async ({ page, request }) => {
   const { category, names } = await seed(request, unique('Prt'));
   await savePreset(request, { name: 'Later', fields: ['core:name'] });

@@ -24,11 +24,12 @@ import { FIELD_TYPES } from '../../shared/fieldDefinitions.js';
   added the optional Specific location: items.location_detail with its retirement snapshot,
   item_templates.location_detail, and the from_detail/to_detail of item_events; version 13 added
   database_metadata.content_language, the Preferred Content Language of the inventory; version 14 allowed
-  the new_status_changed and condition_changed types in item_events.event_type.
+  the new_status_changed and condition_changed types in item_events.event_type; version 15 added
+  custom_fields.uuid, the identity of a field that a saved report preset refers to.
   user_version stays the source of truth: database_metadata.schema_version mirrors it and is written
   in the same transaction, so the two never disagree.
 */
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 
 export const DEFAULT_DATABASE_NAME = 'Inventory Atlas';
 
@@ -74,6 +75,10 @@ const LIFECYCLE_COLUMNS = [
 // ISO 8601 in UTC with milliseconds, so two writes in the same second still order correctly.
 const SQL_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
+// A random (version 4) UUID, made by SQLite so that every way of adding a row gets one.
+const SQL_UUID = "lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' "
+  + "|| substr('89ab', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))";
+
 // Tables and columns that every Inventory Atlas Lite database has ever had. Restore validation uses
 // them to recognize one of our backups before deciding whether it only needs the usual migrations.
 // The free-text condition is not listed: version 7 renamed it to condition_notes.
@@ -92,7 +97,7 @@ export const CURRENT_SCHEMA = {
   items: [...CORE_SCHEMA.items, 'condition_grade', 'condition_notes', 'purchase_date', 'purchase_price_amount', 'purchase_price_currency',
     'serial_number', 'transferred_to', 'parent_item_id', 'last_verified_at', 'is_new', 'source_url', 'location_detail', 'created_at',
     'updated_at', ...LIFECYCLE_COLUMNS.map(([name]) => name)],
-  custom_fields: [...CORE_SCHEMA.custom_fields, 'created_at', 'updated_at'],
+  custom_fields: [...CORE_SCHEMA.custom_fields, 'created_at', 'updated_at', 'uuid'],
   item_photos: [...CORE_SCHEMA.item_photos, 'sort_order', 'created_at'],
   item_templates: ['id', 'name', 'category_id', 'item_name', 'description', 'condition_grade', 'condition_notes', 'location', 'location_detail',
     'purchase_date', 'purchase_price_amount', 'purchase_price_currency', 'serial_number', 'transferred_to', 'is_new', 'created_at', 'updated_at'],
@@ -251,6 +256,7 @@ const migrate = (connection, rebuilds) => connection.transaction(() => {
       type TEXT NOT NULL ${FIELD_TYPE_CHECK},
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      uuid TEXT,
       UNIQUE(category_id, name)
     );
     CREATE TABLE IF NOT EXISTS item_field_values (
@@ -458,6 +464,24 @@ const migrate = (connection, rebuilds) => connection.transaction(() => {
   // Version 13: an existing inventory has no Preferred Content Language until the user chooses one.
   const metadataColumns = new Set(connection.prepare('PRAGMA table_info(database_metadata)').all().map(column => column.name));
   if (!metadataColumns.has('content_language')) connection.exec('ALTER TABLE database_metadata ADD COLUMN content_language TEXT');
+  /*
+    Version 15: every field gets an identity of its own, random even for existing fields: one derived
+    from the id and the creation time could be shared by different fields of two copies of a database.
+    Giving it is not an inventory edit, so the update trigger is created again only afterwards.
+  */
+  const fieldColumns = new Set(connection.prepare('PRAGMA table_info(custom_fields)').all().map(column => column.name));
+  if (!fieldColumns.has('uuid')) connection.exec('ALTER TABLE custom_fields ADD COLUMN uuid TEXT');
+  if (connection.prepare('SELECT 1 FROM custom_fields WHERE uuid IS NULL LIMIT 1').get()) {
+    connection.exec(`
+      DROP TRIGGER IF EXISTS custom_fields_update_touches_metadata;
+      UPDATE custom_fields SET uuid = ${SQL_UUID} WHERE uuid IS NULL;
+    `);
+  }
+  connection.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_fields_uuid ON custom_fields(uuid);
+    CREATE TRIGGER IF NOT EXISTS custom_fields_insert_sets_uuid AFTER INSERT ON custom_fields WHEN NEW.uuid IS NULL
+    BEGIN UPDATE custom_fields SET uuid = ${SQL_UUID} WHERE id = NEW.id; END
+  `);
   /*
     Version 7: the old free-text condition keeps every value, untouched, as condition_notes. The new
     grade starts unset: free text such as "Good" is never parsed into a grade.

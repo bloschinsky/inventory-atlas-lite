@@ -19,17 +19,16 @@ const isStoredPreset = preset => isPlainObject(preset) && typeof preset.id === '
   reset touches.
 
   A custom field is stored by its durable reference with its name, type, and category as last seen.
-  The reference names one field of one database, so after a restore, a reset, or a switch it either
+  The reference is the UUID of one field, so after a restore, a reset, or a switch it either
   finds that very field, under its current name, or is reported as missing; it never lands on another
   field that happens to have the same number or name. A missing field stays in its preset until
   someone removes it.
 */
 export class ReportPresetService {
-  constructor({ store, customFieldRepository, categoryRepository, databaseMetadataRepository, clock = () => new Date() }) {
+  constructor({ store, customFieldRepository, categoryRepository, clock = () => new Date() }) {
     this.store = store;
     this.fields = customFieldRepository;
     this.categories = categoryRepository;
-    this.metadata = databaseMetadataRepository;
     this.clock = clock;
   }
 
@@ -50,10 +49,9 @@ export class ReportPresetService {
 
   // Every custom field of the open database, by reference.
   #liveFields() {
-    const databaseId = this.metadata.get().database_uuid;
     const names = new Map(this.categories.listNames().map(category => [category.id, category.name]));
     return new Map(this.fields.listAll().map(field => {
-      const ref = customFieldRef(databaseId, field);
+      const ref = customFieldRef(field);
       return [ref, { ref, key: customFieldKey(field.id), name: field.name, type: field.type, categoryId: field.category_id, categoryName: names.get(field.category_id) }];
     }));
   }
@@ -105,7 +103,7 @@ export class ReportPresetService {
       const field = live.get(ref);
       if (field) return { ref, name: field.name, type: field.type, categoryName: field.categoryName };
       if (saved.has(ref)) return saved.get(ref);
-      throw httpError(400, 'REPORT_FIELD_NOT_FOUND', { key: ref.slice(0, 40) });
+      throw httpError(400, 'REPORT_FIELD_NOT_FOUND', { key: ref.slice(0, 50) });
     });
   }
 

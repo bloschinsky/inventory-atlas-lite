@@ -13,7 +13,6 @@ process.env.DATA_DIR = await mkdtemp(path.join(os.tmpdir(), 'inventory-report-te
 const { applySchema } = await import('../server/src/db.js');
 const { CategoryRepository } = await import('../server/src/repositories/categoryRepository.js');
 const { CustomFieldRepository } = await import('../server/src/repositories/customFieldRepository.js');
-const { DatabaseMetadataRepository } = await import('../server/src/repositories/databaseMetadataRepository.js');
 const { ItemPhotoRepository } = await import('../server/src/repositories/itemPhotoRepository.js');
 const { ItemHistoryRepository } = await import('../server/src/repositories/itemHistoryRepository.js');
 const { ItemRepository } = await import('../server/src/repositories/itemRepository.js');
@@ -54,7 +53,7 @@ const build = () => {
     customFieldService: new CustomFieldService(customFieldRepository, categoryService),
     itemService,
     lifecycle: new ItemLifecycleService({ itemRepository, itemService, itemHistoryService }),
-    reports: new ReportService({ itemRepository, customFieldRepository, categoryRepository, databaseMetadataRepository: new DatabaseMetadataRepository(db), itemService, clock: () => NOW })
+    reports: new ReportService({ itemRepository, customFieldRepository, categoryRepository, itemService, clock: () => NOW })
   };
 };
 

@@ -104,10 +104,9 @@ export function presetFields(preset, lifecycle = 'active') {
 const CUSTOM_KEY = /^field:([1-9]\d{0,9})$/;
 export const customFieldKey = id => `field:${id}`;
 /*
-  The durable reference of a custom field: its id, when it was created, and the UUID of its database.
-  A rename, a backup, and a restore keep all three. Another database has another UUID, and a field
-  that reused the number after an older backup was restored has another creation time, so a saved
-  reference never finds an unrelated field.
+  The durable reference of a custom field: the random UUID it got when it was created. A rename, a
+  backup, and a restore keep it, and no other field, in this database or in a copy of it, has the
+  same one, so a saved reference never finds an unrelated field.
 */
-export const customFieldRef = (databaseId, field) => `field:${field.id}@${field.created_at}@${databaseId}`;
+export const customFieldRef = field => `field:${field.uuid}`;
 export const customFieldIdOf = key => (typeof key === 'string' && CUSTOM_KEY.test(key) ? Number(key.slice(6)) : null);

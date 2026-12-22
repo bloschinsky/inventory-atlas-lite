@@ -1941,6 +1941,7 @@
     "empty": "No saved presets yet.",
     "emptyHelp": "Create one here, or set up a report on the Items page and save it as a preset.",
     "changed": "Changed since “{name}” was applied",
+    "outdated": "“{name}” has a newer version than the one applied here",
     "revert": "Apply it again",
     "update": "Update “{name}”",
     "saveAs": "Save as preset…",

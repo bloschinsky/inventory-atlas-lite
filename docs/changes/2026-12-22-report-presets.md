@@ -17,9 +17,9 @@
   delete, with an empty state, unsaved-changes protection, and conflict choices. The field picker and
   the format options were moved out of the dialog into `ReportFieldPicker.vue` and
   `ReportFormatFields.vue`, which both screens use.
-- **Field identity.** Custom fields are saved by a durable reference: field id, creation time, and
-  database UUID. A rename keeps it; a field of another database, or one that reused the number after
-  an older backup was restored, is never taken for it. The reports accept these references too, and the
+- **Field identity.** Custom fields are saved by a durable reference, the new `custom_fields.uuid`
+  (schema version 15), random for new and existing fields. A rename, a backup, and a restore keep it;
+  no other field, even one created at the same moment in a copy of the database, is taken for it. The reports accept these references too, and the
   dialog now sends them instead of bare ids. Fields that are missing or do not apply are named in a
   warning, skipped, and kept in the preset until removed.
 - **API.** `GET /api/report-presets` (`inventory:read`), `POST`, `PUT /:id`, and `DELETE /:id`
@@ -27,6 +27,16 @@
 - **Storage.** `DATA_DIR/report-presets.json`, outside the inventory database, through the existing
   `JsonFileStore` with a new `strict` mode that never writes over a file it cannot read. Backups do not
   contain it; restore, reset, restart, and upgrade keep it. The demo keeps presets in memory.
+
+## Review fixes
+
+- **Update after Refresh.** The report kept the applied preset only by id, so reading the list again
+  silently moved it to the newest revision and Update could replace someone else's change. The version
+  that was applied is now held separately; only applying, saving, or a refusal the person has seen
+  moves it, and a newer version is announced.
+- **Field identity.** The first version of this branch built the reference from the field id, the
+  creation time (one second), and the database UUID, which two copies of a database could share. Each
+  field now has its own UUID. References in the old form, which no release wrote, read as missing.
 
 ## Decisions
 

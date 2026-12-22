@@ -28,7 +28,7 @@ show:
   "lifecycle": "active",
   "coreFields": [{ "key": "core:name", "type": "text", "required": true, "sensitive": false, "numeric": false }, "…"],
   "customFields": [
-    { "key": "field:12", "ref": "field:12@2026-12-01 10:00:00@<database UUID>", "fieldId": 12, "name": "Brand", "type": "text", "categoryId": 3, "categoryName": "Cameras", "itemCount": 17 }
+    { "key": "field:12", "ref": "field:9b2f6c1e-…", "fieldId": 12, "name": "Brand", "type": "text", "categoryId": 3, "categoryName": "Cameras", "itemCount": 17 }
   ],
   "presets": { "quick": ["core:name"], "standard": ["core:name", "core:category", "core:condition", "core:isNew"] },
   "formats": ["txt", "md"], "layouts": ["list", "table", "records"], "widths": [80, 132, "auto"],
@@ -112,13 +112,16 @@ a report: its fields are chosen separately.
   the key; a deleted field is refused with `REPORT_FIELD_NOT_FOUND` and is never replaced by another
   field of the same name. The Items view's merged column keys (`custom:<type>:<name>`) are derived
   from names and are not accepted.
-- A custom field also has a **durable reference** `field:<id>@<created at>@<database UUID>` (`ref`,
-  `customFieldRef()`), which `fields` accepts in place of the key. A rename, a backup, and a restore
-  keep it. A field of another database, or one that reused the number after an older backup was
-  restored, has a different reference, so a request or a preset made for the first is refused or
-  reported as missing. The Report Generator and the presets use only references. The creation time has
-  a resolution of one second; two different fields with the same number, created in the same second in
-  two diverged copies of one database, are the only case it cannot tell apart.
+- A custom field also has a **durable reference** `field:<UUID>` (`ref`, `customFieldRef()`), which
+  `fields` accepts in place of the key. The UUID is `custom_fields.uuid` (schema version 15): random,
+  given by a trigger when the field is created, and kept by a rename, a backup, and a restore. A field
+  of another database, one that reused the number after an older backup was restored, and one created
+  at the same moment in a copy of the same database all have another UUID, so a request or a preset
+  made for the first is refused or reported as missing. The Report Generator and the presets use only
+  references.
+- The migration gives existing fields a random UUID as well, never one derived from the id and the
+  creation time, which two copies could share. A backup made before version 15 therefore gives its
+  fields new UUIDs each time it is restored, and presets report the fields they had as missing.
 - Selected custom fields of different categories with the same name (ignoring case) and type share
   one column labeled with the first selected field's name; `columns[].fieldIds` lists them. A column
   holds at most one field of each category, so every item shows the one field of its own category.
@@ -345,7 +348,9 @@ Quick List and Standard Report stay built in and immutable.
 - **Concurrent edits conflict; nobody overwrites unseen.** Every save raises `revision`, and a change
   made from an older one is refused with `REPORT_PRESET_CHANGED` (409), one of a deleted preset with
   `REPORT_PRESET_NOT_FOUND` (404). The interface keeps the person's settings, loads the latest version,
-  and lets them choose.
+  and lets them choose. **Refresh** in the report also reads newer versions, but Update keeps the
+  revision that was applied until the person applies the preset again or has seen the refusal; until
+  then the dialog says that a newer version exists.
 - No API token can change presets, and browser sessions need the anti-CSRF header.
 
 ### Storage, backup, and upgrade
@@ -357,7 +362,8 @@ Quick List and Standard Report stay built in and immutable.
 - **Backup:** neither the downloaded nor the cloud backup contains it. Copy the file with the rest of
   `DATA_DIR` to move or fully recover an installation.
 - **Restore and reset** leave it as it is, whatever the age of the backup. Fields the new inventory
-  does not have become missing; restoring the inventory they belong to brings them back.
+  does not have become missing; restoring the inventory they belong to brings them back, unless that
+  backup is older than schema version 15 (see [Field identity](#field-identity)).
 - **Upgrade and restart** keep it. An option missing from a stored preset, or a value this release does
   not know, reads as its default. A damaged file, or one written by a newer format version, is reported
   with `REPORT_PRESETS_UNREADABLE` and is never written over.
@@ -415,7 +421,8 @@ Viewer and a read-only token.
 
 `test/report-presets.test.js` covers the presets: an empty installation, order and every option, strict
 validation, names, the limit, revisions, renamed, deleted, and recreated fields, another database and
-a reused number, damaged and newer files, references in a report, the demo, and over HTTP two accounts,
+a reused number, two fields made in the same second in copies of one database, the version 15 migration, damaged and
+newer files, references in a report, the demo, and over HTTP two accounts,
 a restart, an older backup, a reset, the viewer, CSRF, and API tokens. `test/e2e/report-presets.spec.js`
 covers Settings, saving and updating in the report, a viewer on another device, unavailable fields,
 conflicts, a failed read, a Ukrainian phone, and the demo.

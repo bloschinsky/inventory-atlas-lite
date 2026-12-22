@@ -9,8 +9,12 @@ import { listReportPresets, saveReportPreset } from '../reportPresets.js';
 /*
   The saved presets inside the Report Generator: anyone applies one to the current report, and an
   administrator saves the current configuration as a new preset or over the applied one. The list is
-  read when the dialog opens; a save made from an outdated version is refused by the server, the
-  latest version is loaded, and the person decides.
+  read when the dialog opens and on Refresh; a save made from an outdated version is refused by the
+  server, the latest version is loaded, and the person decides.
+
+  `base` is the version the current configuration came from. Reading the list again never moves it:
+  only applying, saving, or the refusal the person was told about does, so Update can not replace a
+  newer version unseen.
 */
 const props = defineProps({ configuration: { type: Object, required: true } });
 const emit = defineEmits(['apply']);
@@ -18,6 +22,7 @@ const { t } = useI18n();
 
 const presets = ref(null);
 const appliedId = ref('');
+const base = ref(null);
 const error = ref('');
 const loadError = ref('');
 const notice = ref('');
@@ -30,25 +35,30 @@ let closed = false;
 let loads = 0;
 
 const mayManage = can(PERMISSIONS.settingsManage);
-const applied = computed(() => presets.value?.find(preset => preset.id === appliedId.value) ?? null);
-const changed = computed(() => Boolean(applied.value) && !samePresetSettings(applied.value, props.configuration));
+const latest = computed(() => presets.value?.find(preset => preset.id === appliedId.value) ?? null);
+const changed = computed(() => Boolean(base.value) && !samePresetSettings(base.value, props.configuration));
+const outdated = computed(() => Boolean(base.value && latest.value) && latest.value.revision !== base.value.revision);
 
+// Whether the list was read; a preset that is gone is no longer the applied one.
 async function load() {
   const current = ++loads;
   loadError.value = '';
   try {
     const result = await listReportPresets();
-    if (closed || current !== loads) return;
+    if (closed || current !== loads) return false;
     presets.value = result.presets;
-    if (!applied.value) appliedId.value = '';
+    if (!latest.value) { appliedId.value = ''; base.value = null; }
+    return true;
   } catch (caught) {
     if (!closed && current === loads) loadError.value = t('reportPresets.loadFailed', { reason: caught.message });
+    return false;
   }
 }
 
 function apply() {
   error.value = ''; notice.value = '';
-  if (applied.value) emit('apply', applied.value);
+  base.value = latest.value;
+  if (base.value) emit('apply', base.value);
 }
 
 async function save(preset, message) {
@@ -61,18 +71,20 @@ async function save(preset, message) {
     loads++;
     presets.value = [...(presets.value ?? []).filter(item => item.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name));
     appliedId.value = saved.id;
+    base.value = saved;
     notice.value = t(message, { name: saved.name });
     return true;
   } catch (caught) {
     if (closed) return false;
     if (caught.code === 'REPORT_PRESET_CHANGED' || caught.code === 'REPORT_PRESET_NOT_FOUND') {
-      await load();
+      // From here on the person knows about the latest version, so a second Update may replace it.
+      if (await load() && latest.value) base.value = latest.value;
       error.value = t(caught.code === 'REPORT_PRESET_CHANGED' ? 'reportPresets.conflict' : 'reportPresets.deletedMeanwhile');
     } else error.value = caught.message;
     return false;
   } finally { saving.value = false; }
 }
-const update = () => save({ id: applied.value.id, revision: applied.value.revision, name: applied.value.name, ...presetSettings(props.configuration) }, 'reportPresets.updated');
+const update = () => save({ id: base.value.id, revision: base.value.revision, name: base.value.name, ...presetSettings(props.configuration) }, 'reportPresets.updated');
 
 async function startNaming() {
   name.value = '';
@@ -133,10 +145,10 @@ defineExpose({ load });
       </option>
     </select>
     <div
-      v-if="changed"
+      v-if="changed || outdated"
       class="d-flex flex-wrap align-items-center gap-2 mt-2"
     >
-      <small class="text-secondary text-break">{{ $t('reportPresets.changed', { name: applied.name }) }}</small>
+      <small class="text-secondary text-break">{{ $t(outdated ? 'reportPresets.outdated' : 'reportPresets.changed', { name: base.name }) }}</small>
       <button
         type="button"
         class="btn btn-sm"
@@ -196,7 +208,7 @@ defineExpose({ load });
           :disabled="saving"
           @click="update"
         >
-          {{ $t('reportPresets.update', { name: applied.name }) }}
+          {{ $t('reportPresets.update', { name: base.name }) }}
         </button>
         <button
           ref="saveAsButton"

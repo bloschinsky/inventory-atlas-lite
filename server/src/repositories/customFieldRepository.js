@@ -18,7 +18,7 @@ export class CustomFieldRepository {
   }
 
   listAll() {
-    return this.db.prepare('SELECT id, category_id, name, type, created_at FROM custom_fields ORDER BY category_id, id').all();
+    return this.db.prepare('SELECT id, category_id, name, type, uuid FROM custom_fields ORDER BY category_id, id').all();
   }
 
   findById(id) {
