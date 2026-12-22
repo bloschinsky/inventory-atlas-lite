@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures.js';
-import { createCategory, detail, openItemActions, unique } from './helpers.js';
+import { createCategory, createItem, detail, openItemActions, unique } from './helpers.js';
 
 const fields = [{ name: 'Brand', type: 'text' }, { name: 'Year', type: 'number' }, { name: 'Insured', type: 'boolean' }];
 
@@ -98,6 +98,32 @@ test('does not warn about missing categories while they are still loading', asyn
   release();
   await expect(page.getByLabel('Category *')).toContainText(categoryName);
   await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('leaving the list cancels the search request that is still waiting', async ({ page, request }) => {
+  const category = await createCategory(request, unique('Pending'));
+  await createItem(request, { name: unique('Pending item'), category_id: category.id });
+  await page.clock.install();
+  await page.goto(`/items?categoryId=${category.id}`);
+  const results = page.locator('[data-tour="item-results"]');
+  await expect(results).toBeVisible();
+
+  const searches = [];
+  page.on('request', sent => {
+    const url = new URL(sent.url());
+    if (url.pathname === '/api/items') searches.push(url.search);
+  });
+  // The page's clock stands still, so the item opens before the debounce of the typed search ends.
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await page.getByRole('searchbox', { name: 'Search' }).fill('never sent');
+  await results.getByRole('link', { name: /^View / }).click();
+  await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toBeVisible();
+  await page.clock.runFor(1000);
+  // A request of the page itself, sent after the debounce time, shows that nothing was sent before it.
+  await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: category.name }).click();
+  await expect(results).toBeVisible();
+  expect(searches).toHaveLength(1);
+  expect(searches[0]).not.toContain('never');
 });
 
 test('deletes an item and removes it from the list', async ({ page, request }) => {

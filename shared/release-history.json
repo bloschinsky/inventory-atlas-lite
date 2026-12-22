@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.84.2",
+    "date": "2026-12-22",
+    "changes": [
+      "Version 0.84.1 was not published, so its item page links and the category in the Items page address arrive with this version.",
+      "Leaving the Items page right after typing a search no longer sends that search from the next page."
+    ]
+  },
+  {
     "version": "0.84.1",
     "date": "2026-12-22",
     "changes": [

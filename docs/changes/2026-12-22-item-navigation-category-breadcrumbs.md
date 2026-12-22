@@ -16,7 +16,8 @@
 - **Lifecycle.** `?lifecycle=` still wins over the choice kept for the session and never changes it.
   The open list now follows it when the address changes, and choosing a view removes it from the
   address, so a reload keeps the person's choice.
-- **Requests.** One address change makes one list request, leaving the page makes none, a pending
+- **Requests.** One address change makes one list request, the address change of leaving the page makes
+  none (a search still in its debounce was sent until [0.84.2](2026-12-22-items-list-pending-search.md)), a pending
   search debounce is dropped when a newer request already carries the search, and a late answer never
   replaces a newer one.
 - No API, database, or route change. Documentation: the application UI, item lifecycle, and Playwright

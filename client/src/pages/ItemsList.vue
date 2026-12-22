@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { api } from '../api.js';
@@ -191,6 +191,8 @@ function batchCreated({ items, category }) {
   if (categoryId.value === category.id) load();
   else categoryId.value = category.id;
 }
+// A search still waiting for its debounce is not sent from the next page.
+onBeforeUnmount(() => clearTimeout(timer));
 onMounted(async () => {
   try {
     const [categoryList, catalog] = await Promise.all([api('/api/categories'), api('/api/items/columns')]);

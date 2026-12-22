@@ -94,10 +94,11 @@ test('selects items across pages and filters, then prints them from one batch re
   await page.getByRole('link', { name: 'Items', exact: true }).click();
   await listLoaded;
 
+  // The thumbnails of the list being left load on their own time; the labels have no photos.
   const apiRequests = [];
   page.on('request', sent => {
     const url = new URL(sent.url());
-    if (url.pathname.startsWith('/api/')) apiRequests.push(`${sent.method()} ${url.pathname}`);
+    if (url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/photos/')) apiRequests.push(`${sent.method()} ${url.pathname}`);
   });
   await page.getByRole('button', { name: 'Print Labels' }).click();
   await expect(page).toHaveURL('/labels/print');
