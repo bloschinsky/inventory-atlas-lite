@@ -24,3 +24,15 @@ request.
 
 - `test/e2e/items.spec.js`, *leaving the list cancels the search request that is still waiting*: fails
   without the fix with the late request, passes with it.
+- On a clean LF clone of `d931f6c`, the last commit that changes code or tests (Windows 10, Node.js
+  24.21.0):
+  - `npm run lint` and `npm run build`: clean.
+  - `npm test`: 588 passed, 0 failed, 2 skipped (the local background model and shellcheck are not
+    installed). An earlier run had two failures, `fetch failed: bad port` in `restore.test.js` and
+    `url-import.test.js`: the test server was given a random port that `fetch` refuses.
+  - `npm run test:e2e` (`APP_VERSION=0.84.2`), the complete suite as three processes with their own
+    database and ports: 422 of 423 passed, the label print and Condition help tests included.
+- The one failure is `hierarchy.spec.js`, *Expand all in the graph stops within the node limit and says so*:
+  it exceeded the 30 s test timeout, with no failed assertion, while two parts of the suite shared the
+  machine. Run alone it passed 3 of 3 times in 19–23 s; on CI it took 4.2 s for `v0.84.1`. This change
+  does not touch the Hierarchy.
