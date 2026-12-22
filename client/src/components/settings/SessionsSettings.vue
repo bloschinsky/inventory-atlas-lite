@@ -5,7 +5,7 @@ import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '../../../../shared/acc
 import { api } from '../../api.js';
 import { auth, changePassword, signOut } from '../../auth.js';
 import { formatDateTime } from '../../i18n/index.js';
-import { useUnsavedChanges } from '../../settingsOverlay.js';
+import { useUnsavedChanges } from '../../unsavedChanges.js';
 
 /*
   Security & Access → Sessions, for every signed-in person: the browsers signed in to this account,

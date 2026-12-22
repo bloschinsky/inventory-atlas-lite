@@ -1,6 +1,5 @@
-import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue';
+import { computed, shallowRef } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { i18n } from './i18n/index.js';
 
 /*
   Settings is a dialog over the page it was opened from, while every section keeps its own
@@ -10,17 +9,10 @@ import { i18n } from './i18n/index.js';
 */
 const fallbackPath = '/dashboard';
 const background = shallowRef(null);
-// Each mounted Settings form adds a check of its own unsaved edits.
-const unsavedChecks = new Set();
 
 export const isSettingsRoute = route => route.matched[0]?.path === '/settings';
 
 export function installSettingsOverlay(router) {
-  // A real edit is never lost silently: closing, another section, Back, or any other page asks first.
-  router.beforeEach((to, from) => {
-    if (to.path === from.path || ![...unsavedChecks].some(check => check())) return true;
-    return window.confirm(i18n.global.t('settings.discardChanges'));
-  });
   router.afterEach((to, from, failure) => {
     if (failure) return;
     if (!isSettingsRoute(to)) background.value = null;
@@ -51,10 +43,4 @@ export function closeSettings(router) {
   if (!target) return router.replace(fallbackPath);
   if (router.options.history.state.back === target) return router.back();
   return router.push(target);
-}
-
-// Registers a Settings form's unsaved-edit check for as long as the form is shown.
-export function useUnsavedChanges(isDirty) {
-  onMounted(() => unsavedChecks.add(isDirty));
-  onBeforeUnmount(() => unsavedChecks.delete(isDirty));
 }

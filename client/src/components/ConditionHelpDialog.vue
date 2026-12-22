@@ -1,6 +1,7 @@
 <script setup>
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import ConditionGradeBadge from './ConditionGradeBadge.vue';
+import ItemDialogLayer from './ItemDialogLayer.vue';
 import { CONDITION_GRADES_BEST_FIRST } from '../conditionGrades.js';
 
 /*
@@ -46,7 +47,7 @@ onBeforeUnmount(release);
 </script>
 
 <template>
-  <template v-if="open">
+  <ItemDialogLayer v-if="open">
     <div
       ref="panel"
       class="modal modal-blur d-block"
@@ -103,5 +104,5 @@ onBeforeUnmount(release);
       </div>
     </div>
     <div class="modal-backdrop show" />
-  </template>
+  </ItemDialogLayer>
 </template>

@@ -63,6 +63,11 @@ const menuActions = computed(() => actions.value
   .map((action, index, list) => ({ ...action, divided: index > 0 && action.group !== list[index - 1].group })));
 
 const { open, root, menu, toggleButton, menuStyle, close } = useDropdownMenu();
+// Escape closes only the open menu; with no menu open it reaches the dialog around the page, if any.
+function onEscape(event) {
+  if (open.value) event.preventDefault();
+  close();
+}
 // Focus returns to More first, so a dialog opened from the menu gives it back there when it closes.
 function choose(action) {
   close();
@@ -108,7 +113,7 @@ function choose(action) {
       v-if="menuActions.length"
       ref="root"
       class="dropdown"
-      @keydown.esc="close"
+      @keydown.esc="onEscape"
     >
       <button
         ref="toggleButton"

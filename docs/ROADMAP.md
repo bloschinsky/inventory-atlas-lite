@@ -30,10 +30,6 @@ Implemented behavior is documented separately in [`features/README.md`](features
    history, with server-side cycle protection staying authoritative.
    Independent. See [#83](https://github.com/bloschinsky/inventory-atlas-lite/issues/83).
 
-5. **Contextual Item View, Phase 02: details and edit overlay** — Planned; the item breadcrumbs and the
-   category address of the Items list (Phase 01) are complete. Opens an item over the list it came
-   from. See [#154](https://github.com/bloschinsky/inventory-atlas-lite/issues/154).
-
 ## Data management
 
 1. **Multiple database profiles** — Planned; database metadata is complete. Managed SQLite profiles

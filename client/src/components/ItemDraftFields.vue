@@ -5,6 +5,7 @@ import ColorPicker from './ColorPicker.vue';
 import ConditionGradeBadge from './ConditionGradeBadge.vue';
 import ConditionHelpDialog from './ConditionHelpDialog.vue';
 import FieldAutocomplete from './FieldAutocomplete.vue';
+import ItemDialogLayer from './ItemDialogLayer.vue';
 import LocationAutocomplete from './LocationAutocomplete.vue';
 import TranslateFieldButton from './TranslateFieldButton.vue';
 import TranslateFieldDialog from './TranslateFieldDialog.vue';
@@ -471,12 +472,13 @@ async function applyTranslation(text) {
       >
     </div>
   </div>
-  <TranslateFieldDialog
-    v-if="translating"
-    :field="translating"
-    :category-id="form.category_id"
-    :read="() => valueOf(translating.key)"
-    @apply="applyTranslation"
-    @close="translating = null"
-  />
+  <ItemDialogLayer v-if="translating">
+    <TranslateFieldDialog
+      :field="translating"
+      :category-id="form.category_id"
+      :read="() => valueOf(translating.key)"
+      @apply="applyTranslation"
+      @close="translating = null"
+    />
+  </ItemDialogLayer>
 </template>

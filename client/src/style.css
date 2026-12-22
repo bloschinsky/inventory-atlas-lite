@@ -329,6 +329,57 @@ body.modal-open { overflow: hidden; }
 .app-item-history-dialog { --tblr-modal-width: 54rem; }
 .app-item-history-dialog .modal-body { overscroll-behavior: contain; padding-bottom: calc(var(--tblr-modal-padding) + env(safe-area-inset-bottom)); }
 /*
+  The contextual item view: an item over the Items list it was opened from, one layer below Settings and
+  the full Item History. Its height stays fixed while the item loads; phones show it full screen, above
+  the on-screen keyboard.
+*/
+body.app-item-overlay-open { overflow: hidden; }
+.app-item-overlay { z-index: 1035; height: calc(100% - var(--app-keyboard-inset, 0px)); }
+.app-item-overlay-backdrop { z-index: 1034; }
+.app-item-overlay-dialog { --tblr-modal-width: 72rem; }
+.app-item-overlay-dialog .modal-content { height: 100%; }
+.app-item-overlay-dialog .modal-header { height: auto; min-height: 3.5rem; padding-block: .75rem; }
+.app-item-overlay-heading { flex: 1 1 auto; min-width: 0; max-height: 30dvh; overflow-y: auto; }
+.app-item-overlay-dialog .modal-body { overscroll-behavior: contain; padding-bottom: calc(var(--tblr-modal-padding) + env(safe-area-inset-bottom)); }
+.app-item-overlay .page-header { margin-top: 0; min-height: 0; }
+/* The dialog is already the form's surface, so the form needs no card of its own. */
+.app-item-overlay .form-card { margin-inline: auto; }
+.app-item-overlay .form-card > .card { border: 0; box-shadow: none; background: transparent; }
+.app-item-overlay .form-card > .card > .card-body { padding: 0 0 1rem; }
+.app-items-results:focus { outline: none; }
+.app-items-results:focus-visible { outline: 2px solid var(--tblr-primary); outline-offset: 4px; border-radius: var(--tblr-border-radius); }
+@media (min-width: 768px) {
+  .app-item-overlay-dialog { height: calc(100% - var(--tblr-modal-margin) * 2); }
+}
+/*
+  Save and Cancel of an existing item stay at the bottom of a phone's screen, above the keyboard: the
+  dialog's own footer over the list, a fixed bar on the standalone page. The scroll padding keeps a
+  focused field and a refused value above that bar. The demo's tour card uses the place while the tour runs.
+*/
+.app-item-overlay-footer { flex: none; }
+@media screen and (max-width: 767.98px) {
+  .app-item-edit-form:not(.app-item-overlay *) .page-header .col { flex: 1 0 100%; }
+  .app-item-overlay .app-item-form-actions { padding-bottom: calc(var(--tblr-modal-footer-padding-y, .75rem) + env(safe-area-inset-bottom)); }
+  .app-item-overlay .app-item-form-actions .btn, .app-item-edit-form .app-item-form-actions .btn { flex: 1 1 0; min-height: 2.75rem; }
+  body:not(.demo-tour-open) .app-item-edit-form .card-footer {
+    position: fixed; inset: auto 0 var(--app-keyboard-inset, 0px); z-index: 10; padding: .75rem 1rem calc(.75rem + env(safe-area-inset-bottom));
+    background: var(--tblr-bg-surface); border-top: var(--tblr-border-width) solid var(--tblr-border-color); border-radius: 0;
+  }
+  body:not(.demo-tour-open) .app-item-edit-form:has(.card-footer) { padding-bottom: calc(4.5rem + env(safe-area-inset-bottom) + var(--app-keyboard-inset, 0px)); }
+  html:has(.app-item-edit-form .card-footer) { scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom) + var(--app-keyboard-inset, 0px)); }
+  body:has(.app-item-edit-form .card-footer) .demo-tour-launcher { bottom: 5.5rem; }
+}
+/* Printing prints the item, all of it, as from its own page. */
+@media print {
+  body.app-item-overlay-open { overflow: visible; }
+  body.app-item-overlay-open .page, .app-item-overlay-backdrop, .app-item-overlay .btn-close { display: none !important; }
+  /* Tabler never prints a modal. */
+  .modal.app-item-overlay { display: block !important; position: static; height: auto; overflow: visible; }
+  .app-item-overlay .app-item-form-actions { display: none !important; }
+  .app-item-overlay :is(.modal-dialog, .modal-content, .modal-body) { display: block; max-width: none; height: auto; max-height: none; margin: 0; overflow: visible; }
+}
+
+/*
   Batch and AI Add Fields: full screen on phones, where the review is a stack of cards. The secondary
   actions share one footer row and the primary action takes a full-width row of its own below them.
 */

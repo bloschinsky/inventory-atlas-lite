@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n';
 import { IconBrandDropbox, IconBrandGoogleDrive } from '@tabler/icons-vue';
 import { api, jsonOptions } from '../../api.js';
 import { formatDateTime, translateError, translateNotice } from '../../i18n/index.js';
-import { useUnsavedChanges } from '../../settingsOverlay.js';
+import { useUnsavedChanges } from '../../unsavedChanges.js';
 import CloudAppCredentials from './CloudAppCredentials.vue';
 
 const route = useRoute();

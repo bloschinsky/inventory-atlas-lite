@@ -1,9 +1,10 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { IconChevronLeft, IconChevronRight, IconStar, IconStarFilled, IconTrash } from '@tabler/icons-vue';
 import { api, apiBlob, jsonOptions, photoUrl } from '../api.js';
+import ItemDialogLayer from '../components/ItemDialogLayer.vue';
 import ItemDraftFields from '../components/ItemDraftFields.vue';
 import ItemEditJsonDialog from '../components/ItemEditJsonDialog.vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -12,12 +13,19 @@ import UrlImportDialog from '../components/UrlImportDialog.vue';
 import { takePendingAiDraft } from '../aiDraft.js';
 import { capabilities, loadCapabilities } from '../capabilities.js';
 import { draftFromItem, useItemDraftForm } from '../itemDraft.js';
+import { closeItemOverlay, itemOverlay, itemOverlayKey } from '../itemOverlay.js';
 import { applyTranslations } from '../itemTranslation.js';
 import { placementText } from '../itemColumns.js';
+import { useKeyboardInset } from '../keyboardInset.js';
+import { isSettingsRoute } from '../settingsOverlay.js';
+import { useUnsavedChanges } from '../unsavedChanges.js';
 import { applyItemEdit, itemEditValues } from '../../../shared/itemEdit.js';
 
 const route = useRoute(); const router = useRouter(); const { t } = useI18n();
 const editing = computed(() => Boolean(route.params.id));
+// Set when an existing item is edited over the Items list it was opened from.
+const overlay = inject(itemOverlayKey, null);
+const formId = 'item-edit-form';
 const { form, categories, fields, start, fieldValues } = useItemDraftForm();
 form.parent_item_id = null;
 const error = ref(''); const saving = ref(false);
@@ -105,10 +113,13 @@ async function movePhoto(index, target) {
   const control = document.getElementById(`${photo.key}-${target < index ? 'left' : 'right'}`);
   (control && !control.disabled ? control : document.getElementById(`${photo.key}-delete`))?.focus();
 }
+// Saved photos whose deletion is still running; the form stays open and unsaved until they are gone.
+const removing = ref(0);
 async function removePhoto(photo) {
   if (photo.id) {
     if (!confirm(t('photos.confirmDelete'))) return;
-    try { await api(`/api/photos/${photo.id}`, { method: 'DELETE' }); } catch (e) { error.value = e.message; return; }
+    removing.value++;
+    try { await api(`/api/photos/${photo.id}`, { method: 'DELETE' }); } catch (e) { error.value = e.message; return; } finally { removing.value--; }
     savedOrder.value = savedOrder.value.filter(id => id !== photo.id);
   }
   releasePreview(photo);
@@ -242,20 +253,63 @@ async function savePhotos(id) {
   photos.
 */
 async function save() {
+  if (saving.value || removing.value) return;
   saving.value = true; error.value = '';
+  const sent = formState();
   let item = null;
   try {
     const url = editing.value ? `/api/items/${route.params.id}` : '/api/items';
     const body = { ...form, field_values: fieldValues() };
     if (editing.value && expectedRevision.value) body.expected_revision = expectedRevision.value;
     item = await api(url, jsonOptions(editing.value ? 'PUT' : 'POST', body));
-    if (editing.value) committed(item);
+    if (editing.value) {
+      committed(item);
+      cleanState.value = sent;
+    }
     await savePhotos(item.id);
-    router.push(`/items/${item.id}`);
+    // Whatever was changed while the save was running is not saved yet, so the form stays open with it.
+    if (editing.value && dirty()) {
+      await showError(t('itemForm.changedWhileSaving'));
+      return;
+    }
+    leaving = true;
+    // Over the list the details take the form's place in the history, so Back never reopens a saved form.
+    await (overlay ? router.replace(`/items/${item.id}`) : router.push(`/items/${item.id}`));
   } catch (e) {
-    error.value = item && editing.value ? t('itemForm.photosNotSaved', { error: e.message }) : e.message;
-  } finally { saving.value = false; }
+    await showError(item && editing.value ? t('itemForm.photosNotSaved', { error: e.message }) : e.message);
+  } finally { saving.value = false; leaving = false; }
 }
+// Save stays in reach at the bottom of a phone's edit form, far from the message at its top.
+async function showError(message) {
+  error.value = message;
+  await nextTick();
+  if (editing.value) errorBox.value?.scrollIntoView({ block: 'center' });
+}
+// Cancel returns to where the form was opened: the item's details or, directly from the list, that list.
+function cancel() {
+  if (!overlay) return editing.value && !router.options.history.state.back ? router.replace(`/items/${route.params.id}`) : router.back();
+  return itemOverlay.value.mark.editedFromDetails ? router.replace(`/items/${route.params.id}`) : closeItemOverlay(router);
+}
+
+/*
+  Unsaved edits of an existing item: its values, category, container, and placement choice against
+  `cleanState`, the form as loaded or last saved, and new or reordered photos. A saved photo is
+  deleted at once, so its removal is never discarded. While a save or that deletion runs, nothing closes
+  the form. Edit as JSON over the form holds work of its own until it is applied; its Close asks by the
+  same rule.
+*/
+const jsonDialog = ref(null);
+const errorBox = ref(null); const cleanState = ref(null);
+let leaving = false;
+const formState = () => JSON.stringify([form.parent_item_id, form.category_id, placement.value, itemEditValues(form, fields.value)]);
+const dirty = () => cleanState.value !== null && (formState() !== cleanState.value || photos.value.some(photo => photo.file)
+  || photos.value.map(photo => photo.id).join() !== savedOrder.value.join());
+useUnsavedChanges(to => {
+  // Settings opens over the form and comes back to it.
+  if (!editing.value || leaving || (to && (isSettingsRoute(to) || to.path === route.path))) return false;
+  return saving.value || removing.value ? 'busy' : dirty() || Boolean(jsonDialog.value?.hasUnsavedWork());
+}, { message: 'itemForm.discardChanges', unload: true });
+useKeyboardInset();
 // The saved item is now the form's baseline, and its revision the one a conditional save expects.
 function committed(item) {
   if (expectedRevision.value) expectedRevision.value = item.edit_revision;
@@ -320,6 +374,7 @@ onMounted(async () => {
     await start(await loadDraft());
     categoriesLoaded.value = true;
     baseline.value = JSON.stringify(itemEditValues(form, fields.value));
+    cleanState.value = formState();
   } catch (e) { error.value = e.message; }
   if (route.query.edit === 'json' && editIdentity.value && categoriesLoaded.value) jsonOpen.value = true;
   // ?import=url opens the URL import as soon as the form is ready, from Add item or Item details;
@@ -332,7 +387,10 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="form-card">
+  <div
+    class="form-card"
+    :class="{ 'app-item-edit-form': editing }"
+  >
     <PageHeader :title="editing ? $t('itemForm.editTitle') : (aiDraft ? $t('itemForm.reviewTitle') : $t('items.add'))">
       <template #actions>
         <button
@@ -448,12 +506,14 @@ onMounted(async () => {
     </div>
     <div
       v-if="error"
+      ref="errorBox"
       class="alert alert-danger"
       role="alert"
     >
       {{ error }}
     </div>
     <form
+      :id="formId"
       class="card"
       data-tour="item-form"
       @submit.prevent="save"
@@ -650,48 +710,63 @@ onMounted(async () => {
           {{ photoHelp }}
         </div>
       </div>
-      <div class="card-footer d-flex flex-wrap gap-2 justify-content-end">
-        <button
-          type="button"
-          class="btn btn-outline-secondary"
-          @click="router.back()"
+      <!-- Over the list the actions belong to the dialog's fixed footer; Save submits this same form. -->
+      <Teleport
+        :to="overlay?.footer.value"
+        :disabled="!overlay"
+      >
+        <div
+          class="d-flex flex-wrap gap-2 justify-content-end app-item-form-actions"
+          :class="overlay ? 'modal-footer' : 'card-footer'"
         >
-          {{ $t('common.cancel') }}
-        </button><button
-          class="btn btn-primary"
-          data-tour="item-save"
-          :disabled="saving || !categories.length"
-        >
-          {{ saving ? $t('common.saving') : $t('itemForm.save') }}
-        </button>
-      </div>
+          <button
+            type="button"
+            class="btn btn-outline-secondary"
+            :disabled="editing && (saving || removing > 0)"
+            @click="cancel"
+          >
+            {{ $t('common.cancel') }}
+          </button><button
+            class="btn btn-primary"
+            data-tour="item-save"
+            :form="formId"
+            :disabled="saving || removing > 0 || !categories.length"
+          >
+            {{ saving ? $t('common.saving') : $t('itemForm.save') }}
+          </button>
+        </div>
+      </Teleport>
     </form>
-    <UrlImportDialog
-      v-if="importOpen"
-      :form="form"
-      :categories="categories"
-      :fields="fields"
-      :editing="editing"
-      :refresh-url="refreshing ? savedSourceUrl : ''"
-      :photo-slots="photoSlots"
-      @apply="applyImport"
-      @close="importOpen = false"
-    />
-    <ItemEditJsonDialog
-      v-if="jsonOpen"
-      :form="form"
-      :fields="fields"
-      :identity="editIdentity"
-      :baseline="baseline"
-      @apply="applyJsonEdit"
-      @close="jsonOpen = false"
-    />
-    <TranslateItemDialog
-      v-if="translateOpen"
-      :form="form"
-      :fields="fields"
-      @apply="applyItemTranslation"
-      @close="translateOpen = false"
-    />
+    <ItemDialogLayer v-if="importOpen">
+      <UrlImportDialog
+        :form="form"
+        :categories="categories"
+        :fields="fields"
+        :editing="editing"
+        :refresh-url="refreshing ? savedSourceUrl : ''"
+        :photo-slots="photoSlots"
+        @apply="applyImport"
+        @close="importOpen = false"
+      />
+    </ItemDialogLayer>
+    <ItemDialogLayer v-if="jsonOpen">
+      <ItemEditJsonDialog
+        ref="jsonDialog"
+        :form="form"
+        :fields="fields"
+        :identity="editIdentity"
+        :baseline="baseline"
+        @apply="applyJsonEdit"
+        @close="jsonOpen = false"
+      />
+    </ItemDialogLayer>
+    <ItemDialogLayer v-if="translateOpen">
+      <TranslateItemDialog
+        :form="form"
+        :fields="fields"
+        @apply="applyItemTranslation"
+        @close="translateOpen = false"
+      />
+    </ItemDialogLayer>
   </div>
 </template>

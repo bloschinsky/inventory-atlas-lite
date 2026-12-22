@@ -46,7 +46,8 @@ failing test makes the command exit non-zero.
 - Specs cover the main workflows: `navigation.spec.js` (reaching every page and the folded desktop
   sidebar expanding on hover and on keyboard focus), `categories.spec.js`, `items.spec.js`
   (create, search, edit, delete, and the Transferred To badge and suggestions), `category-navigation.spec.js`
-  (the item breadcrumbs and the category address of the Items list), `photos.spec.js`, `nesting.spec.js`, `suggestions.spec.js`,
+  (the item breadcrumbs and the category address of the Items list), `item-overlay.spec.js` (an item over
+  the Items list, its unsaved changes, and the phone form actions), `photos.spec.js`, `nesting.spec.js`, `suggestions.spec.js`,
   `backup.spec.js`, `ai-add-item.spec.js` (AI-assisted creation, recoverable provider errors, and
   server-only API key storage), `theme.spec.js` (the system colour scheme, an explicit light/dark
   choice, and its persistence), and `responsive.spec.js`, which runs at a `390 x 844` phone viewport

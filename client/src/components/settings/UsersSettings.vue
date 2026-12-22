@@ -5,7 +5,7 @@ import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '../../../../shared/acc
 import { api, jsonOptions } from '../../api.js';
 import { auth } from '../../auth.js';
 import { formatDateTime } from '../../i18n/index.js';
-import { useUnsavedChanges } from '../../settingsOverlay.js';
+import { useUnsavedChanges } from '../../unsavedChanges.js';
 
 /*
   Security & Access → Users: the accounts, a new account, and the changes an administrator may make

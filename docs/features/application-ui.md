@@ -113,6 +113,9 @@ in [`dashboard.md`](dashboard.md).
 
 ### Item details
 
+An item opened from the Items list shows this page, and its edit form, in a dialog over the list; see
+[Contextual item view](contextual-item-view.md).
+
 - The page starts with a Tabler breadcrumb navigation of two links, **All items** (`/items`) and the
   item's category (`/items?categoryId=<id>`, with `&lifecycle=all` for a retired item, so the list
   includes it), the item name as the only `h1`, and the action bar (`ItemActionBar.vue`). A populated Transferred To value adds an

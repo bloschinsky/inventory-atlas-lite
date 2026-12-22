@@ -62,8 +62,10 @@ test('creates an item, finds it in the list, and edits its values', async ({ pag
   await page.getByLabel('Name *').fill(renamed);
   await expect(page.getByRole('checkbox', { name: 'New', exact: true })).toBeChecked();
   await page.getByRole('checkbox', { name: 'New', exact: true }).uncheck();
-  await expect(page.getByLabel('Condition', { exact: true })).toHaveValue('good');
-  await page.getByLabel('Condition', { exact: true }).selectOption({ label: 'Excellent' });
+  // The covered list has a Condition filter of its own.
+  const form = page.getByRole('dialog', { name: 'Edit item' });
+  await expect(form.getByLabel('Condition', { exact: true })).toHaveValue('good');
+  await form.getByLabel('Condition', { exact: true }).selectOption({ label: 'Excellent' });
   await page.getByLabel('Condition Notes').fill('');
   await page.getByLabel('Purchase Price', { exact: true }).fill('39.50');
   await page.getByLabel('Purchase Price currency').selectOption('EUR');
@@ -113,14 +115,15 @@ test('leaving the list cancels the search request that is still waiting', async 
     const url = new URL(sent.url());
     if (url.pathname === '/api/items') searches.push(url.search);
   });
-  // The page's clock stands still, so the item opens before the debounce of the typed search ends.
+  // The page's clock stands still, so the list is left before the debounce of the typed search ends.
+  // An item opened from the list would not leave it: the list stays open under the item.
   await page.clock.pauseAt(Date.now() + 60_000);
   await page.getByRole('searchbox', { name: 'Search' }).fill('never sent');
-  await results.getByRole('link', { name: /^View / }).click();
-  await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toBeVisible();
+  await page.getByRole('link', { name: 'Categories & Fields', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: /Categories/ })).toBeVisible();
   await page.clock.runFor(1000);
   // A request of the page itself, sent after the debounce time, shows that nothing was sent before it.
-  await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: category.name }).click();
+  await page.goBack();
   await expect(results).toBeVisible();
   expect(searches).toHaveLength(1);
   expect(searches[0]).not.toContain('never');

@@ -88,11 +88,10 @@ test('selects items across pages and filters, then prints them from one batch re
   await expect(page.getByRole('checkbox', { name: `Select ${thirteenth.name}` })).toBeChecked();
   await page.getByRole('link', { name: `Edit ${thirteenth.name}` }).click();
   await expect(page.getByLabel('Name *')).toHaveValue(thirteenth.name);
-  // The Items page loads its list only after the categories, so wait for it before recording the
-  // requests of the print view; on a slow runner it would otherwise be counted as a label request.
-  const listLoaded = page.waitForResponse(response => response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/items');
-  await page.getByRole('link', { name: 'Items', exact: true }).click();
-  await listLoaded;
+  // The form opened over the list, which is still there with its selection once the form closes.
+  await page.getByRole('button', { name: 'Close item' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
 
   // The thumbnails of the list being left load on their own time; the labels have no photos.
   const apiRequests = [];
