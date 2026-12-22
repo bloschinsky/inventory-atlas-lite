@@ -30,14 +30,14 @@
   entry, Back, and Forward on the open list; a late answer; unknown, malformed, and deleted IDs; a
   retired item's category with the kept view; and a Ukrainian phone with a long category name.
   `report.spec.js` now expects the category in the address after Settings closes.
-- `npm run lint` and `npm run build`: clean.
-- `npm test`: 590 tests, 587 passed, 2 failed. Both are the guide tests of `test/landing.test.js` that
-  fail on this Windows copy only while the guides have CRLF; with LF the file passes, as on CI.
-- `npm run test:e2e` (`APP_VERSION=0.84.1`), run as three processes with their own database and ports:
-  415 of 422 passed. The report address above and one new test that relied on the first list page were
-  corrected. The other five failures were in tests of the Add item menu (2), Batch Add, label printing,
-  and the Condition help. All six affected spec files were then run twice: everything passed except the
-  Condition help test, which failed both times.
-- That test (`condition-grading.spec.js`, *the info button beside Condition…*) is unstable without this
-  change too: run side by side, it failed 2 of 6 times on `master` and 3 of 6 on this branch. It leaves
-  the pointer at `(5, 5)`, where the expanded sidebar can cover the button. It was left unchanged.
+- Final run after the review, on a clean LF clone of `ee2d32c` (the last commit that changes code or
+  tests; Windows 10, Node.js 24.21.0):
+  - `npm run lint` and `npm run build`: clean.
+  - `npm test`: 590 tests, 588 passed, 0 failed, 2 skipped (the local background model and shellcheck
+    are not installed). The two guide tests that fail in a CRLF working copy pass.
+  - `npm run test:e2e` (`APP_VERSION=0.84.1`), the complete suite as three processes with their own
+    database and ports: 421 of 422 passed (`app` 405 of 406, `tour` 16 of 16).
+- The one failure is `condition-grading.spec.js`, *the info button beside Condition…*, at line 81: the test
+  leaves the pointer at `(5, 5)`, where the expanded sidebar can cover the button. It is unstable
+  without this change too: run side by side, it failed 2 of 6 times on `master` (once at the same line,
+  once at line 58) and 3 of 6 on this branch, always at line 81. It was left unchanged.
