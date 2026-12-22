@@ -9,6 +9,7 @@ section is rendered, and the sections are grouped so new ones can be added witho
 | Group | Section | Address |
 | --- | --- | --- |
 | General | Interface | `/settings/interface` |
+| General | Report Presets | `/settings/report-presets` |
 | Data | Database | `/settings/database` |
 | Data | Cloud Backup | `/settings/cloud-backup` |
 | Services | AI | `/settings/ai` |
@@ -17,7 +18,7 @@ section is rendered, and the sections are grouped so new ones can be added witho
 | Security & Access | Sessions | `/settings/sessions` |
 
 A section with a `permission` in `client/src/settingsSections.js` is listed, and reachable, only for a
-principal that has it: Database, Cloud Backup, and AI need `settings:manage`, Users and API Access
+principal that has it: Report Presets, Database, Cloud Backup, and AI need `settings:manage`, Users and API Access
 `security:manage`, so a viewer sees **Interface** and **Sessions** only, and a section address it may
 not open redirects to **Interface**. See [authentication-and-access.md](authentication-and-access.md).
 
@@ -44,7 +45,7 @@ from installed Tabler modal markup and the existing Vue Router, without a modal 
   *replaced* by `/dashboard`, so Back never reopens Settings over a page it was not opened from.
   Browser Back and Forward close and reopen the dialog over the page it was opened from, and any other
   navigation from Settings leaves no dialog, backdrop, scroll lock, or focus trap behind.
-- **Unsaved changes:** the AI form, the cloud backup schedule, a provider's app credentials, and the
+- **Unsaved changes:** the report preset form, the AI form, the cloud backup schedule, a provider's app credentials, and the
   database name compare their fields with the last loaded or saved values. While any of them differs,
   closing, another section, Back, or any other navigation asks *Discard the unsaved changes in
   Settings?*; **Cancel** keeps the dialog, the section, and the edit. Nothing is asked when nothing
@@ -109,6 +110,7 @@ from installed Tabler modal markup and the existing Vue Router, without a modal 
 - `AboutDialog.vue` and `WhatsNewDialog.vue` keep the page scroll locked when they close over the
   Settings dialog.
 - `client/src/components/settings/` holds one component per section: `InterfaceSettings.vue`,
+  `ReportPresetsSettings.vue` (see [item-reports.md](item-reports.md#saved-presets)),
   `DatabaseSettings.vue`, `CloudBackupSettings.vue` (with its `CloudAppCredentials.vue`), and
   `AiSettings.vue`, which now owns the AI form state and behaviour moved out of `Settings.vue`. The
   database and cloud backup components were moved, not rewritten.

@@ -3,6 +3,7 @@ import { createCategory, createItem, unique } from './helpers.js';
 
 const sections = [
   ['/settings/interface', 'Interface'],
+  ['/settings/report-presets', 'Report Presets'],
   ['/settings/database', 'Database'],
   ['/settings/cloud-backup', 'Cloud Backup'],
   ['/settings/ai', 'AI']
@@ -97,7 +98,7 @@ test('the desktop dialog opens over the page, switches sections in place, and cl
   expect(box.width).toBeGreaterThanOrEqual(850);
   expect(box.width).toBeLessThanOrEqual(950);
   expect(box.height).toBeLessThanOrEqual(500);
-  await expect(localNav(page).getByRole('group')).toHaveText([/General\s*Interface/, /Data\s*Database\s*Cloud Backup/, /Services\s*AI/, /Security & Access\s*Users\s*API Access\s*Sessions/]);
+  await expect(localNav(page).getByRole('group')).toHaveText([/General\s*Interface\s*Report Presets/, /Data\s*Database\s*Cloud Backup/, /Services\s*AI/, /Security & Access\s*Users\s*API Access\s*Sessions/]);
   // Phones get the selector instead; on a desktop it stays out of the way.
   await expect(dialog(page).getByLabel('Section', { exact: true })).toBeHidden();
 

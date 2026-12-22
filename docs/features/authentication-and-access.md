@@ -163,6 +163,10 @@ has no entry or an entry names no route. "own" means the person's own account or
 | POST | `/api/items/labels` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | POST only carries the selection; reads label data. |
 | POST | `/api/items/report/fields` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | POST only carries the query; lists the [report](item-reports.md) fields of the matching items. |
 | POST | `/api/items/report` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | POST only carries the query and options; renders a read-only [report](item-reports.md) of the matching items. |
+| GET | `/api/report-presets` | `inventory:read` | yes | yes | `inventory:read`, `items:write` | The shared [report presets](item-reports.md#saved-presets) and the field names they may use; no other settings. |
+| POST | `/api/report-presets` | `settings:manage` | yes | — | — | Changes the installation's shared report presets. |
+| PUT | `/api/report-presets/:id` | `settings:manage` | yes | — | — | Changes the installation's shared report presets. |
+| DELETE | `/api/report-presets/:id` | `settings:manage` | yes | — | — | Changes the installation's shared report presets. |
 | POST | `/api/items` | `items:write` | yes | — | `items:write` | Changes items or their photos. |
 | POST | `/api/items/batch` | `items:write` | yes | — | `items:write` | Changes items or their photos. |
 | POST | `/api/items/batch/photo-source` | `items:write` | yes | — | `items:write` | Downloads one image address for a Batch Add photo; external server work bounded per window, needed only to add photos. |

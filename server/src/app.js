@@ -57,6 +57,7 @@ import { HierarchyService } from './services/hierarchyService.js';
 import { ItemTransferService } from './services/itemTransferService.js';
 import { ItemTemplateService } from './services/itemTemplateService.js';
 import { PhotoService } from './services/photoService.js';
+import { ReportPresetService, emptyReportPresets } from './services/reportPresetService.js';
 import { ReportService } from './services/reportService.js';
 import { ResetService } from './services/resetService.js';
 import { RestoreService } from './services/restoreService.js';
@@ -80,6 +81,7 @@ import { createImageRoutes } from './routes/imageRoutes.js';
 import { createItemRoutes } from './routes/itemRoutes.js';
 import { createItemTemplateRoutes } from './routes/itemTemplateRoutes.js';
 import { createPhotoRoutes } from './routes/photoRoutes.js';
+import { createReportPresetRoutes } from './routes/reportPresetRoutes.js';
 import { createResetRoutes } from './routes/resetRoutes.js';
 import { createSystemRoutes } from './routes/systemRoutes.js';
 import { createUpdateRoutes } from './routes/updateRoutes.js';
@@ -164,7 +166,12 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   const checklistService = new ChecklistService({ checklistRepository, checklistRunRepository, itemRepository });
   const checklistRunService = new ChecklistRunService({ checklistRepository, checklistRunRepository, itemRepository });
   const photoService = new PhotoService({ itemRepository, itemPhotoRepository });
-  const reportService = new ReportService({ itemRepository, customFieldRepository, categoryRepository, itemService });
+  const reportService = new ReportService({ itemRepository, customFieldRepository, categoryRepository, databaseMetadataRepository, itemService });
+  // Report presets belong to the installation: their own file, outside every inventory backup, restore, and reset.
+  const reportPresetService = new ReportPresetService({
+    store: new JsonFileStore({ file: path.join(dataDir, 'report-presets.json'), defaults: emptyReportPresets, strict: true }),
+    customFieldRepository, categoryRepository, databaseMetadataRepository
+  });
   const dashboardService = new DashboardService({ dashboardRepository, categoryRepository });
   const imageService = new ImageService({ removeBackground });
   const aiItemAnalysisService = new AiItemAnalysisService({ aiProviderService, categoryRepository, customFieldRepository });
@@ -229,6 +236,7 @@ export function createApp({ production = false, instanceLabel = null, trustProxy
   app.use(createDatabaseMetadataRoutes({ databaseMetadataService }));
   app.use(createFieldRoutes({ customFieldService, aiFieldService }));
   app.use(createItemRoutes({ itemService, hierarchyService, bulkReplaceService, itemTransferService, itemLifecycleService, reportService, batchItemUpload: createBatchItemUpload() }));
+  app.use(createReportPresetRoutes({ reportPresetService }));
   app.use(createUrlImportRoutes({ urlImportService, urlImportAiService }));
   app.use(createBatchPhotoSourceRoutes({ batchPhotoSourceService }));
   app.use(createItemTemplateRoutes({ itemTemplateService }));

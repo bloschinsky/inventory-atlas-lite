@@ -11,6 +11,7 @@ import { createFieldRoutes } from '../../../server/src/routes/fieldRoutes.js';
 import { createItemRoutes } from '../../../server/src/routes/itemRoutes.js';
 import { createItemTemplateRoutes } from '../../../server/src/routes/itemTemplateRoutes.js';
 import { createPhotoRoutes } from '../../../server/src/routes/photoRoutes.js';
+import { createReportPresetRoutes } from '../../../server/src/routes/reportPresetRoutes.js';
 import { BATCH_PHOTO_TYPES, MAX_BATCH_PHOTOS, MAX_BATCH_PHOTO_BYTES } from '../../../shared/batchPhotos.js';
 import { createResponse, matchRoute } from './express.js';
 import { photoFiles } from './fixture.js';
@@ -85,7 +86,8 @@ const createRouters = services => [
   createItemRoutes({ ...services, batchItemUpload }),
   createItemTemplateRoutes(services),
   createChecklistRoutes(services),
-  createPhotoRoutes({ ...services, imageUpload })
+  createPhotoRoutes({ ...services, imageUpload }),
+  createReportPresetRoutes(services)
 ];
 
 export async function startDemoBackend(locale) {

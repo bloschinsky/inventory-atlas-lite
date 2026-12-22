@@ -1,7 +1,7 @@
 # Roadmap overview
 
 This is a short, human-friendly overview of the feature work planned for Inventory Atlas Lite, last
-reconciled on 2026-11-10. It is not a task tracker: the linked
+reconciled on 2026-12-22. It is not a task tracker: the linked
 [GitHub Issues](https://github.com/bloschinsky/inventory-atlas-lite/issues) are authoritative for each
 task's status, scope, dependencies, and acceptance criteria. When this page and an issue disagree,
 the issue wins.
@@ -20,11 +20,7 @@ Implemented behavior is documented separately in [`features/README.md`](features
    complete. Adds Polish, German, Spanish, French, and Brazilian Portuguese to the interface.
    Independent. See [#84](https://github.com/bloschinsky/inventory-atlas-lite/issues/84).
 
-3. **Report Generator, Phase 03: saved presets** — Planned; the [report engine and the Items page
-   Report Generator](features/item-reports.md) (Phases 01–02) are complete. Adds saved custom presets
-   on the server. See [#131](https://github.com/bloschinsky/inventory-atlas-lite/issues/131).
-
-4. **Hierarchy, Phase 3: Drag & Drop** — Planned; the read-only Tree, Graph, Location, Category,
+3. **Hierarchy, Phase 3: Drag & Drop** — Planned; the read-only Tree, Graph, Location, Category,
    and two-level groupings, and the paged [inventory browsing API](features/inventory-browsing-api.md) are complete.
    Safe Location-aware moves that respect the Specific location, the item lifecycle, and the activity
    history, with server-side cycle protection staying authoritative.

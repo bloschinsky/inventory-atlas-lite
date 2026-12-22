@@ -95,7 +95,7 @@ check with a successful rollback, and a failed rollback each produce a distinct 
 
 - `DATA_DIR/pre-reset-backups/` holds one verified, self-contained SQLite file per reset. Resets never
   prune it; delete old copies manually. A copy can be put back through **Restore from backup**.
-- `ai-settings.json`, `pre-restore-backups/`, the updater's `backups/`, and any other file in
+- `ai-settings.json`, `report-presets.json`, `pre-restore-backups/`, the updater's `backups/`, and any other file in
   `DATA_DIR` are never touched by a reset.
 - The Proxmox updater takes its own backup while the service is stopped, so it cannot overlap a reset
   running inside the application.

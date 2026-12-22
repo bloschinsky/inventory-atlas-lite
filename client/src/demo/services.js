@@ -25,6 +25,7 @@ import { HierarchyService } from '../../../server/src/services/hierarchyService.
 import { ItemTransferService } from '../../../server/src/services/itemTransferService.js';
 import { ItemTemplateService } from '../../../server/src/services/itemTemplateService.js';
 import { PhotoService } from '../../../server/src/services/photoService.js';
+import { ReportPresetService, emptyReportPresets } from '../../../server/src/services/reportPresetService.js';
 import { ReportService } from '../../../server/src/services/reportService.js';
 import { verifyImageInBrowser } from './imageVerifier.js';
 import { openDemoDatabase } from './sqlite.js';
@@ -52,6 +53,9 @@ export function createDemoServices(SQL) {
     itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService, imageVerifier: verifyImageInBrowser
   });
 
+  // Report presets last as long as the demo's database: a reload or Reset demo starts without any.
+  let reportPresets = emptyReportPresets();
+
   return {
     db,
     categoryService,
@@ -68,7 +72,11 @@ export function createDemoServices(SQL) {
     checklistService: new ChecklistService({ checklistRepository, checklistRunRepository, itemRepository }),
     checklistRunService: new ChecklistRunService({ checklistRepository, checklistRunRepository, itemRepository }),
     photoService: new PhotoService({ itemRepository, itemPhotoRepository }),
-    reportService: new ReportService({ itemRepository, customFieldRepository, categoryRepository, itemService }),
+    reportService: new ReportService({ itemRepository, customFieldRepository, categoryRepository, databaseMetadataRepository, itemService }),
+    reportPresetService: new ReportPresetService({
+      store: { read: () => reportPresets, write: value => { reportPresets = value; } },
+      customFieldRepository, categoryRepository, databaseMetadataRepository
+    }),
     dashboardService: new DashboardService({ dashboardRepository: new DashboardRepository(db), categoryRepository })
   };
 }

@@ -115,8 +115,8 @@ test('a filtered list of 137 items reports every match in its order, customized,
   expect(copied.startsWith('# Shelf audit\n')).toBe(true);
   expect(copied).toMatch(/\n\| --- \|/);
   expect(copied.split('\n').filter(line => line.startsWith(`| ${prefix} `))).toHaveLength(137);
-  // The report never fetched the inventory as rows: only the report routes were called.
-  expect(requests.every(entry => entry.startsWith('POST /api/items/report'))).toBe(true);
+  // The report never fetched the inventory as rows: only the report routes and the saved presets were called.
+  expect(requests.filter(entry => !entry.startsWith('POST /api/items/report') && entry !== 'GET /api/report-presets')).toEqual([]);
 
   // Escape closes the dialog; the list keeps its filter, sort, and page, and focus returns to Report.
   await page.keyboard.press('Escape');
