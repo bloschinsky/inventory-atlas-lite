@@ -8,6 +8,7 @@ import { PERMISSIONS } from '../../../shared/permissions.js';
 import { modeKey } from '../checklists.js';
 import PageHeader from '../components/PageHeader.vue';
 import ItemLifecycleBadge from '../components/ItemLifecycleBadge.vue';
+import ItemQuantityBadge from '../components/ItemQuantityBadge.vue';
 import ItemThumbnail from '../components/ItemThumbnail.vue';
 import ChecklistRunHistory from '../components/ChecklistRunHistory.vue';
 
@@ -161,8 +162,13 @@ onMounted(load);
             >
               {{ entry.name }}
             </RouterLink>
+            <ItemQuantityBadge
+              v-if="!entry.deleted"
+              class="ms-2"
+              :quantity="entry.quantity"
+            />
             <span
-              v-else
+              v-if="entry.deleted"
               class="text-break text-secondary"
             >{{ entry.name }}</span>
             <div class="meta-text">

@@ -312,6 +312,15 @@ onBeforeUnmount(() => controller?.abort());
             <div class="text-secondary">
               {{ scopeLabel }}
             </div>
+            <!-- The one figure that adds up quantities; everything else on the page counts records. -->
+            <div
+              class="dashboard-stat-row mt-2"
+            >
+              <span>{{ $t('dashboard.physicalUnits') }}</span><strong data-testid="physical-units">{{ formatNumber(data.physicalUnits) }}</strong>
+            </div>
+            <div class="text-secondary small">
+              {{ $t('dashboard.physicalUnitsText') }}
+            </div>
             <!-- The figures describe the active inventory; retired items are only counted here. -->
             <RouterLink
               v-if="data.retiredItems"

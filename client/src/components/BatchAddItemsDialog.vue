@@ -11,6 +11,7 @@ import { translateError } from '../i18n/index.js';
 import { CONDITION_GRADES_BEST_FIRST } from '../conditionGrades.js';
 import ColorPicker from './ColorPicker.vue';
 import LocationAutocomplete from './LocationAutocomplete.vue';
+import QuantityInput from './QuantityInput.vue';
 import BatchPhotoAssignment from './BatchPhotoAssignment.vue';
 import InventorySchemaExport from './InventorySchemaExport.vue';
 import {
@@ -1187,6 +1188,23 @@ onBeforeUnmount(() => {
                     >
                     <div class="invalid-feedback">
                       {{ translateError(review(entry).name) }}
+                    </div>
+                  </div>
+                  <div class="col-md-6">
+                    <label
+                      class="form-label"
+                      :for="inputId(entry, 'quantity')"
+                    >{{ $t('items.fields.quantity') }}</label>
+                    <QuantityInput
+                      v-model="entry.draft.quantity"
+                      :input-id="inputId(entry, 'quantity')"
+                      :invalid="Boolean(review(entry).quantity)"
+                    />
+                    <div
+                      v-if="review(entry).quantity"
+                      class="invalid-feedback d-block"
+                    >
+                      {{ translateError(review(entry).quantity) }}
                     </div>
                   </div>
                   <div class="col-md-6">

@@ -33,13 +33,13 @@ export class ChecklistRunRepository {
 
   /*
     The run's own copy of the checklist as it is now: every entry still linked to an active item, in
-    order, under the item's current name. Retired items are left out and only counted on the run.
+    order, under the item's current name and with its current quantity. Retired items are left out and only counted on the run.
     Returns how many entries were copied.
   */
   copyEntries(runId, checklistId) {
     const copied = this.db.prepare(`
-      INSERT INTO checklist_run_items (run_id, item_id, item_name_snapshot, position)
-      SELECT ?, i.id, i.name, ROW_NUMBER() OVER (ORDER BY ci.sort_order, ci.id) - 1
+      INSERT INTO checklist_run_items (run_id, item_id, item_name_snapshot, position, quantity_snapshot)
+      SELECT ?, i.id, i.name, ROW_NUMBER() OVER (ORDER BY ci.sort_order, ci.id) - 1, i.quantity
       FROM checklist_items ci JOIN items i ON i.id = ci.item_id WHERE ci.checklist_id = ? AND i.lifecycle_status = 'active'
     `).run(runId, checklistId).changes;
     this.db.prepare(`
@@ -59,16 +59,16 @@ export class ChecklistRunRepository {
   */
   copyContainerContents(runId, containerId, nested) {
     return this.db.prepare(`
-      WITH RECURSIVE contents(id, name, depth, sort_path) AS (
-        SELECT id, name, 1, lower(name) || char(1) || printf('%010d', id) FROM items
+      WITH RECURSIVE contents(id, name, quantity, depth, sort_path) AS (
+        SELECT id, name, quantity, 1, lower(name) || char(1) || printf('%010d', id) FROM items
         WHERE parent_item_id = @containerId AND lifecycle_status = 'active'
-        UNION ALL SELECT i.id, i.name, c.depth + 1, c.sort_path || char(2) || lower(i.name) || char(1) || printf('%010d', i.id)
+        UNION ALL SELECT i.id, i.name, i.quantity, c.depth + 1, c.sort_path || char(2) || lower(i.name) || char(1) || printf('%010d', i.id)
         FROM items i JOIN contents c ON i.parent_item_id = c.id WHERE @nested AND c.depth < 100 AND i.lifecycle_status = 'active'
       ), unique_contents AS (
-        SELECT id, name, MIN(sort_path) AS sort_path FROM contents WHERE id != @containerId GROUP BY id
+        SELECT id, name, quantity, MIN(sort_path) AS sort_path FROM contents WHERE id != @containerId GROUP BY id
       )
-      INSERT INTO checklist_run_items (run_id, item_id, item_name_snapshot, position)
-      SELECT @runId, id, name, ROW_NUMBER() OVER (ORDER BY sort_path) - 1 FROM unique_contents
+      INSERT INTO checklist_run_items (run_id, item_id, item_name_snapshot, position, quantity_snapshot)
+      SELECT @runId, id, name, ROW_NUMBER() OVER (ORDER BY sort_path) - 1, quantity FROM unique_contents
     `).run({ runId, containerId, nested: nested ? 1 : 0 }).changes;
   }
 
@@ -77,10 +77,10 @@ export class ChecklistRunRepository {
   }
 
   // The item link, photo, and lifecycle status are read live only to offer Open item, a thumbnail, and
-  // the Retired mark; the name never is.
+  // the Retired mark; the name and the quantity never are.
   listItems(runId) {
     return this.db.prepare(`
-      SELECT ri.id, ri.item_id, ri.item_name_snapshot, ri.position, ri.status, ri.checked_at, ri.note, i.uuid AS item_uuid,
+      SELECT ri.id, ri.item_id, ri.item_name_snapshot, ri.position, ri.status, ri.checked_at, ri.note, ri.quantity_snapshot, i.uuid AS item_uuid,
         i.lifecycle_status = 'retired' AS retired,
         ${coverPhotoIdSql('ri.item_id')} AS thumbnail_id
       FROM checklist_run_items ri LEFT JOIN items i ON i.id = ri.item_id

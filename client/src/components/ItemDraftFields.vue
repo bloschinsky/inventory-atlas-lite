@@ -7,14 +7,16 @@ import ConditionHelpDialog from './ConditionHelpDialog.vue';
 import FieldAutocomplete from './FieldAutocomplete.vue';
 import ItemDialogLayer from './ItemDialogLayer.vue';
 import LocationAutocomplete from './LocationAutocomplete.vue';
+import QuantityInput from './QuantityInput.vue';
 import TranslateFieldButton from './TranslateFieldButton.vue';
 import TranslateFieldDialog from './TranslateFieldDialog.vue';
 import { CONDITION_GRADES_BEST_FIRST } from '../conditionGrades.js';
+import { formatNumber } from '../i18n/index.js';
 
 /*
   The item values shared by the item form and the template editor, bound to the form state of
   useItemDraftForm. For a template every value is an optional default: the item name may stay empty
-  and a yes/no field may stay unset. An existing item's yes/no field that has no value (and a copy
+  and the Quantity or a yes/no field may stay unset. An existing item's yes/no field that has no value (and a copy
   of one, or one cleared through Edit as JSON) offers and shows Not set, so the form never sets it
   unasked; a new item's starts at No. A duplicated item only gets a hint next to its copied serial
   number. The default slot sits before the description, for the item's container picker.
@@ -26,11 +28,22 @@ const props = defineProps({
   fields: { type: Array, required: true },
   template: { type: Boolean, default: false },
   duplicate: { type: Boolean, default: false },
+  // { quantity, evidence } proposed by AI Add Item; it changes the form only when the user accepts it.
+  quantitySuggestion: { type: Object, default: null },
   translatable: { type: Boolean, default: false }
 });
 const form = defineModel('form', { type: Object, required: true });
 const currencies = Intl.supportedValuesOf('currency');
 const conditionHelpOpen = ref(false);
+
+const suggestionAnswered = ref(false);
+async function answerSuggestion(accept) {
+  if (accept) form.value.quantity = props.quantitySuggestion.quantity;
+  suggestionAnswered.value = true;
+  // The pressed button is gone, so focus goes to the value it was about.
+  await nextTick();
+  document.getElementById('item-quantity')?.focus();
+}
 
 /*
   The yes/no fields that are or have been unset since their category's fields appeared, such as one
@@ -107,6 +120,57 @@ async function applyTranslation(text) {
         {{ c.name }}
       </option>
     </select>
+  </div>
+  <div class="mb-3">
+    <label
+      class="form-label"
+      for="item-quantity"
+    >{{ $t('items.fields.quantity') }}</label>
+    <QuantityInput
+      v-model="form.quantity"
+      input-id="item-quantity"
+      :required="!template"
+      describedby="item-quantity-help"
+      :placeholder="template ? $t('templates.notSet') : undefined"
+    />
+    <div
+      id="item-quantity-help"
+      class="form-text"
+    >
+      {{ $t('quantity.help') }}
+      <template v-if="duplicate && form.quantity > 1">
+        {{ $t('quantity.duplicateHint') }}
+      </template>
+    </div>
+    <div
+      v-if="quantitySuggestion && !suggestionAnswered"
+      class="alert alert-warning mt-2 mb-0"
+      role="group"
+      aria-labelledby="item-quantity-suggestion"
+    >
+      <p
+        id="item-quantity-suggestion"
+        class="mb-2 text-break"
+      >
+        {{ $t('quantity.suggestion', { n: formatNumber(quantitySuggestion.quantity), evidence: quantitySuggestion.evidence }) }}
+      </p>
+      <div class="d-flex flex-wrap gap-2">
+        <button
+          type="button"
+          class="btn btn-sm"
+          @click="answerSuggestion(true)"
+        >
+          {{ $t('quantity.suggestionUse', { n: formatNumber(quantitySuggestion.quantity) }) }}
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm btn-ghost-secondary"
+          @click="answerSuggestion(false)"
+        >
+          {{ $t('quantity.suggestionIgnore') }}
+        </button>
+      </div>
+    </div>
   </div>
   <!-- New is the item's own yes/no state; Condition and Condition Notes describe the physical state on their own. -->
   <div
@@ -353,6 +417,9 @@ async function applyTranslation(text) {
       </select>
     </div>
     <div class="form-text">
+      <template v-if="form.quantity > 1">
+        {{ $t('quantity.priceHelp') }}
+      </template>
       {{ $t('itemForm.priceHelp') }}
     </div>
   </div>

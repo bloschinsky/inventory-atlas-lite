@@ -49,6 +49,7 @@ async function seed() {
   const tripod = await request('/api/items', json('POST', { name: 'Tripod', category_id: category.id, is_new: true }));
   // Put to use and graded in one save: a New/Used and a Condition change of one operation.
   await request(`/api/items/${tripod.id}`, json('PUT', { name: 'Tripod', category_id: category.id, is_new: false, condition_grade: 'fair' }));
+  await request(`/api/items/${tripod.id}`, json('PUT', { name: 'Tripod', category_id: category.id, condition_grade: 'fair', quantity: 3 }));
   await request(`/api/items/${tripod.id}/transfers`, json('POST', { recipient: 'Olena' }));
   const hostile = await request('/api/items', json('POST', { name: HOSTILE, category_id: category.id, description: `${HOSTILE}\n`.repeat(200) }));
   const old = await request('/api/items', json('POST', { name: 'Old flash', category_id: category.id, location: 'Attic' }));
@@ -138,10 +139,16 @@ test('every tool answers over Streamable HTTP with a read-only token', async () 
       assert.deepEqual(usage.events.map(event => [event.type, event.from, event.to]).sort(),
         [['condition_changed', null, 'fair'], ['new_status_changed', 'new', 'used']]);
       assert.deepEqual(usage.events.map(event => event.operation_type), ['item_update', 'item_update']);
+      const quantity = await call(client, 'get_item_history', { item: fixture.tripod.id, type: 'quantity' });
+      assert.deepEqual(quantity.events.map(event => [event.type, event.from, event.to, event.delta]), [['quantity_changed', '1', '3', 2]]);
+      assert.equal((await call(client, 'get_item', { item: fixture.tripod.id })).quantity, 3);
+      const byQuantity = await call(client, 'search_items', { sort: 'quantity', direction: 'desc' });
+      assert.deepEqual([byQuantity.items[0].name, byQuantity.items[0].quantity], ['Tripod', 3]);
       assert.equal((await call(client, 'get_item_history', { item: fixture.bag.id })).events.length, 0);
 
       const summary = await call(client, 'get_inventory_summary');
       assert.deepEqual([summary.active_items, summary.retired_items], [5, 1]);
+      assert.equal(summary.active_physical_units, 7);
       assert.equal((await call(client, 'get_inventory_summary', { category_id: fixture.category.id })).scope.category_name, 'Фототехніка');
 
       const location = await call(client, 'get_item_location', { item: fixture.camera.uuid });

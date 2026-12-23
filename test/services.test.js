@@ -171,7 +171,7 @@ test('batch item import creates every item through the regular item rules', () =
   refused(batch([{ name: 'X', uuid: '00000000-0000-4000-8000-000000000000' }]),
     { code: 'IMPORT_ITEM_UNSUPPORTED_PROPERTY', params: {
       index: 1, property: 'uuid',
-      supported: 'name, conditionGrade, conditionNotes, location, locationDetail, description, transferredTo, purchaseDate, serialNumber, sourceUrl, new, '
+      supported: 'name, conditionGrade, conditionNotes, location, locationDetail, description, transferredTo, purchaseDate, serialNumber, sourceUrl, quantity, new, '
         + 'purchasePrice, customFields, photos, condition'
     } });
   refused(batch([{ name: 'X', customFields: { Colour: 'Red' } }]), { code: 'IMPORT_UNKNOWN_CUSTOM_FIELD', params: { index: 1, field: 'Colour', known: 'Brand, Ports, Released, Working' } });
@@ -813,7 +813,7 @@ test('using a template yields an item draft that survives deleted fields and blo
     templateName: 'IronWolf 4 TB',
     categoryId: drives.id,
     baseFields: {
-      name: 'Seagate IronWolf 4 TB', description: null, is_new: null, condition_grade: 'excellent', condition_notes: 'Sealed', location: null,
+      name: 'Seagate IronWolf 4 TB', description: null, is_new: null, quantity: 1, condition_grade: 'excellent', condition_notes: 'Sealed', location: null,
       location_detail: 'Rack, bay 3', purchase_date: null,
       purchase_price: null, serial_number: null, transferred_to: 'Office'
     },

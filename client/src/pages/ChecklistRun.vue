@@ -9,6 +9,7 @@ import { MAX_RUN_ITEM_NOTE } from '../../../shared/checklists.js';
 import { modeKey, runTitle, stateBadge, stateKey } from '../checklists.js';
 import PageHeader from '../components/PageHeader.vue';
 import ItemLifecycleBadge from '../components/ItemLifecycleBadge.vue';
+import ItemQuantityBadge from '../components/ItemQuantityBadge.vue';
 import ItemThumbnail from '../components/ItemThumbnail.vue';
 
 /*
@@ -219,6 +220,10 @@ watch(() => route.params.runId, runId => { if (runId) load(); }, { immediate: tr
             <div class="min-w-0 flex-fill">
               <div class="fw-semibold text-break">
                 {{ item.name }}
+                <ItemQuantityBadge
+                  class="ms-1"
+                  :quantity="item.quantity"
+                />
               </div>
               <div class="d-flex flex-wrap align-items-center gap-1">
                 <span

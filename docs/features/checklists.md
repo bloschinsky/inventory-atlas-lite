@@ -112,6 +112,9 @@ Checklist run        one use, copied from the checklist when it starts,
   the checklist afterwards (name, mode, membership, order) changes only future runs.
 - **Run again** and **Start** always create a new run with every item pending. An earlier run is never
   reset or overwritten; several runs of one checklist may be in progress at once.
+- **Quantity:** a checklist counts records, not units. An entry with a [Quantity](item-quantity.md) above 1
+  shows its current ×N; a run copies the quantity when it starts and keeps it, whatever changes later.
+  Runs from before the Quantity existed show none.
 - **Item renamed:** the checklist shows the current name; runs keep their snapshot name.
 - **Item deleted:** item deletion is never blocked by a checklist. The checklist entry loses its link
   (`ON DELETE SET NULL`) and is shown as **Deleted item** under its last known name, which is refreshed
@@ -150,7 +153,7 @@ contents. Runs that already contain an item keep it, with `retired: true` on its
     container's name in both name snapshots.
   - `checklist_run_items`: `run_id` (cascade), nullable `item_id` (`ON DELETE SET NULL`),
     `item_name_snapshot`, `position`, `status` (`CHECK` pending/confirmed/missing), `checked_at`,
-    `note`.
+    `note`, and since schema version 16 `quantity_snapshot` (`NULL` in older runs).
 - Schema version 5 adds the nullable `items.last_verified_at` and the four `checklist_runs` columns
   in place (`ALTER TABLE ... ADD COLUMN`); existing items start at `NULL` and existing runs are
   `checklist` runs. Both are part of `CURRENT_SCHEMA`, so an older backup is migrated on its staged

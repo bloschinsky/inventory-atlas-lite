@@ -138,8 +138,8 @@ const items = [
     purchase_date: '2022-02-11', purchase_price: { amount: '45.00', currency: 'EUR' }, fields: { mount: 'Nikon F' }
   },
   {
-    key: 'film-rolls', name: { en: 'Film rolls (5 pack)', uk: 'Фотоплівка (5 шт.)' }, category: 'photography', parent: 'camera-bag',
-    addedDaysAgo: 3, photo: 'film-rolls.webp', description: filmDescription, is_new: true, purchase_date: '2026-09-28',
+    key: 'film-rolls', name: { en: 'Film rolls', uk: 'Фотоплівка' }, category: 'photography', parent: 'camera-bag',
+    addedDaysAgo: 3, photo: 'film-rolls.webp', description: filmDescription, quantity: 5, is_new: true, purchase_date: '2026-09-28',
     purchase_price: { amount: '42.50', currency: 'EUR' }, fields: { format: filmFormat }
   },
   {

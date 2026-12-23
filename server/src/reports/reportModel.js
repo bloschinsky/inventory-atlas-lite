@@ -48,6 +48,7 @@ function coreValue(attribute, item, t, timeZone) {
     case 'description': return item.description;
     case 'condition': return item.condition_grade ? t(`condition.grades.${item.condition_grade}`) : undefined;
     case 'conditionNotes': return item.condition_notes;
+    case 'quantity': return item.quantity;
     case 'isNew': return t(item.is_new ? 'items.newStatus.new' : 'items.newStatus.used');
     case 'lifecycle': return t(`lifecycle.statuses.${item.lifecycle_status}`);
     case 'location': return item.effective_location;

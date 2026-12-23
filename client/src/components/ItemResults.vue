@@ -4,6 +4,7 @@ import ColorValue from './ColorValue.vue';
 import ConditionGradeBadge from './ConditionGradeBadge.vue';
 import ItemLifecycleBadge from './ItemLifecycleBadge.vue';
 import ItemNewStatusBadge from './ItemNewStatusBadge.vue';
+import ItemQuantityBadge from './ItemQuantityBadge.vue';
 import ItemThumbnail from './ItemThumbnail.vue';
 import SortableHeader from './SortableHeader.vue';
 import { columnText, placementText } from '../itemColumns.js';
@@ -28,7 +29,9 @@ const pagePartlySelected = computed(() => !pageSelected.value && props.items.som
 const togglePage = selected => props.items.forEach(item => toggleLabelSelection(item.uuid, selected));
 
 const showPhoto = computed(() => props.columns.some(column => column.key === 'photo'));
-const metaColumns = computed(() => props.columns.filter(column => column.key !== 'photo' && column.key !== 'name'));
+const metaColumns = computed(() => props.columns.filter(column => !['photo', 'name', 'quantity'].includes(column.key)));
+// ×N stands in for the Quantity column while it is hidden; a card always shows it that way.
+const showQuantityBadge = computed(() => !props.columns.some(column => column.key === 'quantity'));
 // The transfer badge beside the name stands in for the Transferred To column while that column is hidden.
 const showTransferBadge = computed(() => !props.columns.some(column => column.key === 'transferredTo'));
 // The effective Specific location joins the Location while its own column is hidden, so it is never shown twice.
@@ -116,6 +119,11 @@ const editRoute = item => `/items/${item.id}/edit`;
                 >
                   {{ item.name }}
                 </RouterLink>
+                <ItemQuantityBadge
+                  v-if="showQuantityBadge"
+                  class="ms-2"
+                  :quantity="item.quantity"
+                />
                 <div
                   v-if="item.lifecycle_status === 'retired' || (showTransferBadge && item.transferred_to)"
                   class="mt-1 d-flex flex-wrap gap-1"
@@ -219,6 +227,10 @@ const editRoute = item => `/items/${item.id}/edit`;
             >
               {{ item.name }}
             </RouterLink>
+            <ItemQuantityBadge
+              class="ms-2"
+              :quantity="item.quantity"
+            />
             <ItemLifecycleBadge
               class="ms-2"
               :status="item.lifecycle_status"

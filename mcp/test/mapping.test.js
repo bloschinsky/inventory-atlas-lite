@@ -57,13 +57,13 @@ test('custom field values get their typed form', () => {
 
 test('search results keep only the compact row and page info', () => {
   const result = searchResult({
-    items: [{ id: 2, uuid: UUID_B, name: 'Drill', category_id: 1, category_name: 'Tools', lifecycle_status: 'active', is_new: false,
+    items: [{ id: 2, uuid: UUID_B, name: 'Drill', quantity: 4, category_id: 1, category_name: 'Tools', lifecycle_status: 'active', is_new: false,
       effective_location: 'Garage', effective_location_detail: 'Shelf 2', parent_id: 1, parent_name: 'Red box', thumbnail_id: 9,
       serial_number: 'SN-1', description: 'not in rows', updated_at: '2026-01-01 10:00:00' }],
     pagination: { page: 1, pageSize: 10, total: 11, pages: 2 }
   }, { page: 1, page_size: 10 });
   assert.deepEqual(result.items[0], {
-    id: 2, uuid: UUID_B, name: 'Drill', category: { id: 1, name: 'Tools' }, lifecycle_status: 'active', condition_grade: null, is_new: false,
+    id: 2, uuid: UUID_B, name: 'Drill', quantity: 4, category: { id: 1, name: 'Tools' }, lifecycle_status: 'active', condition_grade: null, is_new: false,
     effective_location: 'Garage', effective_location_detail: 'Shelf 2', container: { id: 1, uuid: null, name: 'Red box' },
     transferred_to: null, has_photo: true, updated_at: '2026-01-01 10:00:00'
   });
@@ -131,15 +131,25 @@ test('history keeps New/Used and Condition transitions as stable keys, with Not 
   assert.equal(result.events[1].loan, null);
 });
 
+test('a Quantity change keeps its values as text and carries the signed delta', () => {
+  const [event, other] = historyResult({ events: [
+    { id: 9, type: 'quantity_changed', operation_type: 'item_update', occurred_at: '2026-01-02T00:00:00.000Z', from: '12', to: '10', delta: -2 },
+    { id: 8, type: 'condition_changed', operation_type: 'item_update', occurred_at: '2026-01-02T00:00:00.000Z', from: null, to: 'good' }
+  ], next_cursor: null }).events;
+  assert.deepEqual([event.type, event.from, event.to, event.delta], ['quantity_changed', '12', '10', -2]);
+  assert.ok(!other.delta, 'only a Quantity event has a delta');
+});
+
 test('the summary passes Atlas figures through and drops empty days', () => {
   const summary = inventorySummary({
-    scope: { categoryId: null, categoryName: null }, totalItems: 3, retiredItems: 1, addedLast30Days: 2,
+    scope: { categoryId: null, categoryName: null }, totalItems: 3, physicalUnits: 12, retiredItems: 1, addedLast30Days: 2,
     photoCoverage: { withPhotos: 1, withoutPhotos: 2, percentage: 33 }, placement: { insideContainer: 1, directLocation: 1, unplaced: 1 },
     categoryDistribution: [{ categoryId: 1, label: 'Tools', count: 2 }, { categoryId: null, label: 'Other', count: 1 }],
     conditionDistribution: [{ key: 'good', count: 1 }], locationDistribution: [{ key: '__unknown__', label: 'Unknown', count: 1 }],
     recentActivity: [{ date: '2026-01-01', count: 0 }, { date: '2026-01-02', count: 2 }]
   });
   assert.deepEqual([summary.active_items, summary.retired_items, summary.added_last_30_days], [3, 1, 2]);
+  assert.equal(summary.active_physical_units, 12);
   assert.deepEqual(summary.added_by_day, [{ date: '2026-01-02', count: 2 }]);
   assert.deepEqual(summary.by_category.map(row => row.name), ['Tools', 'Other']);
   assert.equal(summary.by_location[0].location, 'Unknown');

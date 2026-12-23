@@ -41,6 +41,7 @@ const CORE_SORT = {
   condition: CONDITION_RANK,
   conditionNotes: "NULLIF(TRIM(i.condition_notes), '') COLLATE NOCASE",
   isNew: 'i.is_new',
+  quantity: 'i.quantity',
   location: `NULLIF(TRIM(${effective('location')}), '') COLLATE NOCASE`,
   locationDetail: `NULLIF(TRIM(${effective('location_detail')}), '') COLLATE NOCASE`,
   purchaseDate: 'i.purchase_date',
@@ -103,7 +104,7 @@ const longTextFor = attributes => attributes.filter(attribute => Object.hasOwn(L
 
 // The columns and joins of a listed item, shared by the Items page and the report; it needs ROOTS_CTE.
 // The retirement columns are folded into one `retirement` object by the service.
-const LISTED_BASE = `i.id, i.uuid, i.name, i.is_new, i.condition_grade, i.location, i.location_detail, i.purchase_date,
+const LISTED_BASE = `i.id, i.uuid, i.name, i.quantity, i.is_new, i.condition_grade, i.location, i.location_detail, i.purchase_date,
   i.purchase_price_amount, i.purchase_price_currency, i.serial_number, i.transferred_to, i.created_at, i.updated_at,
   i.lifecycle_status, i.retired_at, i.retired_reason, i.retired_recipient, i.retired_location_snapshot,
   i.retired_location_detail_snapshot, i.retired_parent_uuid_snapshot, i.retired_parent_name_snapshot,
@@ -159,7 +160,7 @@ export class ItemRepository {
   }
 
   findRef(id) {
-    return this.db.prepare('SELECT id, uuid, name, lifecycle_status FROM items WHERE id = ?').get(id);
+    return this.db.prepare('SELECT id, uuid, name, lifecycle_status, quantity FROM items WHERE id = ?').get(id);
   }
 
   // The top-most container of the chain, or the item itself when it is top-level. The depth guard
@@ -229,7 +230,7 @@ export class ItemRepository {
 
   listChildren(id) {
     return this.db.prepare(`
-      SELECT i.id, i.uuid, i.name, i.condition_grade, i.lifecycle_status, c.name AS category_name,
+      SELECT i.id, i.uuid, i.name, i.quantity, i.condition_grade, i.lifecycle_status, c.name AS category_name,
         ${coverPhotoIdSql('i.id')} AS thumbnail_id
       FROM items i JOIN categories c ON c.id = i.category_id
       WHERE i.parent_item_id = ? ORDER BY i.name COLLATE NOCASE
@@ -423,9 +424,10 @@ export class ItemRepository {
     `).all(JSON.stringify(uuids));
   }
 
-  // Only containers of the given lifecycle status qualify, so a move never mixes the two.
+  // Only single-unit items of the given lifecycle status qualify, so a move never mixes the two
+  // statuses and never offers a group, which cannot contain anything.
   listParentCandidates({ search, excludedIds, lifecycle = 'active' }) {
-    const where = [lifecycle === 'retired' ? LIFECYCLE_WHERE.retired : LIFECYCLE_WHERE.active];
+    const where = [lifecycle === 'retired' ? LIFECYCLE_WHERE.retired : LIFECYCLE_WHERE.active, 'i.quantity = 1'];
     const params = {};
     if (search) {
       where.push("i.name LIKE @search ESCAPE '\\'");
@@ -448,23 +450,25 @@ export class ItemRepository {
   insert(attributes) {
     return this.db.prepare(`
       INSERT INTO items (uuid, name, category_id, description, is_new, condition_grade, condition_notes, location, location_detail,
-        purchase_date, purchase_price_amount, purchase_price_currency, serial_number, transferred_to, parent_item_id, source_url)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        purchase_date, purchase_price_amount, purchase_price_currency, serial_number, transferred_to, parent_item_id, source_url,
+        quantity)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(crypto.randomUUID(), attributes.name, attributes.categoryId, attributes.description, attributes.isNew ? 1 : 0,
       attributes.conditionGrade, attributes.conditionNotes, attributes.location, attributes.locationDetail, attributes.purchaseDate,
       attributes.purchasePriceAmount,
-      attributes.purchasePriceCurrency, attributes.serialNumber, attributes.transferredTo, attributes.parentId, attributes.sourceUrl).lastInsertRowid;
+      attributes.purchasePriceCurrency, attributes.serialNumber, attributes.transferredTo, attributes.parentId, attributes.sourceUrl,
+      attributes.quantity).lastInsertRowid;
   }
 
   update(id, attributes) {
     this.db.prepare(`
       UPDATE items SET name = ?, category_id = ?, description = ?, is_new = ?, condition_grade = ?, condition_notes = ?, location = ?,
         location_detail = ?, purchase_date = ?, purchase_price_amount = ?, purchase_price_currency = ?, serial_number = ?,
-        transferred_to = ?, parent_item_id = ?, source_url = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+        transferred_to = ?, parent_item_id = ?, source_url = ?, quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
     `).run(attributes.name, attributes.categoryId, attributes.description, attributes.isNew ? 1 : 0,
       attributes.conditionGrade, attributes.conditionNotes, attributes.location, attributes.locationDetail,
       attributes.purchaseDate, attributes.purchasePriceAmount, attributes.purchasePriceCurrency,
-      attributes.serialNumber, attributes.transferredTo, attributes.parentId, attributes.sourceUrl, id);
+      attributes.serialNumber, attributes.transferredTo, attributes.parentId, attributes.sourceUrl, attributes.quantity, id);
   }
 
   // A loan writes only the current recipient; every other column stays as it is.

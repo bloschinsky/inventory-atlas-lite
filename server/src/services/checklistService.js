@@ -26,6 +26,8 @@ const presentEntry = entry => ({
   name: entry.item_name ?? entry.item_name_snapshot,
   deleted: entry.item_id === null,
   retired: entry.lifecycle_status === 'retired',
+  // The units to expect; unknown once the item is deleted.
+  quantity: entry.quantity ?? null,
   category_name: entry.category_name ?? null,
   effective_location: entry.item_id === null ? null : presentLocation(entry.root_id ? entry.root_location : entry.location),
   effective_location_detail: entry.item_id === null ? null

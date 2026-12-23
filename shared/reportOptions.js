@@ -37,6 +37,7 @@ export const REPORT_CORE_FIELDS = [
   { key: 'condition', type: 'conditionGrade' },
   { key: 'conditionNotes', type: 'text', sensitive: true },
   { key: 'isNew', type: 'boolean' },
+  { key: 'quantity', type: 'number', numeric: true },
   { key: 'lifecycle', type: 'lifecycle' },
   { key: 'location', type: 'text', sensitive: true },
   { key: 'locationDetail', type: 'text', sensitive: true },

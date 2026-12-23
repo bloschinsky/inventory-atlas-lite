@@ -1,8 +1,9 @@
 import { AppError, errorBody } from './appError.js';
 import {
-  requiredText, validateConditionGrade, validateFieldValue, validateLocationDetail, validatePurchaseDate, validatePurchasePrice,
+  requiredText, validateConditionGrade, validateFieldValue, validateLocationDetail, validatePurchaseDate, validatePurchasePrice, validateQuantity,
   validateSerialNumber, validateSourceUrl, validateTransferredTo
 } from './itemValidation.js';
+import { DEFAULT_ITEM_QUANTITY } from './itemQuantity.js';
 import { checkPhotoSourceTotals, readPhotoSources } from './importPhotoSources.js';
 
 /*
@@ -21,12 +22,13 @@ const textProperties = ['name', 'conditionGrade', 'conditionNotes', 'location', 
 /*
   `new` is the item's New flag. Version 1 documents without it stay valid: the flag is then false.
   `locationDetail` is the optional Specific location; documents without it stay valid as well.
+  `quantity` is how many identical units the record stands for; documents without it mean 1.
   `condition` is the legacy free-text Condition of older version 1 documents. It is still accepted and
   read as Condition Notes, never as a grade; the structured grade only comes from `conditionGrade`.
 */
 const LEGACY_CONDITION = 'condition';
 // `photos` is the optional, ordered list of image sources of an item (shared/importPhotoSources.js).
-const itemProperties = [...textProperties, 'new', 'purchasePrice', 'customFields', 'photos', LEGACY_CONDITION];
+const itemProperties = [...textProperties, 'quantity', 'new', 'purchasePrice', 'customFields', 'photos', LEGACY_CONDITION];
 const priceProperties = ['amount', 'currency'];
 
 const isPlainObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -37,6 +39,7 @@ const refuse = (code, params) => new AppError(code, params, 400);
 export function itemImportTemplate(category, fields) {
   const blank = () => ({
     name: '',
+    quantity: DEFAULT_ITEM_QUANTITY,
     new: false,
     conditionGrade: null,
     conditionNotes: '',
@@ -89,6 +92,10 @@ const readItem = (item, index, fieldsByKey) => {
   if (item.new !== undefined && typeof item.new !== 'boolean') {
     throw refuse('IMPORT_ITEM_BOOLEAN_EXPECTED', { index: position, property: 'new' });
   }
+  // Only a real number is accepted, never "12" or null; its range is checked by the review.
+  if (item.quantity !== undefined && typeof item.quantity !== 'number') {
+    throw refuse('IMPORT_ITEM_NUMBER_EXPECTED', { index: position, property: 'quantity' });
+  }
 
   const price = item.purchasePrice ?? {};
   if (!isPlainObject(price)) throw refuse('IMPORT_PRICE_NOT_OBJECT', { index: position });
@@ -126,6 +133,7 @@ const readItem = (item, index, fieldsByKey) => {
     ...Object.fromEntries(textProperties.map(property => [property, item[property] ?? ''])),
     conditionGrade: item.conditionGrade || null,
     conditionNotes: item.conditionNotes || item[LEGACY_CONDITION] || '',
+    quantity: item.quantity ?? DEFAULT_ITEM_QUANTITY,
     new: item.new ?? false,
     purchasePrice: {
       amount: price.amount === null || price.amount === undefined ? '' : String(price.amount),
@@ -204,6 +212,7 @@ const check = (errors, property, work) => {
 export function reviewItemDraft(draft, fields) {
   const errors = {};
   check(errors, 'name', () => requiredText(draft.name, 'ITEM_NAME_REQUIRED'));
+  check(errors, 'quantity', () => validateQuantity(draft.quantity));
   check(errors, 'conditionGrade', () => validateConditionGrade(draft.conditionGrade));
   check(errors, 'purchaseDate', () => validatePurchaseDate(draft.purchaseDate));
   check(errors, 'purchasePrice', () => validatePurchasePrice(draft.purchasePrice));
@@ -226,6 +235,7 @@ export const itemImportRequestBody = (draft, categoryId, fields) => ({
   name: draft.name,
   category_id: categoryId,
   description: draft.description,
+  quantity: draft.quantity,
   is_new: draft.new,
   condition_grade: draft.conditionGrade,
   condition_notes: draft.conditionNotes,

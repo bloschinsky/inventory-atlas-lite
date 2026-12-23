@@ -2,6 +2,7 @@ import { COLOR_KEYS, COLOR_PRESETS, CUSTOM_COLOR } from './colors.js';
 import { CONDITION_GRADES } from './conditionGrades.js';
 import { FIELD_TYPES } from './fieldDefinitions.js';
 import { ITEM_IMPORT_VERSION, MAX_BATCH_ITEMS, itemImportTemplate } from './itemImport.js';
+import { DEFAULT_ITEM_QUANTITY, MAX_ITEM_QUANTITY } from './itemQuantity.js';
 import { MAX_SHORT_TEXT, MAX_SOURCE_URL_LENGTH } from './itemValidation.js';
 
 /*
@@ -21,6 +22,12 @@ const text = (description, extra = {}) => ({ type: 'string', required: false, em
 // The base attributes of an import item, keyed and ordered like the canonical blank template item.
 const baseAttributes = {
   name: { type: 'string', required: true, description: 'The item name. The only required value; never leave it empty.' },
+  quantity: {
+    type: 'integer', required: false, default: DEFAULT_ITEM_QUANTITY, minimum: 1, maximum: MAX_ITEM_QUANTITY,
+    description: 'How many identical units kept together this one record stands for. Use more than 1 only when the user says how many they own; '
+      + 'a pack size in a product name is not a quantity. Units that differ in place, condition, or serial number are separate items. '
+      + 'purchasePrice stays the total for the whole record.'
+  },
   new: { type: 'boolean', required: false, default: false, description: 'true only when the item is known to be new and unused; otherwise false.' },
   conditionGrade: {
     type: 'string | null', required: false, empty: null, allowed: CONDITION_GRADES,

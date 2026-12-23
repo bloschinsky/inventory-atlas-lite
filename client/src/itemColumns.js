@@ -1,5 +1,5 @@
 import { CORE_ITEM_COLUMNS, DEFAULT_ITEM_SORT } from '../../shared/itemColumns.js';
-import { formatDate, formatDateTime, formatMoney, i18n } from './i18n/index.js';
+import { formatDate, formatDateTime, formatMoney, formatNumber, i18n } from './i18n/index.js';
 import { conditionGradeLabelKey } from './conditionGrades.js';
 import { colorLabelKey, storedColor } from './colors.js';
 
@@ -30,6 +30,7 @@ export const placementText = (location, detail) => [location, detail].filter(Boo
 const coreText = {
   category: item => item.category_name,
   isNew: item => t(item.is_new ? 'items.newStatus.new' : 'items.newStatus.used'),
+  quantity: item => formatNumber(item.quantity),
   condition: item => item.condition_grade && t(conditionGradeLabelKey(item.condition_grade)),
   conditionNotes: item => item.condition_notes,
   location: item => item.effective_location,

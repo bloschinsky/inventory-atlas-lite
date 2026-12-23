@@ -20,6 +20,7 @@ const emptyDashboard = {
   scope: { categoryId: null, categoryName: null },
   categories: [],
   totalItems: 0,
+  physicalUnits: 0,
   photoCoverage: { withPhotos: 0, withoutPhotos: 0, percentage: 0 },
   placement: { insideContainer: 0, directLocation: 0, unplaced: 0 },
   addedLast30Days: 0,
@@ -97,6 +98,7 @@ test('the category treemap and its keyboard buttons both filter the dashboard', 
         categories,
         scope: { categoryId: selected, categoryName: category?.name || null },
         totalItems: 31,
+        physicalUnits: 31,
         categoryDistribution: distribution(selected)
       })
     });

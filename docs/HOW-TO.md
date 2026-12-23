@@ -173,7 +173,8 @@ saved.
 
 | Concept | What it means |
 | --- | --- |
-| **Item** | One physical thing. It always has a name and a category, plus an automatically assigned UUID and created/updated timestamps. Purchase details, a serial number, and **Transferred To** are optional base fields available in every category. |
+| **Item** | One physical thing, or a group of identical ones kept together (see **Quantity**). It always has a name and a category, plus an automatically assigned UUID and created/updated timestamps. Purchase details, a serial number, and **Transferred To** are optional base fields available in every category. |
+| **Quantity** | How many identical units one item record stands for, 1 unless you change it. Every action on the item applies to the whole group; units in another place, in another condition, or with their own serial number need separate records. |
 | **Category** | A group of items, such as `Cameras`. Category names are unique and case-insensitive. |
 | **Custom field** | An extra field that belongs to one category. Types: Text, Number, Date, Boolean, Color. Items of that category get the field in their form. |
 | **Location** | A free-text note about where the object physically is, such as `Garage` or `Shelf 2`. An item stored inside another item is displayed at the location of its outermost container instead. |
@@ -213,7 +214,8 @@ separate fields, and they keep separate value suggestions.
 1. Open **Dashboard**, the application's default landing page. Every card describes the active
    inventory: retired items are not counted, and the first card links to them with a line such as
    *2 retired items are not counted*. Its four summary cards show the
-   total item count, a photo coverage gauge with the counts of items with and without photos, a
+   total item count with the **Physical units** below it (the sum of the quantities of these items;
+   every other figure counts records), a photo coverage gauge with the counts of items with and without photos, a
    placement bar with its three counts, and the items added during the rolling last 30 days with a
    small chart of each day. Hover or tap a chart for its tooltip; the important numbers are always
    also shown as text.
@@ -333,7 +335,9 @@ unusable, the message explains why and your description stays in the modal for a
 
 1. Open **Items** and press **Add item**. If no category exists yet, the form tells you to create one
    first and links to **Manage categories**.
-2. Fill in **Name** and choose a **Category**. Both are required.
+2. Fill in **Name** and choose a **Category**. Both are required. **Quantity** starts at 1: for several
+   identical units kept together, such as 12 cables, type the number or use **−** and **+**. An item
+   that holds other items always has quantity 1, and an item with a larger quantity cannot hold any.
 3. Turn on **New** if the item is new or unused; it starts off. The item page (the **New / Used** row
    of its **Details** card, between **Inventory** — Active or Retired — and **Condition**) and the
    **New** list column show it as a green **New** or a neutral gray **Used** badge. **Condition** is separate from New:
@@ -344,7 +348,8 @@ unusable, the message explains why and your description stays in the modal for a
    Optionally fill in **Condition**, **Condition Notes**, **Location**, **Specific location** (the exact
    spot within the location, up to 255 characters), **Transferred To**, **Purchase Date**, **Purchase
    Price**, **Serial Number**, **Source URL**, **Stored inside**, and **Description**. Purchase Price has separate amount and currency
-   controls; clear the amount to leave the whole price unspecified. **Source URL** keeps the product page the item
+   controls; clear the amount to leave the whole price unspecified. With a quantity above 1 the price is
+   the total for all units, and changing the quantity never changes it. **Source URL** keeps the product page the item
    was described from as a full `http://` or `https://` address; the item page shows it as a link that
    opens in a new tab.
 4. Values for the category's custom fields appear under **Category fields**. Text fields suggest
@@ -376,7 +381,7 @@ existing item and choose **More** → **Duplicate**. The **Add item** form opens
 including its custom fields, and a note naming the source item. Nothing is created yet.
 
 1. Change what differs, at least the **Name**. A copied **Serial Number** carries a reminder that
-   serial numbers are often unique; clear or change it if needed.
+   serial numbers are often unique; clear or change it if needed. The **Quantity** is copied too.
 2. **Stored inside** starts empty and no photos are selected: choose a container or add photos if
    the new item needs them.
 3. Press **Save item**. The result is a separate, ordinary item with its own QR code. The source item
@@ -393,7 +398,8 @@ press **Save item** there.
 1. Open **Templates** in the navigation and press **Add template**.
 2. Enter a **Template name**, which is how the template is listed, and choose a **Category**. Both
    are required.
-3. Fill in only the values new items should start with: **Default item name**, **New** (**Not set**,
+3. Fill in only the values new items should start with: **Default item name**, **Quantity** (empty leaves
+   new items at 1), **New** (**Not set**,
    **No**, or **Yes**; Not set leaves new items at No), **Condition** (a grade or **Not set**),
    **Condition Notes**, **Location**, **Transferred To**, **Purchase Date**, **Purchase Price**, **Serial Number**,
    **Description**, and the category's custom fields. Every value is optional; an empty field stays
@@ -513,7 +519,8 @@ audits, and deleting the container keeps its audits readable.
    attribute and every custom field of the chosen category, so it always matches the category's
    current fields. Fill it in, add or delete entries in `items`, or paste a document produced
    elsewhere. `"new": true` marks an item as new; leave it out or set `false` otherwise. Only
-   `true` or `false` is accepted. `"conditionGrade"` is one of `"excellent"`, `"good"`, `"fair"`,
+   `true` or `false` is accepted. `"quantity"` is a whole number from 1, without quotes; leave it out for
+   a single unit. `"conditionGrade"` is one of `"excellent"`, `"good"`, `"fair"`,
    `"poor"`, `"broken"`, or `null`, and `"conditionNotes"` is free text. `"sourceUrl"` is the optional
    `http://` or `https://` product page address, and `"locationDetail"` the optional **Specific
    location**. Older documents with a
@@ -641,7 +648,9 @@ copying by hand. Export the schema again after changing categories or fields.
    removal succeeds, this is a JPEG showing the item centered on a clean white background with a
    subtle shadow; otherwise the original is retained and a warning explains the fallback. Choose another photo in the normal file control at any time.
    Empty values remain empty. A Color field gets a named color only when the evidence clearly fits
-   one, an exact HEX only when a specific shade is clear, and stays unset otherwise. Review and edit every value; AI suggestions are not guaranteed to be
+   one, an exact HEX only when a specific shade is clear, and stays unset otherwise. **Quantity** stays 1:
+   when your description seems to say how many you own, the form quotes your words and offers
+   **Set quantity to …** or **Ignore**. Review and edit every value; AI suggestions are not guaranteed to be
    correct.
 6. Press **Save item** to create the record through the normal workflow. Leaving or reloading the
    review page before saving discards the temporary draft, and no inventory record has been written.
@@ -725,7 +734,7 @@ only be added on request.
    values go into the form, where you can still change them, and are saved only when you press
    **Save item**. An existing item keeps its identity, container, photos, loan, and lifecycle state.
 
-The import never fills New, Condition, Condition Notes, Location, Purchase Date, Transferred To,
+The import never fills Quantity (a pack size is not how many you own), New, Condition, Condition Notes, Location, Purchase Date, Transferred To,
 Serial Number, or the container: a catalog page describes the product, not your item. Pages behind a
 login, payment, or bot protection, and pages that build their content with JavaScript, give little or
 nothing, and the dialog says so: a page with scripts but almost no text is reported as built by
@@ -814,7 +823,7 @@ also in the public demo. **Add item** and the template editor do not offer it.
    from the form; replacing edited text asks first.
 3. Keep `format`, `version`, `itemUuid`, `revision`, `schema`, and `category` exactly as exported.
    Leave out any value that should stay as it is; an explicit `""` or `null` clears a value. The name
-   cannot be cleared, and `new` stays `true` or `false`. A yes/no custom field without a value is
+   cannot be cleared, `quantity` stays a whole number from 1, and `new` stays `true` or `false`. A yes/no custom field without a value is
    `null`; `true` or `false` sets it, and `null` clears it. Write each property once. A price written as `{ "amount": 15 }` keeps its current currency.
 4. Press **Preview changes**. The document is checked against the item as it is saved now. It is
    refused with a reason when it is not valid JSON, belongs to another item, names another category, has
@@ -823,7 +832,7 @@ also in the public demo. **Add item** and the template editor do not offer it.
 5. **Review changes** groups the real changes into **Added**, **Modified**, and **Cleared**; values that
    stay the same are folded under **Show unchanged**. Each change shows the **Current** value beside an
    editable proposal with the field's usual control, such as Location suggestions or the color picker.
-   Ordinary changes start ticked. Clearing a value and changes to the location, Specific location, New,
+   Ordinary changes start ticked. Clearing a value and changes to the quantity, location, Specific location, New,
    Condition, purchase date and price, serial number, and Transferred To start unticked: tick them on
    purpose. An invalid value shows its error and cannot be applied until you correct it.
 6. Press **Apply … changes**. Only the ticked values change in the form; nothing is saved yet. **Save
@@ -1012,13 +1021,15 @@ enables the live camera.
    category name opens the items of that category. The category of a retired item opens with **All**,
    so the retired item is in the list too; your own **Inventory** choice is not changed.
 4. Choose what the list shows with **Columns**: tick or untick Photo, Category, Condition, Condition
-   Notes, New, Location, Specific location,
+   Notes, New, Quantity, Location, Specific location,
    **Stored inside**, Purchase Date, Purchase Price, Serial Number, Transferred To, Created, Updated,
    and your custom fields. **Name** always stays. Custom fields with the same name and type in
    different categories share one column, so one **Brand** column shows the brand of every category
    that has it; two fields with the same name but different types are listed separately with their
    type in brackets. **Reset to default** returns to Photo, Name, Category, Condition, Location, and
-   **Stored inside**. The choice and the sort are remembered in this browser only. **Specific
+   **Stored inside**. The choice and the sort are remembered in this browser only. While **Quantity** is
+   hidden, a mark such as **×12** beside the name shows an item with more than one unit; phone cards
+   always show it that way. **Specific
    location** is off by default; while its column is hidden, the table shows it in small text under
    **Location**, and the phone card adds it to the **Location** line after a dot.
 5. On a wide screen, click a column header to sort by it; the first click sorts ascending, the next
@@ -1137,14 +1148,15 @@ loan: retire the item instead.
 ### See the history of an item
 
 The item page has a **History** card with the five most recent changes; **View full history** opens
-all of them, newest first, with **All**, **Locations**, **Transfers**, **Lifecycle**, and
-**Condition & Usage** filters and **Load more**.
+all of them, newest first, with **All**, **Locations**, **Transfers**, **Lifecycle**,
+**Condition & Usage**, and **Quantity** filters and **Load more**.
 The full history opens as an **Item History** window over the item page, which stays where you left
 it; on a phone it fills the screen. Close it with **×**, **Esc**, a click beside it, or the browser's
 Back button. Its address ends in `/history`, so you can bookmark or share it: opening that address
 shows the item page with the window open.
 History is recorded by the server when a change is saved, from the moment each kind of change began to
-be tracked: New/Used and Condition changes only from version 0.74.0 on. Nothing earlier is invented,
+be tracked: New/Used and Condition changes only from version 0.74.0 on, Quantity changes from version
+0.87.0 on. Nothing earlier is invented,
 and adding an item is not a change.
 
 - **Location changed** — the location or specific location you see for the item changed, from → to;
@@ -1163,6 +1175,7 @@ and adding an item is not a change.
   of this item changed, shown with their badges: *New → Used*, *Excellent → Good*, *Not set → Fair*.
   Both directions are recorded, also a grade that is corrected upwards or cleared. The two are
   independent, and changing a container's values adds nothing to the items inside it.
+- **Quantity changed** — the old and the new quantity with the difference, such as *12 → 10 (−2)*.
 
 Changes saved together, such as a new container and the location it brings, or New/Used and the
 Condition grade, are one entry. **Bulk

@@ -84,7 +84,8 @@ export class ChecklistRunService {
 
   get(id) {
     const run = presentRun(this.requireRun(id));
-    const items = this.runs.listItems(run.id).map(({ item_name_snapshot: name, retired, ...item }) => ({ ...item, name, retired: Boolean(retired) }));
+    const items = this.runs.listItems(run.id).map(({ item_name_snapshot: name, quantity_snapshot: quantity, retired, ...item }) => (
+      { ...item, name, quantity, retired: Boolean(retired) }));
     return { ...run, counts: countRunItems(items), items };
   }
 

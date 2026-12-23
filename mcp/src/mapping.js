@@ -80,6 +80,8 @@ export function cleanText(value, max = LIMITS.shortText) {
 const id = value => (Number.isSafeInteger(value) ? value : null);
 const uuid = value => (typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value) ? value.toLowerCase() : null);
 const isoDate = value => (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 32) : null);
+// The units a record stands for; null when an Atlas older than the Quantity does not report it.
+const quantity = value => (Number.isSafeInteger(value) && value > 0 ? value : null);
 const ref = (refId, refUuid, name) => (refId === null && refUuid === null && !name ? null
   : { id: id(refId), uuid: uuid(refUuid), name: cleanText(name, LIMITS.name) });
 
@@ -129,6 +131,7 @@ export function compactItem(item) {
     id: id(item.id),
     uuid: uuid(item.uuid),
     name: cleanText(item.name, LIMITS.name),
+    quantity: quantity(item.quantity),
     category: category(item),
     lifecycle_status: item.lifecycle_status === 'retired' ? 'retired' : 'active',
     condition_grade: cleanText(item.condition_grade, 20),
@@ -184,6 +187,7 @@ export function itemDetails(item) {
     id: id(item.id),
     uuid: uuid(item.uuid),
     name: cleanText(item.name, LIMITS.name),
+    quantity: quantity(item.quantity),
     description: cleanText(item.description, LIMITS.longText),
     category: category(item),
     lifecycle_status: item.lifecycle_status === 'retired' ? 'retired' : 'active',
@@ -249,6 +253,7 @@ export function historyResult(response) {
       operation_type: cleanText(event.operation_type, 40),
       from: cleanText(event.from),
       to: cleanText(event.to),
+      delta: Number.isSafeInteger(event.delta) ? event.delta : null,
       from_detail: cleanText(event.from_detail),
       to_detail: cleanText(event.to_detail),
       from_container: eventRef(event.from_item),
@@ -270,6 +275,8 @@ export function inventorySummary(dashboard) {
     version: RESULT_VERSION,
     scope: { category_id: id(d.scope?.categoryId), category_name: cleanText(d.scope?.categoryName, LIMITS.name) },
     active_items: Number(d.totalItems) || 0,
+    // The sum of the active records' quantities; every other figure counts records.
+    active_physical_units: Number.isSafeInteger(d.physicalUnits) ? d.physicalUnits : null,
     retired_items: Number(d.retiredItems) || 0,
     added_last_30_days: Number(d.addedLast30Days) || 0,
     photo_coverage: {

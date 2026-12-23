@@ -1,6 +1,7 @@
 import { httpError } from '../httpError.js';
+import { DEFAULT_ITEM_QUANTITY } from '../../../shared/itemQuantity.js';
 import {
-  nullableText, readFieldValues, readItemDetails, requiredText, validateFieldValue, validateTemplateIsNew
+  nullableText, readFieldValues, readItemDetails, requiredText, validateFieldValue, validateTemplateIsNew, validateTemplateQuantity
 } from '../../../shared/itemValidation.js';
 
 // A stored value is only usable while its field still exists in the category and still accepts it.
@@ -74,7 +75,8 @@ export class ItemTemplateService {
       // An empty field is simply not part of the template.
       values: values.filter(([, value]) => value !== null),
       attributes: {
-        name, categoryId, itemName: nullableText(body.item_name), isNew: validateTemplateIsNew(body.is_new), ...readItemDetails(body, current)
+        name, categoryId, itemName: nullableText(body.item_name), isNew: validateTemplateIsNew(body.is_new),
+        quantity: validateTemplateQuantity(body.quantity, current?.quantity), ...readItemDetails(body, current)
       }
     };
   }
@@ -119,6 +121,8 @@ export class ItemTemplateService {
         name: template.item_name,
         description: template.description,
         is_new: template.is_new,
+        // A new item always has a quantity; a template without one means the ordinary 1.
+        quantity: template.quantity ?? DEFAULT_ITEM_QUANTITY,
         condition_grade: template.condition_grade,
         condition_notes: template.condition_notes,
         location: template.location,

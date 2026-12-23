@@ -142,6 +142,6 @@ const kind = props.row.kind;
     class="form-control"
     :class="{ 'is-invalid': invalid }"
     :type="(kind === 'date' || kind === 'custom:date') && !invalid ? 'date' : kind === 'url' ? 'url' : 'text'"
-    :inputmode="kind === 'custom:number' ? 'decimal' : undefined"
+    :inputmode="kind === 'custom:number' ? 'decimal' : kind === 'integer' ? 'numeric' : undefined"
   >
 </template>
