@@ -136,8 +136,9 @@ export function reportFileName(title, date, format) {
 
 export class ReportService {
   // `clock` returns the generation time; tests pass a fixed one so golden outputs stay stable.
-  constructor({ itemRepository, customFieldRepository, categoryRepository, itemService, clock = () => new Date() }) {
+  constructor({ itemRepository, customFieldRepository, categoryRepository, itemService, itemRelationRepository, clock = () => new Date() }) {
     this.items = itemRepository;
+    this.relations = itemRelationRepository;
     this.fields = customFieldRepository;
     this.categories = categoryRepository;
     this.itemService = itemService;
@@ -306,7 +307,19 @@ export class ReportService {
         if (fieldIds.length && rows.length) {
           for (const value of this.items.listColumnValues(rows.map(row => row.id), fieldIds)) values.get(value.item_id).set(value.field_id, value.value);
         }
-        for (const row of rows) items.push({ ...listedItemResponse(row), description: row.description, source_url: row.source_url, values: values.get(row.id) });
+        // Related Items, when shown: one statement for the whole batch.
+        const related = new Map(rows.map(row => [row.id, []]));
+        if (attributes.includes('relatedItems') && rows.length) {
+          for (const entry of this.relations.listNamesFor(rows.map(row => row.id))) {
+            related.get(entry.item_id).push({ name: entry.name, lifecycle_status: entry.lifecycle_status });
+          }
+        }
+        for (const row of rows) {
+          items.push({
+            ...listedItemResponse(row), description: row.description, source_url: row.source_url, values: values.get(row.id),
+            related_items: related.get(row.id)
+          });
+        }
         if (rows.length < REPORT_BATCH_SIZE) break;
       }
       const categoryFields = new Map();

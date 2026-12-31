@@ -1,5 +1,6 @@
 import { coverPhotoIdSql } from './itemPhotoRepository.js';
 import { containsLike, startsWithLike } from './sql.js';
+import { relatedNamesLengthSql } from './itemRelationRepository.js';
 import { CONDITION_GRADES } from '../../../shared/conditionGrades.js';
 import { COLOR_KEYS } from '../../../shared/colors.js';
 
@@ -377,6 +378,11 @@ export class ItemRepository {
     const printed = attributes.filter(attribute => Object.hasOwn(REPORT_TEXT_LENGTH, attribute))
       .map(attribute => length(REPORT_TEXT_LENGTH[attribute]));
     const read = [...READ_TEXT_COLUMNS, ...longTextFor(attributes).map(column => `i.${column}`)].map(length);
+    // Related Items are names of other items, already counted in bytes with their separators and labels.
+    if (attributes.includes('relatedItems')) {
+      printed.push(relatedNamesLengthSql('i.id'));
+      read.push(relatedNamesLengthSql('i.id'));
+    }
     if (fieldIds.length) {
       const values = `COALESCE((SELECT SUM(LENGTH(CAST(v.value AS BLOB))) FROM item_field_values v
         WHERE v.item_id = i.id AND v.field_id IN (SELECT value FROM json_each(@reportFieldIds))), 0)`;

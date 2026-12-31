@@ -1,5 +1,6 @@
 import { readColor } from '../../../shared/colors.js';
 import { normalizeText, singleLine } from './textLayout.js';
+import { RELATED_ITEM_SEPARATOR } from '../repositories/itemRelationRepository.js';
 
 /*
   The normalized report model that both renderers draw: the title, the optional header rows and
@@ -39,6 +40,15 @@ const timestamp = (value, timeZone) => (value ? formatTimestamp(value, timeZone)
 
 const present = value => value !== null && value !== undefined && String(value).trim() !== '';
 
+/*
+  The direct Related Items of an item on one line, in the card's order; a retired one is labeled so it
+  never reads as active. No relations is missing, like any empty value.
+*/
+const relatedNames = (related = [], t) => (related.length ? related.map(entry => {
+  const name = singleLine(entry.name);
+  return entry.lifecycle_status === 'retired' ? `${name} (${t('lifecycle.statuses.retired')})` : name;
+}).join(RELATED_ITEM_SEPARATOR) : undefined);
+
 // The formatted text of one core attribute, empty when the item has none, or NOT_APPLICABLE.
 function coreValue(attribute, item, t, timeZone) {
   const retired = item.lifecycle_status === 'retired';
@@ -54,6 +64,7 @@ function coreValue(attribute, item, t, timeZone) {
     case 'location': return item.effective_location;
     case 'locationDetail': return item.effective_location_detail;
     case 'storedInside': return item.parent_name;
+    case 'relatedItems': return relatedNames(item.related_items, t);
     case 'purchaseDate': return item.purchase_date;
     case 'purchasePrice': return item.purchase_price
       ? [item.purchase_price.amount, item.purchase_price.currency].filter(present).join(' ') : undefined;

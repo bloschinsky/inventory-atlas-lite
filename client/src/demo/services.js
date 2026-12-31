@@ -8,6 +8,7 @@ import { DatabaseMetadataRepository } from '../../../server/src/repositories/dat
 import { HierarchyRepository } from '../../../server/src/repositories/hierarchyRepository.js';
 import { ItemHistoryRepository } from '../../../server/src/repositories/itemHistoryRepository.js';
 import { ItemPhotoRepository } from '../../../server/src/repositories/itemPhotoRepository.js';
+import { ItemRelationRepository } from '../../../server/src/repositories/itemRelationRepository.js';
 import { ItemRepository } from '../../../server/src/repositories/itemRepository.js';
 import { ItemTemplateRepository } from '../../../server/src/repositories/itemTemplateRepository.js';
 import { applySchema } from '../../../server/src/schema.js';
@@ -20,6 +21,7 @@ import { DashboardService } from '../../../server/src/services/dashboardService.
 import { DatabaseMetadataService } from '../../../server/src/services/databaseMetadataService.js';
 import { ItemHistoryService } from '../../../server/src/services/itemHistoryService.js';
 import { ItemLifecycleService } from '../../../server/src/services/itemLifecycleService.js';
+import { ItemRelationService } from '../../../server/src/services/itemRelationService.js';
 import { ItemService } from '../../../server/src/services/itemService.js';
 import { HierarchyService } from '../../../server/src/services/hierarchyService.js';
 import { ItemTransferService } from '../../../server/src/services/itemTransferService.js';
@@ -47,10 +49,11 @@ export function createDemoServices(SQL) {
   const checklistRunRepository = new ChecklistRunRepository(db);
   const itemHistoryRepository = new ItemHistoryRepository(db);
   const databaseMetadataRepository = new DatabaseMetadataRepository(db);
+  const itemRelationRepository = new ItemRelationRepository(db);
   const categoryService = new CategoryService(categoryRepository);
   const itemHistoryService = new ItemHistoryService({ itemHistoryRepository });
   const itemService = new ItemService({
-    itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService, imageVerifier: verifyImageInBrowser
+    itemRepository, customFieldRepository, itemPhotoRepository, categoryRepository, itemHistoryService, itemRelationRepository, imageVerifier: verifyImageInBrowser
   });
 
   // Report presets last as long as the demo's database: a reload or Reset demo starts without any.
@@ -63,6 +66,7 @@ export function createDemoServices(SQL) {
     itemService,
     hierarchyService: new HierarchyService({ hierarchyRepository: new HierarchyRepository(db), categoryRepository, databaseMetadataRepository }),
     itemTransferService: new ItemTransferService({ itemRepository, itemHistoryRepository, itemHistoryService }),
+    itemRelationService: new ItemRelationService({ itemRelationRepository, itemRepository }),
     itemLifecycleService: new ItemLifecycleService({ itemRepository, itemService, itemHistoryService }),
     bulkReplaceService: new BulkReplaceService({ bulkReplaceRepository: new BulkReplaceRepository(db), itemHistoryService }),
     databaseMetadataService: new DatabaseMetadataService({ databaseMetadataRepository }),
@@ -72,7 +76,7 @@ export function createDemoServices(SQL) {
     checklistService: new ChecklistService({ checklistRepository, checklistRunRepository, itemRepository }),
     checklistRunService: new ChecklistRunService({ checklistRepository, checklistRunRepository, itemRepository }),
     photoService: new PhotoService({ itemRepository, itemPhotoRepository }),
-    reportService: new ReportService({ itemRepository, customFieldRepository, categoryRepository, itemService }),
+    reportService: new ReportService({ itemRepository, customFieldRepository, categoryRepository, itemService, itemRelationRepository }),
     reportPresetService: new ReportPresetService({
       store: { read: () => reportPresets, write: value => { reportPresets = value; } },
       customFieldRepository, categoryRepository

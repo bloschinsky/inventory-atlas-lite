@@ -49,7 +49,7 @@ through to the guide, the public demo, its sample data, its guided tour, and the
 
   | Section | Anchor | Title | Shows |
   | --- | --- | --- | --- |
-  | 01 / Organize | `#hierarchy` | *Everything has a place* | Nested containers; the tree or graph by location, category, or both; browsing there, moving a selection on Items |
+  | 01 / Organize | `#hierarchy` | *Everything has a place* | Nested containers; Related Items between things that belong together; the tree or graph by location, category, or both; browsing there, moving a selection on Items |
   | 02 / Describe | `#items` | *Categories with fields that fit* | Custom fields, condition, quantity, templates, batch entry with photos |
   | 03 / Label | `#photos-qr` | *See it, label it, scan it* | Photos and cover, QR labels, scanner, local background removal |
   | 04 / Find | `#find` | *Find it fast, check it off* | Search and filters, returning to the same list, checklists and audits |

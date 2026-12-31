@@ -4,7 +4,7 @@
   test/landing.test.js checks that every section exists and that every link has its text.
 */
 export const sectionGuide = {
-  hierarchy: ['browse-the-storage-hierarchy', 'move-several-items-into-a-container-at-once'],
+  hierarchy: ['browse-the-storage-hierarchy', 'move-several-items-into-a-container-at-once', 'relate-items-that-belong-together'],
   items: ['add-and-manage-custom-fields', 'add-several-items-at-once-from-json'],
   'photos-qr': ['select-items-and-print-qr-labels', 'scan-a-qr-code-to-open-an-item'],
   find: ['search-filter-sort-and-page-through-items', 'pack-or-verify-items-with-a-checklist'],

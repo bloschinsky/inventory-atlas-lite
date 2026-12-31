@@ -42,6 +42,8 @@ export const REPORT_CORE_FIELDS = [
   { key: 'location', type: 'text', sensitive: true },
   { key: 'locationDetail', type: 'text', sensitive: true },
   { key: 'storedInside', type: 'text', sensitive: true },
+  // The names of the item's direct Related Items, never containment; a retired one says so.
+  { key: 'relatedItems', type: 'text' },
   { key: 'purchaseDate', type: 'date', sensitive: true },
   { key: 'purchasePrice', type: 'money', sensitive: true, numeric: true },
   { key: 'serialNumber', type: 'text', sensitive: true },
@@ -60,6 +62,7 @@ export const NAME_FIELD = 'core:name';
 // The interface message of a core attribute's label: the Items column label unless listed here.
 const CORE_LABEL_KEYS = {
   lifecycle: 'report.fields.lifecycle',
+  relatedItems: 'relations.title',
   retiredAt: 'lifecycle.fields.retiredAt',
   retiredReason: 'lifecycle.fields.reason',
   retiredRecipient: 'lifecycle.fields.recipient',

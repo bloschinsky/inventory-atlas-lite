@@ -20,7 +20,7 @@ External MCP client (untrusted cloud)
 Caddy (TLS)  — publishes only /mcp, the OAuth endpoints, and their metadata; everything else 404
         │ private network (Docker: internal `mcp-edge`; LXC: loopback)
         ▼
-atlas-mcp  — OAuth guard → MCP session → six read-only tools
+atlas-mcp  — OAuth guard → MCP session → seven read-only tools
         │ private network; Authorization: Bearer <inventory:read Atlas token>
         ▼
 Atlas REST API (private) → auth gate → inventory
@@ -254,7 +254,7 @@ address is **not** an external ingress: cloud clients such as Claude cannot reac
    atlas-mcp node src/cli.js enroll`, or in the LXC
    `sudo -u atlas-mcp MCP_STATE_DIR=/var/lib/atlas-mcp node /opt/atlas-mcp/src/cli.js enroll`.
 3. Check the client name and the host it returns to (for Claude, `claude.ai`), type the code, and press
-   **Allow read access**. The client receives its tokens and lists the six tools.
+   **Allow read access**. The client receives its tokens and lists the seven tools.
 
 `node src/cli.js clients` lists each client with its status (`waiting`, `approved`, `revoked`),
 redirect URIs, active grants, and last use; `node src/cli.js prune` removes every client still

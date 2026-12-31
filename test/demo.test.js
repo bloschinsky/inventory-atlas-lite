@@ -137,6 +137,23 @@ test('the demo retires and restores a container with its contents through the sh
   assert.equal(itemService.list().pagination.total, fixture.items.length);
 });
 
+test('the demo relates compatible items on both sides through the shared relation service', () => {
+  const { itemRelationService, itemService } = seeded();
+  const related = key => itemRelationService.list(demoItemUuid(key)).items.map(row => row.uuid).sort();
+  for (const [key, other] of fixture.relations) {
+    assert.ok(related(key).includes(demoItemUuid(other)), `${key} shows ${other}`);
+    assert.ok(related(other).includes(demoItemUuid(key)), `${other} shows ${key}`);
+  }
+  assert.equal(itemService.get(demoItemUuid('nikon-f65')).related_count, 2);
+  // Adding and removing in the demo uses the same rules as the server, and never touches the items.
+  const before = itemService.get(demoItemUuid('speedlight'));
+  const added = itemRelationService.add(demoItemUuid('speedlight'), { item_ids: [demoItemUuid('nikkor-50mm')] });
+  assert.equal(added.added_count, 1);
+  assert.equal(itemRelationService.add(demoItemUuid('nikkor-50mm'), { item_ids: [demoItemUuid('speedlight')] }).added_count, 0);
+  assert.equal(itemRelationService.remove(demoItemUuid('nikkor-50mm'), demoItemUuid('speedlight')).removed, true);
+  assert.equal(itemService.get(demoItemUuid('speedlight')).updated_at, before.updated_at);
+});
+
 test('changes stay in their own demo database, and a new one starts from the fixture again', () => {
   const visit = seeded();
   const category = visit.categoryService.list()[0];

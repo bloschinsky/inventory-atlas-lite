@@ -825,23 +825,30 @@ also in the public demo. **Add item** and the template editor do not offer it.
    Leave out any value that should stay as it is; an explicit `""` or `null` clears a value. The name
    cannot be cleared, `quantity` stays a whole number from 1, and `new` stays `true` or `false`. A yes/no custom field without a value is
    `null`; `true` or `false` sets it, and `null` clears it. Write each property once. A price written as `{ "amount": 15 }` keeps its current currency.
+   `relatedItems` lists the UUIDs of the item's related items: add the UUID of an existing item to
+   relate it, or remove one to remove that relation. Names are never used.
 4. Press **Preview changes**. The document is checked against the item as it is saved now. It is
    refused with a reason when it is not valid JSON, belongs to another item, names another category, has
    unknown or protected properties (such as photos, the container, or the lifecycle), or was exported
-   before the item, its category, or its custom fields changed: export it again in that case.
+   before the item, its category, its custom fields, or its related items changed: export it again in
+   that case. A UUID in `relatedItems` that no item has is refused as well.
 5. **Review changes** groups the real changes into **Added**, **Modified**, and **Cleared**; values that
    stay the same are folded under **Show unchanged**. Each change shows the **Current** value beside an
    editable proposal with the field's usual control, such as Location suggestions or the color picker.
    Ordinary changes start ticked. Clearing a value and changes to the quantity, location, Specific location, New,
    Condition, purchase date and price, serial number, and Transferred To start unticked: tick them on
-   purpose. An invalid value shows its error and cannot be applied until you correct it.
-6. Press **Apply … changes**. Only the ticked values change in the form; nothing is saved yet. **Save
-   item** stores them through the ordinary edit, with the usual history. **Back to JSON** returns to the
+   purpose. An invalid value shows its error and cannot be applied until you correct it. Under
+   **Related items**, each new relation starts ticked and each removed one unticked, with the other
+   item's category and location.
+6. Press **Apply … changes**. Only the ticked values change in the form; nothing is saved yet. Relation
+   changes are listed above the form until you save. **Save item** stores everything together through
+   the ordinary edit, with the usual history; relations are never added to it. **Back to JSON** returns to the
    text, and **Cancel** leaves the form untouched; closing with edited text asks first.
 
 If the item is changed elsewhere after you opened the form, **Save item** refuses the applied changes
 and keeps them in the form: copy what you need, reload the item, and apply them again. Photos, the
-category, the container, loans, and the lifecycle are never changed through JSON.
+category, the container, loans, and the lifecycle are never changed through JSON. An item with more
+than 200 related items is exported without them; change its relations on the item page.
 
 ### Edit or delete an item
 
@@ -1230,6 +1237,48 @@ can pick another destination. Items that are already directly inside the destina
 are. Saved locations and all other item details are never changed; the displayed location follows
 the new container. There is no undo, and **Move to…** cannot take items out to the top level — use
 **Stored inside** → **Clear** in the item form for that.
+
+### Relate items that belong together
+
+Related items are explicit links between items that belong together without one being stored in the
+other: a flash and the cameras it fits, a microphone and the cameras it works with, or a lens and the
+bodies it suits while it is mounted on only one of them. A relation is not storage. It never moves
+either item, never changes a location, container, lifecycle, or loan, and is never added to an item's
+history.
+
+1. Open an item. The **Related items** card, below **Storage**, shows how many items are related to
+   it, each with its photo, category, and location, ×4 when it stands for several units, and a
+   **Retired** badge when it left the inventory. Press a name to open that item. When you opened the
+   item from **Items**, the related item opens in the same window over the list, and closing it
+   returns to the list.
+2. Press **Add relation**. In **Search items**, type part of a name, a serial number, or the start of
+   a UUID. Items from every category are offered, retired ones with their badge; the item itself and
+   items already related to it are never listed. Items with the same name are told apart by their
+   category, location, serial number, and the start of their UUID. **Load more** shows further
+   results.
+3. Tick every item to relate, then press **Review**. The dialog lists your choice once more; **Remove**
+   takes an item out of it and **Back** returns to the search.
+4. Press **Add**. All the chosen relations are added together, or none if one of the items was
+   deleted meanwhile. The card says how many were added.
+
+A relation works both ways: the other item lists this one under **Related items** as well, and adding
+the same pair again from either side changes nothing. Only direct relations are shown: when A is
+related to B and B to C, A does not list C. The card shows 20 items at first; **Load more** adds the
+next ones.
+
+To remove a relation, press **Remove** (the unlink icon on a phone) next to the item. Only the link is
+removed; both items stay exactly as they were. Retiring or restoring an item keeps its relations, and
+deleting an item removes only its own relations, never the related items.
+
+Viewers and read-only API tokens see related items and can follow them, but cannot add or remove
+them. Relations are not copied when you duplicate an item or use a template. **Edit as JSON** shows
+them as `relatedItems`, a list of UUIDs, and lets you review each change before you save it (see *Edit
+an item as JSON*). Batch Add from JSON does not take relations: a document that names them is
+refused. Saving an item never removes its relations unless you chose that in Edit as JSON.
+
+To list the related items of many items at once, make a report on **Items**: in **Custom**, tick
+**Related items**. Each record then shows the names of its related items, with *(Retired)* after a
+retired one, and a dash when it has none.
 
 ### Browse the storage hierarchy
 

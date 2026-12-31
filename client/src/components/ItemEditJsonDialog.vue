@@ -2,16 +2,18 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { IconCopy, IconDownload, IconFileUpload, IconRefresh, IconRobot, IconWand } from '@tabler/icons-vue';
-import { api } from '../api.js';
+import { api, jsonOptions } from '../api.js';
 import { formatMoney, translateError } from '../i18n/index.js';
 import { downloadJson } from '../inventorySchema.js';
 import ColorValue from './ColorValue.vue';
 import ItemEditValueInput from './ItemEditValueInput.vue';
-import { errorBody } from '../../../shared/appError.js';
+import ItemLifecycleBadge from './ItemLifecycleBadge.vue';
+import { placementText } from '../itemColumns.js';
+import { AppError, errorBody } from '../../../shared/appError.js';
 import { isConditionGrade } from '../../../shared/conditionGrades.js';
 import {
-  MAX_ITEM_EDIT_JSON_LENGTH, itemEditAiPrompt, itemEditChange, itemEditDocument, itemEditFileName, itemEditRowError, itemEditRows,
-  itemEditValues, parseItemEditDocument, readItemEditJson, serializeItemEdit
+  MAX_ITEM_EDIT_JSON_LENGTH, itemEditAiPrompt, itemEditChange, itemEditDocument, itemEditFileName, itemEditRelationDiff, itemEditRelationRows,
+  itemEditRowError, itemEditRows, itemEditValues, parseItemEditDocument, readItemEditJson, serializeItemEdit
 } from '../../../shared/itemEdit.js';
 
 /*
@@ -21,18 +23,24 @@ import {
   each with its current value, an editable proposal, and a checkbox. Apply emits only the chosen
   valid changes; the form owns the draft, and Save item stays the only write. `identity` is the
   persisted item the form was opened from ({ id, uuid, revision, schema, categoryId, categoryName })
-  and `baseline` the form values it was opened with, as JSON text.
+  and `baseline` the form values it was opened with, as JSON text. `relations` are the summaries of
+  the item's Related Items as the form will save them, or null when the form does not hold the
+  complete set (`relationSet` then says why); relation changes are reviewed one row each.
 */
 const props = defineProps({
   form: { type: Object, required: true },
   fields: { type: Array, required: true },
   identity: { type: Object, required: true },
-  baseline: { type: String, required: true }
+  baseline: { type: String, required: true },
+  relations: { type: Array, default: null },
+  relationSet: { type: Object, default: null }
 });
 const emit = defineEmits(['apply', 'close']);
 const { t } = useI18n();
 
-const formValues = () => itemEditValues(props.form, props.fields);
+const formValues = () => itemEditValues(props.form, props.fields, props.relations?.map(item => item.uuid) ?? null);
+// An item with more related items than a document carries is exported without them.
+const relationsLeftOut = Boolean(props.relationSet && !props.relationSet.complete);
 const generate = () => serializeItemEdit(itemEditDocument(props.identity, formValues(), props.fields));
 const categoryChanged = String(props.form.category_id) !== String(props.identity.categoryId);
 const unsavedForm = !categoryChanged && JSON.stringify(formValues()) !== props.baseline;
@@ -117,6 +125,7 @@ async function loadFile(event) {
   the preview: if the form differs at Apply, the review is refused instead of overwriting it.
 */
 const rows = ref([]);
+const relationRows = ref([]);
 const snapshot = ref('');
 const originals = ref('');
 const showUnchanged = ref(false);
@@ -128,11 +137,33 @@ const groups = computed(() => ['added', 'modified', 'cleared']
   .map(kind => ({ kind, rows: rows.value.filter(row => row.group === kind) }))
   .filter(group => group.rows.length));
 const unchanged = computed(() => rows.value.filter(row => row.group === 'unchanged'));
+// Relation changes count as added and cleared values.
 const counts = computed(() => Object.fromEntries(['added', 'modified', 'cleared']
-  .map(kind => [kind, rows.value.filter(row => liveChange(row) === kind).length])));
-const chosen = computed(() => rows.value.filter(row => row.selected && applicable(row)));
+  .map(kind => [kind, rows.value.filter(row => liveChange(row) === kind).length + relationRows.value.filter(row => row.change === kind).length])));
+const chosen = computed(() => [...rows.value.filter(row => row.selected && applicable(row)), ...relationRows.value.filter(row => row.selected)]);
+const hasChanges = computed(() => groups.value.length > 0 || relationRows.value.length > 0);
 const reviewEdited = () => JSON.stringify(rows.value.map(row => row.proposed)) !== originals.value;
-const selectAll = value => { for (const row of rows.value) if (row.group !== 'unchanged') row.selected = value && applicable(row); };
+const selectAll = value => {
+  for (const row of rows.value) if (row.group !== 'unchanged') row.selected = value && applicable(row);
+  for (const row of relationRows.value) row.selected = value;
+};
+
+/*
+  The items the relation changes name, read from the server: an added UUID that names no item refuses
+  the document, so a relation is never made to an item that does not exist. A removed relation is
+  shown with the summary the form holds.
+*/
+async function relationReview(proposals, current) {
+  const diff = itemEditRelationDiff(proposals, current);
+  if (!diff.add.length && !diff.remove.length) return [];
+  const summaries = new Map((props.relations ?? []).map(item => [item.uuid, item]));
+  if (diff.add.length) {
+    const found = await api(`/api/items/${props.identity.id}/relation-set/lookup`, jsonOptions('POST', { uuids: diff.add }));
+    if (found.missing.length) throw new AppError('ITEM_EDIT_RELATED_ITEM_NOT_FOUND', { uuid: found.missing[0] }, 400);
+    for (const item of found.items) summaries.set(item.uuid, item);
+  }
+  return itemEditRelationRows(diff, summaries);
+}
 
 async function preview() {
   say();
@@ -146,7 +177,9 @@ async function preview() {
     }
     const current = formValues();
     const proposals = parseItemEditDocument(text.value, { expected: props.identity, current, fields: props.fields });
+    const relationChanges = await relationReview(proposals, current);
     rows.value = itemEditRows(proposals, current, props.fields).map(row => ({ ...row, group: itemEditChange(row, row.proposed) }));
+    relationRows.value = relationChanges;
     snapshot.value = JSON.stringify(current);
     originals.value = JSON.stringify(rows.value.map(row => row.proposed));
     showUnchanged.value = false;
@@ -164,6 +197,7 @@ function back() {
   if (reviewEdited() && !confirm(t('editJson.confirmBack'))) return;
   say();
   rows.value = [];
+  relationRows.value = [];
   step.value = 'json';
 }
 
@@ -173,7 +207,9 @@ function apply() {
     error.value = t('editJson.formChanged');
     return;
   }
-  emit('apply', chosen.value.map(row => ({ key: row.key, value: row.proposed })));
+  emit('apply', chosen.value.map(row => (row.key.startsWith('relation:')
+    ? { key: row.key, change: row.change, item: row.item }
+    : { key: row.key, value: row.proposed })));
 }
 
 // The revised text is the user's work until it is applied: neither closing nor leaving the form's page
@@ -186,6 +222,8 @@ function close() {
 }
 
 const rowLabel = row => (row.field ? row.field.name : t(row.label));
+const relationMeta = item => [item.category_name, placementText(item.effective_location, item.effective_location_detail),
+  t('relations.picker.uuid', { value: item.uuid.slice(0, 8) })].filter(Boolean).join(' · ');
 const rowId = row => `item-edit-${row.key.replace(':', '-')}`;
 // The read-only face of a value; a color is shown by ColorValue instead.
 function display(row, value) {
@@ -263,6 +301,13 @@ onBeforeUnmount(() => {
               role="status"
             >
               {{ $t('editJson.unsavedForm') }}
+            </div>
+            <div
+              v-if="relationsLeftOut"
+              class="alert alert-info"
+              role="status"
+            >
+              {{ $t('editJson.relations.leftOut', { max: relationSet.max, total: relationSet.total }) }}
             </div>
             <div class="btn-list mb-2">
               <button
@@ -385,7 +430,7 @@ onBeforeUnmount(() => {
               {{ $t('editJson.reviewHelp') }}
             </p>
             <p
-              v-if="!groups.length"
+              v-if="!hasChanges"
               class="alert alert-info"
               role="status"
             >
@@ -501,6 +546,42 @@ onBeforeUnmount(() => {
                     {{ $t('editJson.sensitive') }}
                   </li>
                 </ul>
+              </div>
+            </section>
+            <section
+              v-if="relationRows.length"
+              class="mb-3"
+              aria-labelledby="item-edit-group-relations"
+            >
+              <h4
+                id="item-edit-group-relations"
+                class="subheader mb-2"
+              >
+                {{ $t('editJson.relations.group') }} ({{ relationRows.length }})
+              </h4>
+              <div
+                v-for="row in relationRows"
+                :key="row.key"
+                class="border rounded p-3 mb-2"
+              >
+                <label class="form-check mb-1">
+                  <input
+                    v-model="row.selected"
+                    class="form-check-input"
+                    type="checkbox"
+                  >
+                  <span class="form-check-label fw-medium text-break">{{ $t(row.change === 'added' ? 'editJson.relations.add' : 'editJson.relations.remove', { name: row.item.name }) }}</span>
+                  <ItemLifecycleBadge
+                    class="ms-1"
+                    :status="row.item.lifecycle_status"
+                  />
+                </label>
+                <div class="small text-secondary text-break">
+                  {{ relationMeta(row.item) }}
+                </div>
+                <div class="small mt-1">
+                  {{ $t(row.change === 'added' ? 'editJson.relations.adding' : 'editJson.relations.removing') }}
+                </div>
               </div>
             </section>
             <template v-if="unchanged.length">

@@ -173,12 +173,40 @@ function applyItemTranslation(translations) {
 */
 const editIdentity = ref(null); const baseline = ref('');
 const jsonOpen = ref(false); const jsonNotice = ref(''); const expectedRevision = ref(null);
+
+/*
+  Related Items in Edit as JSON. `relationSet` is the item's complete relation set as loaded or last
+  saved ({ total, max, complete, items: summaries }), or null when it could not be read. Reviewed
+  relation changes are not form values: they wait in `pendingRelations` (summaries to add and to
+  remove) and are sent with Save item, under the same expected revision, so they are saved together
+  with the item or not at all. The document always shows the set as it will be after that save.
+*/
+const relationSet = ref(null);
+const pendingRelations = ref({ add: [], remove: [] });
+const relatedItems = computed(() => {
+  if (!relationSet.value?.complete) return null;
+  const removed = new Set(pendingRelations.value.remove.map(item => item.uuid));
+  return [...relationSet.value.items.filter(item => !removed.has(item.uuid)), ...pendingRelations.value.add];
+});
+const relatedUuids = () => relatedItems.value?.map(item => item.uuid) ?? null;
+const editValues = () => itemEditValues(form, fields.value, relatedUuids());
+function applyRelationEdit(entries) {
+  const { add, remove } = pendingRelations.value;
+  for (const { change, item } of entries) {
+    const other = change === 'added' ? remove : add;
+    const index = other.findIndex(entry => entry.uuid === item.uuid);
+    if (index >= 0) other.splice(index, 1);
+    else (change === 'added' ? add : remove).push(item);
+  }
+}
 function applyJsonEdit(entries) {
   applyItemEdit(form, entries);
+  applyRelationEdit(entries.filter(entry => entry.key.startsWith('relation:')));
   expectedRevision.value = editIdentity.value.revision;
   jsonOpen.value = false;
   jsonNotice.value = t('editJson.appliedNotice', entries.length);
 }
+const pendingRelationCount = computed(() => pendingRelations.value.add.length + pendingRelations.value.remove.length);
 
 /*
   An upload whose answer never arrived may or may not be stored. `pendingUpload` remembers it: the
@@ -261,6 +289,9 @@ async function save() {
     const url = editing.value ? `/api/items/${route.params.id}` : '/api/items';
     const body = { ...form, field_values: fieldValues() };
     if (editing.value && expectedRevision.value) body.expected_revision = expectedRevision.value;
+    if (editing.value && pendingRelationCount.value) {
+      body.related_items = { add: pendingRelations.value.add.map(item => item.uuid), remove: pendingRelations.value.remove.map(item => item.uuid) };
+    }
     item = await api(url, jsonOptions(editing.value ? 'PUT' : 'POST', body));
     if (editing.value) {
       committed(item);
@@ -301,7 +332,7 @@ function cancel() {
 const jsonDialog = ref(null);
 const errorBox = ref(null); const cleanState = ref(null);
 let leaving = false;
-const formState = () => JSON.stringify([form.parent_item_id, form.category_id, placement.value, itemEditValues(form, fields.value)]);
+const formState = () => JSON.stringify([form.parent_item_id, form.category_id, placement.value, editValues()]);
 const dirty = () => cleanState.value !== null && (formState() !== cleanState.value || photos.value.some(photo => photo.file)
   || photos.value.map(photo => photo.id).join() !== savedOrder.value.join());
 useUnsavedChanges(to => {
@@ -314,7 +345,13 @@ useKeyboardInset();
 function committed(item) {
   if (expectedRevision.value) expectedRevision.value = item.edit_revision;
   if (editIdentity.value) editIdentity.value = { ...editIdentity.value, revision: item.edit_revision };
-  baseline.value = JSON.stringify(itemEditValues(form, fields.value));
+  // The saved relation changes are now the item's relation set.
+  if (relationSet.value?.complete && pendingRelationCount.value) {
+    const items = relatedItems.value;
+    relationSet.value = { ...relationSet.value, total: items.length, items };
+  }
+  pendingRelations.value = { add: [], remove: [] };
+  baseline.value = JSON.stringify(editValues());
 }
 
 /*
@@ -340,6 +377,12 @@ async function loadDraft() {
     };
     photos.value = item.photos.map(savedPhoto);
     savedOrder.value = item.photos.map(photo => photo.id);
+    // Without the relation set, Edit as JSON neither shows nor accepts relations; the form still works.
+    try {
+      relationSet.value = await api(`/api/items/${item.id}/relation-set`);
+    } catch {
+      relationSet.value = null;
+    }
     return draftFromItem(item);
   }
   const pending = takePendingAiDraft();
@@ -373,7 +416,7 @@ onMounted(async () => {
   try {
     await start(await loadDraft());
     categoriesLoaded.value = true;
-    baseline.value = JSON.stringify(itemEditValues(form, fields.value));
+    baseline.value = JSON.stringify(editValues());
     cleanState.value = formState();
   } catch (e) { error.value = e.message; }
   if (route.query.edit === 'json' && editIdentity.value && categoriesLoaded.value) jsonOpen.value = true;
@@ -441,6 +484,35 @@ onMounted(async () => {
     >
       {{ jsonNotice }}
     </div>
+    <section
+      v-if="pendingRelationCount"
+      class="alert alert-info"
+      aria-labelledby="item-form-relations-title"
+    >
+      <h2
+        id="item-form-relations-title"
+        class="h4 mb-1"
+      >
+        {{ $t('editJson.relations.pendingTitle', pendingRelationCount) }}
+      </h2>
+      <p class="mb-1">
+        {{ $t('editJson.relations.pendingHelp') }}
+      </p>
+      <ul class="mb-0">
+        <li
+          v-for="item in pendingRelations.add"
+          :key="`add-${item.uuid}`"
+        >
+          {{ $t('editJson.relations.add', { name: item.name }) }}
+        </li>
+        <li
+          v-for="item in pendingRelations.remove"
+          :key="`remove-${item.uuid}`"
+        >
+          {{ $t('editJson.relations.remove', { name: item.name }) }}
+        </li>
+      </ul>
+    </section>
     <div
       v-if="translateNotice"
       class="alert alert-info"
@@ -757,6 +829,8 @@ onMounted(async () => {
         :fields="fields"
         :identity="editIdentity"
         :baseline="baseline"
+        :relations="relatedItems"
+        :relation-set="relationSet"
         @apply="applyJsonEdit"
         @close="jsonOpen = false"
       />

@@ -104,10 +104,11 @@ a report: its fields are chosen separately.
 ## Field identity
 
 - **Core fields** have stable keys `core:<attribute>`: `name`, `category`, `description`, `condition`,
-  `conditionNotes`, `isNew`, `quantity`, `lifecycle`, `location`, `locationDetail`, `storedInside`,
+  `conditionNotes`, `isNew`, `quantity`, `lifecycle`, `location`, `locationDetail`, `storedInside`, `relatedItems`,
   `purchaseDate`, `purchasePrice`, `serialNumber`, `transferredTo`, `sourceUrl`, `retiredAt`,
   `retiredReason`, `retiredRecipient`, `retiredNote`, `created`, `updated`. Photos, ids, and other
-  internal columns are not reportable.
+  internal columns are not reportable. `relatedItems` lists the direct [Related Items](related-items.md)
+  by name (`; ` between them, a retired one labeled), read with one statement per batch.
 - **Custom fields** are `field:<id>`, one field of one category. A rename changes the label, never
   the key; a deleted field is refused with `REPORT_FIELD_NOT_FOUND` and is never replaced by another
   field of the same name. The Items view's merged column keys (`custom:<type>:<name>`) are derived
