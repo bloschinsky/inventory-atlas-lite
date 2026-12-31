@@ -12,7 +12,10 @@ export const screenshotNames = [
   'labels',
   'items-search',
   'checklist-run-phone',
-  'dashboard'
+  'dashboard',
+  'report',
+  'item-history',
+  'json-review'
 ];
 
 export const screenshotFile = (locale, name) => `landing/src/assets/screenshots/${locale}/${name}.webp`;
@@ -30,5 +33,8 @@ export const screenshotSizes = {
   labels: [1600, 933],
   'items-search': [1600, 720],
   'checklist-run-phone': [780, 1688],
-  dashboard: [1600, 1040]
+  dashboard: [1600, 1040],
+  report: [1600, 1040],
+  'item-history': [1600, 1040],
+  'json-review': [1600, 1040]
 };

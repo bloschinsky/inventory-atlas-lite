@@ -42,14 +42,32 @@ through to the guide, the public demo, its sample data, its guided tour, and the
   *Proxmox* (one-command LXC install), *Access control* (accounts, roles & API tokens), and
   *Local-first* (AI and cloud backup are optional). It is one row of six on wide screens, three
   columns on tablets and laptops, and two on phones; it replaced the earlier four benefit cards.
-- **Showcase sections**, each with a short story, four points, and real screenshots, told as a
-  numbered product story. The section label reads *01 / Organize* — a two-digit step and one verb
-  next to the section icon — above the existing title: *01 / Organize* — *Everything has a place*
-  (Hierarchy), *02 / Describe* — *Categories with fields that fit* (item details and custom
-  fields), *03 / Label* — *See it, label it, scan it* (photos, QR labels, scanner), *04 / Find* —
-  *Find it fast, check it off* (search, filters, and a checklist run on a phone), and
-  *05 / Understand* — *A dashboard for your stuff — and optional AI*. The text and the screenshots
-  still alternate sides on wide screens.
+- **Showcase sections**, seven of them, each with a short story, four points, real screenshots, and
+  *In the guide* links to the matching sections of the [public user guide](public-user-guide.md), told
+  as a numbered product story. The section label reads *01 / Organize* — a two-digit step and one verb
+  next to the section icon — above the title. Each section has a stable public anchor:
+
+  | Section | Anchor | Title | Shows |
+  | --- | --- | --- | --- |
+  | 01 / Organize | `#hierarchy` | *Everything has a place* | Nested containers; the tree or graph by location, category, or both; browsing there, moving a selection on Items |
+  | 02 / Describe | `#items` | *Categories with fields that fit* | Custom fields, condition, quantity, templates, batch entry with photos |
+  | 03 / Label | `#photos-qr` | *See it, label it, scan it* | Photos and cover, QR labels, scanner, local background removal |
+  | 04 / Find | `#find` | *Find it fast, check it off* | Search and filters, returning to the same list, checklists and audits |
+  | 05 / Understand | `#dashboard` | *See the whole picture, then share it* | Records against physical units, the Dashboard, reports and presets |
+  | 06 / Track | `#track` | *Every item keeps its story* | Moves, loans, condition, usage, and quantity changes in the activity history |
+  | 07 / Automate | `#automate` | *Less typing, and you have the last word* | Optional AI drafts and translation, reading a product page, the JSON schema, Edit as JSON |
+
+  AI is described only under Automate, as optional and off by default. A note there names the
+  providers and says that AI and reading web pages need an own installation and are not in the demo.
+  The text and the screenshots alternate sides on wide screens. Two desktop screenshots of one section
+  (Understand) stand below each other; a phone capture stands beside a desktop one (Find).
+- **Access & Integrations** (`#access`) is a compact band outside the numbered story, before Install:
+  three icon-and-text cards without screenshots. *Accounts and roles* (Viewer access, the setup code of
+  the first administrator) and *API tokens* (named, revocable, read or read and change items, never
+  security, settings, or maintenance) link to the guide. *Optional MCP adapter* (separate, read-only,
+  no photos, private unless remote HTTPS/OAuth access is set up) links to the README section for local
+  setup and to the operator playbook of the page language for remote access. A note says that the demo
+  leaves these out and that Atlas itself stays on a trusted network or VPN.
 - **Screenshot captions:** every showcase screenshot is a figure with a short secondary caption in
   the form *Page · what it shows* (*Hierarchy · Grouped by location*, *Items · Search and filters*,
   *Checklist run · Phone*, …); the alt text keeps the full description.
@@ -57,7 +75,8 @@ through to the guide, the public demo, its sample data, its guided tour, and the
   an in-page viewer instead of leaving the page. The viewer is a light panel over a dimmed page,
   whatever the system mode, titled by the screenshot's caption; the image keeps its aspect ratio and
   fits the window without clipping, up to its full 1600-pixel capture. The screenshots of the same
-  section (the hero's desktop and phone, the Find section's list and checklist run) form a gallery
+  section (the hero's desktop and phone, the Find section's list and checklist run, the Understand
+  section's Dashboard and report) form a gallery
   with **Previous** and **Next** buttons, the Left and Right arrow keys, and a *1 / 2* counter. It
   closes with **Close**, Escape, or a click on the dimmed backdrop, and focus returns to the
   screenshot that opened it. On phones the panel uses almost the whole screen with a small margin,
@@ -96,8 +115,8 @@ through to the guide, the public demo, its sample data, its guided tour, and the
   On phones the hero spacing between the label, title, lead, buttons, and release line is tuned, the
   buttons are full width, and below 576 pixels the navigation's language and GitHub buttons show only
   their icons so the bar stays on one row in every language.
-- **Reveal on scroll:** the facts rail, both columns of every showcase section, the install heading
-  and cards, and the final call to action fade and slide in once as they enter the viewport, with a
+- **Reveal on scroll:** the facts rail, both columns of every showcase section, the headings and cards
+  of Access & Integrations and Install, and the final call to action fade and slide in once as they enter the viewport, with a
   short stagger. With *reduce motion* set in the system, or without the page script, everything is
   shown at once.
 - The page follows the visitor's light or dark system mode, works from phones to wide desktop
@@ -121,10 +140,12 @@ through to the guide, the public demo, its sample data, its guided tour, and the
   `IntersectionObserver` that marks `.landing-reveal` elements visible.
 - **Structure and copy are separate.** `landing/src/content.js` holds the structure once for every
   language: the facts (`facts`, keys), the sections (`id`, icon, and `media` screenshot names; their
-  order gives the story number), the hero screenshots, and the install options (`id`, icon, link).
+  order gives the story number), the hero screenshots, the access cards (`id`, icon, links), and the
+  install options (`id`, icon, link). `landing/guideLinks.js` holds the guide section ids each section
+  and access card links to; their texts are the `links` lists of the messages, in the same order.
   Every visible word is a vue-i18n message in `landing/src/locales/<locale>.json`, found by those keys
   (`sections.<id>.title`, `screenshots.<name>.caption`, `install.options.<id>.label`, …); a section's
-  points are a message list rendered with `tm()`/`rt()`.
+  points are a message list rendered with `tm()`/`rt()`, and its optional `note` a small line below them.
 - **`landing/src/i18n.js`** creates the landing's own vue-i18n instance from the application's locale
   rules in `client/src/i18n/core.js` — the same `SUPPORTED_LOCALES` codes and names, English default
   and fallback, and Ukrainian plural rule — but only the landing messages, so the application bundle
@@ -200,7 +221,7 @@ through to the guide, the public demo, its sample data, its guided tour, and the
   `actions/deploy-pages`. Each step is named, so a failure points at the address, the release, the
   install, the build, or the deployment.
 - **Screenshots** are one set per language in `landing/src/assets/screenshots/<locale>/` (WebP,
-  35–75 KB each), with the same file names in every set; `landing/screenshots.js` lists them. `content.js` resolves a
+  30–80 KB each), with the same file names in every set; `landing/screenshots.js` lists them. `content.js` resolves a
   screenshot with `screenshotUrl(locale, name)` over an eager `import.meta.glob` of the URLs only, so
   the browser downloads just the set of the active language; the build writes each set to
   `assets/screenshots/<locale>/`. `landing/vite.config.js` fails the build, naming the files, when a
@@ -211,8 +232,12 @@ through to the guide, the public demo, its sample data, its guided tour, and the
   language through the demo's `?lang=` address — the localized demo inventory of
   `client/src/demo/fixture.js`, with its generated photos — at 1200 × 780 (desktop) and 390 × 844
   (phone), in light mode, each picture from a fresh load. The demo strip and the tour launcher are
-  hidden for the pictures. `npm run landing:screenshots -- --locale=uk` captures one language. The
-  script fails on an unsupported language or a screenshot it did not capture. The demo runs only on
+  hidden for the pictures, and the browser runs in UTC, so a report never names the time zone of the
+  machine. `npm run landing:screenshots -- --locale=uk` captures one language, and
+  `-- --only=item-history,report` only the named screenshots, which leaves the accurate ones untouched.
+  Three pictures use the demo's working dialogs: `report` turns the Photography items into a plain-text
+  table, `item-history` adds a loan, its return, and a condition grade to the seeded move of the Camping
+  Box, and `json-review` previews a revised First-aid pouch in Edit as JSON. The script fails on an unsupported language or a screenshot it did not capture. The demo runs only on
   its invented inventory in the browser, so no private inventory or photo can appear on the public
   page. Re-run it after a visible interface change.
 - **Social preview images:** six 1200 × 630 PNG cards, one per public page and language, in
@@ -275,8 +300,11 @@ local build without the variable renders no Try Demo button.
   an entry, an empty history), that no landing source repeats the current version, the site address
   normalization, and that every README anchor and document the page links to exists; that every
   landing language defines the same messages and each compiles; that Ukrainian translates everything
-  but the proper names; that every language has its whole, web-optimized screenshot set; and that no
-  production copy denies the accounts, while the demo copy still promises no sign-up.
+  but the proper names; that every language has its whole, web-optimized screenshot set; that no
+  production copy denies the accounts, while the demo copy still promises no sign-up; that both languages
+  have the seven sections, three access cards, and four installation paths, with a text for every guide
+  link and an existing guide section behind it; and that the limits of roles, tokens, MCP, AI, and the
+  demo are stated.
 - `test/e2e/landing.spec.js` runs against a production build served under the `/pages-base-test/`
   base path (an extra web server in `playwright.config.js` that also builds the demo into it): the Get Inventory Atlas Lite, View on
   GitHub, and install links, the Try Demo link to the demo built into the same site with its new-tab
@@ -290,7 +318,9 @@ local build without the variable renders no Try Demo button.
   request to another host, and its absence from the application; the facts rail, the numbered story
   markers, and the captions of each figure; and the viewer — opening in place, the enlarged image,
   Close, Escape, the backdrop, focus return, Previous/Next and the arrow keys, the hero gallery, and
-  a phone screen without sideways scrolling where even the tall phone screenshot fits whole.
+  a phone screen without sideways scrolling where even the tall phone screenshot fits whole. It checks
+  every guide and setup link, the two stacked screenshots of Understand and their gallery, and that
+  `#track`, `#automate`, and `#access` open directly and keep their place in the other language.
   In every language it checks English as the default, the dropdown (its accessible name, the
   languages by their own names, `aria-checked`, focus, Escape, and keyboard-only choice), the choice
   that opens `uk/` at the same `#install` and back, Ukrainian copy, title, description, and Open

@@ -6,11 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { createI18n } from 'vue-i18n';
 import { SUPPORTED_LOCALES, createI18nOptions } from '../client/src/i18n/core.js';
 import sharp from 'sharp';
+import { accessGuide, sectionGuide } from '../landing/guideLinks.js';
 import { guideDiagrams, guidePresentation } from '../landing/guidePresentation.js';
 import { localizeShell, ogLocales, publicPagePath, publicPageUrl, publicPages } from '../landing/publicPages.js';
 import { buildGuide, githubSlug, guideSectionIds, presentationProblems, readDemoRoutes, readGuideSource } from '../landing/guideSource.js';
 import { screenshotFile, screenshotNames, screenshotSizes } from '../landing/screenshots.js';
-import { defaultSiteUrl, guideSourceFile, guideSourceUrl, landingRelease, links, repositoryUrl, siteUrl } from '../landing/site.js';
+import { defaultSiteUrl, guideSourceFile, guideSourceUrl, landingRelease, links, mcpPlaybookUrl, repositoryUrl, siteUrl } from '../landing/site.js';
 import { socialImageFile, socialImageMaxBytes, socialImageSize, socialPages } from '../landing/socialImages.js';
 import { readReleaseHistory } from '../shared/releaseHistory.js';
 
@@ -60,14 +61,14 @@ test('every landing link leads to an existing part of the repository documentati
 
   assert.equal(links.github, repositoryUrl);
   assert.equal(links.releases, `${repositoryUrl}/releases`);
-  for (const name of ['get', 'docker', 'manual']) {
+  for (const name of ['get', 'docker', 'manual', 'mcp']) {
     const [base, anchor] = links[name].split('#');
     assert.equal(base, repositoryUrl);
     assert.ok(anchors.has(anchor), `README.md has no "${anchor}" section for the ${name} link`);
   }
   assert.equal(links.get, `${repositoryUrl}#official-releases`);
   const prefix = `${repositoryUrl}/blob/master/`;
-  for (const url of [links.proxmox, ...SUPPORTED_LOCALES.map(({ code }) => guideSourceUrl(code))]) {
+  for (const url of [links.proxmox, ...SUPPORTED_LOCALES.flatMap(({ code }) => [guideSourceUrl(code), mcpPlaybookUrl(code)])]) {
     assert.ok(url.startsWith(prefix));
     assert.ok(fs.existsSync(path.join(root, url.slice(prefix.length))), `${url} does not exist`);
   }
@@ -126,6 +127,54 @@ test('the landing describes sign-in truthfully, and only the demo copy promises 
     assert.match(page.facts.items.accessControl.text, fact);
     for (const statement of note) assert.match(page.install.note, statement, `${code} install note`);
     for (const text of [meta.demo.description, meta.demo.ogDescription, social.demo.text]) assert.match(text, demo, `${code} demo copy`);
+  }
+});
+
+test('the landing tells the seven approved sections, three access cards, and four installation paths', () => {
+  const sections = ['hierarchy', 'items', 'photos-qr', 'find', 'dashboard', 'track', 'automate'];
+  assert.deepEqual(Object.keys(sectionGuide), sections);
+  for (const [code, { sections: copy, access, install }] of Object.entries(landingMessages)) {
+    assert.deepEqual(Object.keys(copy), sections, `${code} sections in order`);
+    assert.deepEqual(Object.keys(access.cards), ['accounts', 'tokens', 'mcp'], `${code} access cards`);
+    assert.deepEqual(Object.keys(install.options), ['release', 'docker', 'proxmox', 'node'], `${code} installation paths`);
+    // Every guide link has its own text, and leads to a section of the guide.
+    const linked = [
+      ...sections.map(id => [`section ${id}`, sectionGuide[id], copy[id].links]),
+      ...Object.keys(accessGuide).map(id => [`card ${id}`, accessGuide[id], access.cards[id].links])
+    ];
+    for (const [place, ids, texts] of linked) {
+      assert.equal(texts.length, ids.length, `${code} ${place} has a text for every link`);
+      for (const id of ids) assert.ok(guideSectionIds(guides[code]).includes(id), `the ${code} guide has no "${id}" for the ${place}`);
+    }
+    assert.equal(access.cards.mcp.links.length, 2, 'local setup and remote access are separate links');
+  }
+});
+
+test('the landing states the limits of roles, tokens, MCP, and AI, and what the demo leaves out', () => {
+  const expected = {
+    en: {
+      accounts: [/Viewer access/, /without changing it/, /setup code from your own server/], tokens: [/named token/, /No token reaches security, settings, or maintenance/, /revoke/],
+      mcp: [/separate, read-only/, /compatible assistants/, /without photos/, /private network unless/, /HTTPS with OAuth/], note: [/demo needs no sign-up/, /trusted local network or VPN/],
+      ai: /AI is optional and off by default/, server: /need your own installation; the online demo does not include them/
+    },
+    uk: {
+      accounts: [/роль глядача/, /без змін/, /за кодом із вашого сервера/], tokens: [/іменований токен/, /Жоден токен не має доступу до безпеки, налаштувань чи обслуговування/, /відкликати/],
+      mcp: [/лише для читання/, /сумісним асистентам/, /без фото/, /приватній мережі, доки/, /HTTPS з OAuth/], note: [/демо працює без реєстрації/, /довіреній локальній мережі або за VPN/],
+      ai: /AI необов’язковий і типово вимкнений/, server: /потрібна власна інсталяція; в онлайн-демо їх немає/
+    }
+  };
+  assert.deepEqual(Object.keys(expected).sort(), Object.keys(landingMessages).sort());
+  for (const [code, { ai, server, note, ...cards }] of Object.entries(expected)) {
+    const { access, sections } = landingMessages[code];
+    for (const [card, statements] of Object.entries(cards)) {
+      for (const statement of statements) assert.match(access.cards[card].text, statement, `${code} ${card}`);
+    }
+    for (const statement of note) assert.match(access.note, statement, `${code} access note`);
+    assert.match(sections.automate.text, ai);
+    assert.match(sections.automate.note, server);
+    for (const provider of ['OpenAI', 'OpenRouter', 'Ollama', 'LM Studio']) assert.ok(sections.automate.note.includes(provider), `${code} names ${provider}`);
+    // AI belongs to Automate alone.
+    for (const [id, section] of Object.entries(sections)) if (id !== 'automate') assert.doesNotMatch(JSON.stringify(section), /\bAI\b/, `${code} ${id}`);
   }
 });
 

@@ -1,16 +1,16 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { IconBook, IconBrandGithub, IconExternalLink, IconPlayerPlay, IconRocket } from '@tabler/icons-vue';
+import { IconBook, IconBrandGithub, IconExternalLink, IconPlayerPlay, IconRocket, IconShieldLock } from '@tabler/icons-vue';
 import FeatureSection from './FeatureSection.vue';
 import ScreenshotLightbox from './ScreenshotLightbox.vue';
 import SiteFooter from './SiteFooter.vue';
 import SiteNav from './SiteNav.vue';
 import { links } from '../site.js';
-import { demoLink, facts, guideUrl, hero, info, installOptions, screenshotUrl, sections } from './content.js';
+import { accessCards, demoLink, facts, guideUrl, hero, info, installOptions, screenshotUrl, sections } from './content.js';
 import { provideScreenshotViewer } from './screenshotViewer.js';
 
-const { locale, t } = useI18n();
+const { locale, t, tm, rt } = useI18n();
 
 // The history stores calendar dates; UTC keeps the day from shifting in the visitor's time zone.
 const releaseDate = computed(() => (info.release.date
@@ -187,8 +187,71 @@ onBeforeUnmount(() => observer?.disconnect());
     />
 
     <section
+      id="access"
+      class="landing-section landing-access"
+      aria-labelledby="access-title"
+    >
+      <div class="container-xl">
+        <div class="landing-section-heading landing-reveal">
+          <p class="landing-eyebrow">
+            <span class="landing-eyebrow-icon">
+              <IconShieldLock
+                class="icon"
+                aria-hidden="true"
+              />
+            </span>
+            {{ t('access.eyebrow') }}
+          </p>
+          <h2
+            id="access-title"
+            class="landing-section-title"
+          >
+            {{ t('access.title') }}
+          </h2>
+          <p class="landing-text">
+            {{ t('access.text') }}
+          </p>
+        </div>
+        <div class="row g-4">
+          <div
+            v-for="(card, index) in accessCards"
+            :key="card.id"
+            class="col-lg-4 landing-reveal"
+            :style="{ '--landing-reveal-delay': `${index * 0.08}s` }"
+          >
+            <div class="card h-100">
+              <div class="card-body d-flex flex-column">
+                <component
+                  :is="card.icon"
+                  class="landing-card-icon"
+                  aria-hidden="true"
+                />
+                <h3 class="card-title mb-2">
+                  {{ t(`access.cards.${card.id}.title`) }}
+                </h3>
+                <p class="text-secondary">
+                  {{ t(`access.cards.${card.id}.text`) }}
+                </p>
+                <p class="landing-links mt-auto">
+                  <a
+                    v-for="(text, link) in tm(`access.cards.${card.id}.links`)"
+                    :key="card.links[link]"
+                    :href="card.links[link]"
+                  >{{ rt(text) }}</a>
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="landing-note">
+          {{ t('access.note') }}
+        </p>
+      </div>
+    </section>
+
+    <section
       id="install"
-      class="landing-section landing-install"
+      class="landing-section"
       aria-labelledby="install-title"
     >
       <div class="container-xl">

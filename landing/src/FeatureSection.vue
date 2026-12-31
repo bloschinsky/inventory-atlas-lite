@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import ScreenshotFigure from './ScreenshotFigure.vue';
+import { sectionLinks } from './content.js';
 
 const props = defineProps({
   section: { type: Object, required: true },
@@ -11,11 +12,16 @@ const props = defineProps({
   reverse: { type: Boolean, default: false }
 });
 
-const { t, tm, rt } = useI18n();
+const { t, te, tm, rt } = useI18n();
 const titleId = computed(() => `${props.section.id}-title`);
 const step = computed(() => String(props.number).padStart(2, '0'));
 const copy = key => t(`sections.${props.section.id}.${key}`);
-const points = computed(() => tm(`sections.${props.section.id}.points`).map(point => rt(point)));
+const texts = key => tm(`sections.${props.section.id}.${key}`).map(text => rt(text));
+const points = computed(() => texts('points'));
+const guide = computed(() => sectionLinks(props.section.id).map((url, index) => ({ url, text: texts('links')[index] })));
+const hasNote = computed(() => te(`sections.${props.section.id}.note`));
+// Two desktop screenshots stay readable only below each other; a phone capture fits beside one.
+const stacked = computed(() => props.section.media.filter(image => !image.phone).length > 1);
 </script>
 
 <template>
@@ -61,12 +67,29 @@ const points = computed(() => tm(`sections.${props.section.id}.points`).map(poin
               {{ point }}
             </li>
           </ul>
+          <p
+            v-if="hasNote"
+            class="landing-section-note"
+          >
+            {{ copy('note') }}
+          </p>
+          <p class="landing-links">
+            <span class="landing-links-label">{{ t('guideLinks') }}</span>
+            <a
+              v-for="link in guide"
+              :key="link.url"
+              :href="link.url"
+            >{{ link.text }}</a>
+          </p>
         </div>
         <div
           class="col-lg-7 landing-reveal"
           style="--landing-reveal-delay: .12s"
         >
-          <div class="landing-media">
+          <div
+            class="landing-media"
+            :class="{ 'landing-media-stacked': stacked }"
+          >
             <ScreenshotFigure
               v-for="(image, index) in section.media"
               :key="image.name"
