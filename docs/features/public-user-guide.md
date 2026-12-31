@@ -50,8 +50,9 @@ copied into the landing sources, and a change to it reaches the page with the ne
     landing's screenshot viewer (Dashboard, Items, item details, item on a phone, checklist run on a
     phone, QR labels, search and filters, Hierarchy).
   - **diagrams** — *Where things are* (Location → Container → Item) and *What things are* (Category →
-    Custom fields → Item values) under Core concepts, and *One file holds everything* (Inventory and
-    photos → SQLite database → Download backup) under Backup and data safety. Each is a titled figure
+    Custom fields → Item values) under Core concepts, and *What an inventory backup holds* (Inventory
+    and photos → SQLite database → Download backup, which names what stays outside: accounts, API tokens,
+    report presets, and settings files) under Backup and data safety. Each is a titled figure
     with an ordered list of steps, boxes joined by arrows across on wide screens and down on phones.
 - **Language:** the guide is published at `…/guide/` in English and `…/uk/guide/` in Ukrainian, and
   the address decides the language, as on the product page. The same language dropdown opens the
@@ -151,8 +152,9 @@ pick the locale up from `SUPPORTED_LOCALES`.
   and an in-page link to a missing heading each fail the build; raw HTML stays text; repository links
   open on GitHub and in-page links use the canonical ids; the presentation metadata is valid and its
   checks catch each kind of mistake; the demo routes and the unavailable ones; the self-hosted
-  sections offer no demo; the source links exist; every screenshot has its real size; and no sentence
-  of either guide appears in a landing source.
+  sections offer no demo; the source links exist; every screenshot has its real size; no sentence
+  of either guide appears in a landing source; every table row fills its header's columns; and the backup,
+  search, and Location statements of both guides match the application.
 - `test/e2e/guide.spec.js` against the production build under `/pages-base-test/`: the landing's
   Guide and Read the user guide links, View source, and the way back; the title, canonical, Open Graph
   tags, no failed request, Geist, and the dark band; the English sections; the skip link, one `main`

@@ -177,7 +177,7 @@ saved.
 | **Quantity** | How many identical units one item record stands for, 1 unless you change it. Every action on the item applies to the whole group; units in another place, in another condition, or with their own serial number need separate records. |
 | **Category** | A group of items, such as `Cameras`. Category names are unique and case-insensitive. |
 | **Custom field** | An extra field that belongs to one category. Types: Text, Number, Date, Boolean, Color. Items of that category get the field in their form. |
-| **Location** | A free-text note about where the object physically is, such as `Garage` or `Shelf 2`. An item stored inside another item is displayed at the location of its outermost container instead. |
+| **Location** | A free-text note about where the object physically is, such as `Garage` or `Home office`. An item stored inside another item is displayed at the location of its outermost container instead. |
 | **Specific location** | An optional free-text note about the exact spot within the location, such as `Bedroom, wardrobe, top shelf`. An item stored inside another item is displayed at the specific location of its outermost container instead. |
 | **Stored inside** | A real link to another item that contains this one, such as a lens inside `Box A`. |
 | **Transferred To** | A free-text note about who or where an item went when it was lent, given away, sold, or otherwise transferred, such as `Vasyl` or `Sold via OLX`. It is informational only and never changes the location. |
@@ -188,7 +188,7 @@ saved.
 | **Checklist run** | One use of a checklist, with its own copy of the item list and a Pending, Packed/Present, or Missing state per item. Every start is a new run, so earlier results stay in the history. |
 | **Container audit** | A Verification run started with **Audit contents** from an item that holds other items. It checks what the container held when the audit started and is kept as history, not as a reusable checklist. |
 | **Last verified** | When the item was last confirmed **Present** in a completed Verification run or container audit. It is set only by completing such a run, never by editing, moving, or packing, and shows **Never** until then. |
-| **Backup** | A downloadable copy of the whole SQLite database, photos included. |
+| **Backup** | A downloadable copy of the whole inventory database, photos and history included. Accounts, API tokens, report presets, and the AI and cloud backup settings are not part of it; see [Backup and data safety](#7-backup-and-data-safety). |
 | **Restore** | Replacing the whole inventory with the contents of such a backup file. |
 
 **Location and Stored inside are different things and work well together.** `Box A` has
@@ -326,7 +326,7 @@ Required custom fields do not exist yet, so `"required": true` is rejected inste
 5. Press **Create N Fields** to save the fields you approved. **Cancel** or `Escape` discards
    everything.
 
-Only the four supported types can be suggested, and the category name, its existing field names, and
+Only the five supported types can be suggested, and the category name, its existing field names, and
 the built-in item attributes are sent with your description so the model avoids duplicates. The
 usual review still blocks a name that already exists. If the request fails or the answer is
 unusable, the message explains why and your description stays in the modal for a retry.
@@ -1414,7 +1414,8 @@ name and password.
 - **Administrator** can do everything, including settings, backups, restore, reset, updates, users,
   and API tokens.
 - **Viewer / Read-only** opens the Dashboard, Items, the item pages with photos and history, Hierarchy,
-  Checklists with their past runs, and Scan QR, and can print QR labels. A viewer sees no Add, Edit,
+  Checklists with their past runs, and Scan QR, and can print QR labels and create reports, also from
+  the saved presets. A viewer sees no Add, Edit,
   Move, Transfer, Retire, Delete, or checklist buttons, no Templates, Categories & Fields, or Data /
   Backup pages, and only **Interface** and **Sessions** in Settings. The server refuses those actions
   for a viewer even when they are attempted some other way.
@@ -1437,7 +1438,8 @@ token from the yellow box now: it is shown only this once. Press **Done, I saved
 The program sends the token in the header `Authorization: Bearer ial_…`, over HTTPS. A read-only token
 lists, searches, and opens items, photos, categories, and the hierarchy; a read-and-write token can
 also create, edit, move, retire, lend, and delete items and their photos. No token can change
-categories, templates, checklists, settings, backups, users, or tokens. The list shows each token's
+categories, templates, checklists, report presets, settings, users, or tokens, or download, restore, or
+reset the inventory. The list shows each token's
 masked identifier (`ial_…`), access, status, last use, and expiry; **Revoke** stops it at once.
 
 Any token can also ask for a report of an Items search. `POST /api/items/report` takes the same
@@ -1533,6 +1535,9 @@ production backup restored into a test installation still shows `TEST`. It chang
 1. Open **Data / Backup**.
 2. Press **Download backup**. The browser saves a file named `inventory-YYYY-MM-DD.sqlite`.
 
+The file holds the inventory with its photos, not the whole installation: accounts, API tokens, report
+presets, and settings files are separate. See [Backup and data safety](#7-backup-and-data-safety).
+
 ### Back up to Dropbox or Google Drive
 
 **Settings → Cloud Backup** uploads the same snapshot to Dropbox or Google Drive, on demand or on a
@@ -1585,7 +1590,9 @@ To restore a cloud backup, download it from Dropbox or Google Drive and use **Re
 ### Restore a backup
 
 Restoring **replaces the whole inventory**. Everything added or changed after the selected backup
-was created disappears from the active database. It is not a merge or an import.
+was created disappears from the active database. It is not a merge or an import. The accounts,
+sessions, API tokens, saved report presets, and AI and cloud backup settings of this installation stay
+as they are.
 
 1. Open **Data / Backup** and find **Restore from backup**.
 2. Press **Choose File** and select a backup downloaded from this application
@@ -1612,8 +1619,9 @@ cannot overlap the final swap.
 ### Reset the inventory database
 
 Resetting **permanently removes the whole inventory** — every item, photo, category, custom field,
-saved value, item template, checklist, and checklist run — and leaves an empty database, as on a fresh installation. Application settings,
-such as the AI settings and the API key, and all existing backups are kept.
+saved value, item template, checklist, and checklist run — and leaves an empty database, as on a fresh installation. Accounts,
+sessions, API tokens, saved report presets, the AI and cloud backup settings, and all existing backups
+are kept.
 
 1. Download a backup first if you might want the data again.
 2. Open **Data / Backup** and scroll to the red **Danger Zone** at the bottom of the page.
@@ -1748,11 +1756,30 @@ Garage
 ## 7. Backup and data safety
 
 **Data / Backup → Download backup** writes a consistent snapshot of the database using SQLite's
-backup API, so it is safe to download while the application is running. The file contains everything:
-items, categories, custom fields, values, nesting, templates, checklists with their run history, the
-original photo bytes, and the
-database name and identity shown under **Settings → Database**. There are no separate image files to
-back up.
+backup API, so it is safe to download while the application is running. The file contains the whole
+inventory: items, categories, custom fields, values, nesting, templates, checklists with their run
+history, item history and loans, the original photo bytes, and the database name and identity shown
+under **Settings → Database**. There are no separate image files to back up.
+
+An inventory backup is not a copy of the whole installation. The other files under `DATA_DIR` are never
+part of it, whether you download it or upload it to the cloud:
+
+| Data | File | In an inventory backup? |
+| --- | --- | --- |
+| Inventory records, field values, original photos, and history | `inventory.sqlite` | Yes |
+| Accounts, sessions, API token hashes, and the security audit trail | `auth.sqlite` | No |
+| Shared report presets | `report-presets.json` | No |
+| AI settings and the provider's API key | `ai-settings.json` | No |
+| Cloud backup schedule and history | `cloud-backup.json` | No |
+| Cloud backup app credentials and provider access | `cloud-backup-credentials.json` | No |
+
+**Restoring an inventory** replaces only the first row, and so does a reset: the installation keeps its
+accounts, API tokens, report presets, and settings. **Moving a whole installation** takes the other files
+too: stop the application, copy all of `DATA_DIR` to the new machine, and keep it readable only by the
+user that runs the application, because these files hold password hashes and provider keys. Set
+environment variables again there. Without `auth.sqlite` the new installation starts by creating its first
+administrator. The README describes moving and recovering the accounts under
+[Accounts, sign-in, and HTTPS](../README.md#accounts-sign-in-and-https).
 
 Where the live database sits depends on the installation:
 
@@ -1784,8 +1811,8 @@ writing to it — download a backup instead.
 database to `pre-reset-backups/` next to the live database before it replaces the database with a
 fresh, empty one — for example `/var/lib/inventory-atlas-lite/pre-reset-backups` on Proxmox or
 `/data/pre-reset-backups` in Docker. These copies are never removed automatically; delete the ones
-you no longer need. `ai-settings.json`, the pre-restore copies, and the updater's backups are not
-touched by a reset.
+you no longer need. A reset does not touch the other files in the table above, the pre-restore copies,
+or the updater's backups.
 
 **Settings → Cloud Backup** uploads the same snapshot to Dropbox or Google Drive, by hand or on a
 daily or weekly schedule, and can keep only the newest N cloud copies. The provider access and the
@@ -1810,8 +1837,10 @@ backup, and keep the copies on a different machine than the server.
 - Not intended for direct exposure to the Internet. Use a trusted LAN or a VPN; do not forward a
   router port and do not put it behind a public reverse proxy.
 - Photos: JPEG, PNG, WebP, GIF, up to 10 files of 15 MB each per upload.
-- Search covers the item name, description, serial number, and Transferred To. **Hierarchy** searches
-  item names and location or category names only, depending on **Group by**.
+- **Search** on **Items** covers the item name, description, serial number, **Transferred To**, the displayed
+  **Specific location**, and **text** custom fields. It does not cover the broad **Location** or number, date,
+  yes/no, and color fields; category, condition, color, and Active / Retired are separate filters.
+  **Search hierarchy** finds only item names and location or category names, depending on **Group by**.
 - **Hierarchy** is read-only: items cannot be moved or dragged in the tree or the graph. **Move to…**
   on **Items** only places items inside a container; it cannot move them to the top level and has no
   undo. The graph
@@ -1830,8 +1859,9 @@ backup, and keep the copies on a different machine than the server.
   categories cannot be merged. Fields are renamed one at a time on **Categories & Fields**; the batch
   editor only creates new fields and never renames or retypes existing ones.
 - Restore replaces the whole inventory from a full SQLite backup. There is no merge, no selective
-  restore of single items or categories, and no CSV import or any export of items; the inventory
-  schema for AI assistants holds only categories, fields, and import rules.
+  restore of single items or categories, and no CSV import or export. A report is text to read and cannot
+  be imported, **Edit as JSON** covers one item at a time, and the inventory schema for AI assistants
+  holds only categories, fields, and import rules.
 - **Batch Add from JSON** only creates new items, at most 100 per batch, in one existing category.
   It never creates categories or fields or updates existing items. Photos named in the JSON by a web
   address are downloaded only after you press **Load images**, only from public addresses on the
@@ -1839,8 +1869,9 @@ backup, and keep the copies on a different machine than the server.
   decodes them.
 - Restoring a backup or resetting the inventory replaces or removes all current data. Only
   administrators can do it, after confirming their password; the typed confirmation and the
-  single-use token guard against accidents. Accounts, sessions, and API tokens are never part of a
-  backup, and a restore or reset never changes them.
+  single-use token guard against accidents. Accounts, sessions, API tokens, report
+  presets, and the AI and cloud backup settings are never part of a backup, and a restore or reset never
+  changes them.
 - An inventory reset removes everything at once. There is no selective reset of single tables,
   categories, or items, and it never deletes settings or backups.
 - AI Add Fields sends your description, the category name, its field names, and the built-in
@@ -1873,8 +1904,9 @@ backup, and keep the copies on a different machine than the server.
   Small local models may return unusable answers, which are reported and never saved.
 - The interface, including error messages, is available in English and Ukrainian only. The release
   notes in **Version History** are shown in English in both languages.
-- Autocomplete is offered for text custom fields and **Transferred To** only, not for the name,
-  condition notes, location, or description.
+- Item forms suggest earlier values for text custom fields, **Location**, and **Transferred To** only, not for
+  the name, condition notes, **Specific location**, or description. **Location** is also suggested in **Batch Add
+  from JSON** and **Restore to inventory**.
 - **Condition** uses one fixed scale for every category; there are no custom scales or half grades,
   and the grade cannot be changed in bulk. Bulk Replace Value changes Condition Notes only.
 - The live camera in **Scan QR** needs the application to be opened over HTTPS or on `localhost`.
@@ -1903,8 +1935,8 @@ backup, and keep the copies on a different machine than the server.
 | A category cannot be deleted | Items still use it. The message says how many; move them to another category or delete them. |
 | An item cannot be deleted | It still contains other items. Open it, move or delete everything under **Contents**, then delete it. |
 | A photo is rejected | Only JPEG, PNG, WebP, and GIF are accepted, at most 10 files of 15 MB each per upload. |
-| Search finds nothing | The search matches the name, description, serial number, and Transferred To. Clear the category filter and check that you are on page 1. |
-| No suggestions in a text field | Suggestions come from values already saved for that same field. A newly created field starts empty. |
+| Search finds nothing | The search on **Items** matches the name, description, serial number, Transferred To, the displayed Specific location, and text custom fields. For a broad Location such as `Garage`, use **Search hierarchy** instead. Clear the other filters, and choose **All** under **Inventory** to include retired items. |
+| No suggestions in a text field | Suggestions come from values already saved for that same field. A newly created field starts empty. **Location** suggests the locations of active items that are not inside another item; **Specific location** has no suggestions. |
 | AI Add Item is missing | AI features are off. Open **Settings → AI**, choose a provider, enter its API key if it needs one, choose a model, tick **Enable AI features**, then save. The AI actions appear immediately. |
 | From URL finds little or nothing | The page may build its content with JavaScript or block automated visitors. Use what was found and fill in the rest yourself, or try the manufacturer's own product page. |
 | Enable AI features cannot be ticked | OpenAI and OpenRouter need an API key and none is saved for this provider and base URL. Enter a key in the same form; the switch becomes available at once. |

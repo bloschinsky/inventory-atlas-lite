@@ -139,13 +139,17 @@ few-second maintenance window.
 
 ## Notes and limitations
 
-- Restore always replaces everything. There is no merge, no selective restore, and no CSV or JSON
-  import or export.
+- Restore always replaces the whole inventory, never the rest of the installation. There is no merge, no
+  selective restore, and no CSV import or export.
 - Backups from a newer schema version are refused by design.
 - The AI API key lives in `ai-settings.json` under `DATA_DIR` and is not part of a SQLite backup, so
   restoring a backup neither changes nor recovers it.
 - Report presets live in `report-presets.json` under `DATA_DIR`, also outside the backup. A restore
   keeps them, and fields the restored inventory does not have are shown as missing (see
   [item-reports.md](item-reports.md#saved-presets)).
+- The cloud backup schedule and history (`cloud-backup.json`) and its credentials
+  (`cloud-backup-credentials.json`) are outside the backup too. Moving a whole installation means copying
+  all of `DATA_DIR` while the server is stopped (see
+  [README](../../README.md#accounts-sign-in-and-https), *Security store recovery*).
 - The maintenance window blocks writes only; reads that arrive during the swap may fail and are
   retried by the page.

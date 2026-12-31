@@ -203,6 +203,25 @@ test('concept diagrams are text, worded in the page language', async ({ page }) 
   await expect(page.getByRole('figure', { name: uk.guide.diagrams.backup.title }).getByRole('listitem')).toHaveCount(3);
 });
 
+for (const { language, url, backup, yes, no, symptom, remedy } of [
+  { language: 'English', url: guideURL, backup: en.guide.diagrams.backup, yes: 'Yes', no: 'No', symptom: 'Enable AI features cannot be ticked', remedy: /need an API key/ },
+  { language: 'Ukrainian', url: ukGuideURL, backup: uk.guide.diagrams.backup, yes: 'Так', no: 'Ні', symptom: 'Не вдається позначити «Увімкнути функції AI»', remedy: /потребують API-ключа/ }
+]) {
+  test(`the ${language} guide shows what a backup leaves out and the remedy of every symptom`, async ({ page }) => {
+    await page.goto(`${url}#backup-and-data-safety`);
+    const section = id => page.locator(`#${id}`).locator('xpath=ancestor::section[1]');
+    await expect(section('backup-and-data-safety').getByRole('figure', { name: backup.title }).getByRole('listitem').last()).toContainText(backup.steps[2].text);
+    const row = file => section('backup-and-data-safety').getByRole('row').filter({ has: page.getByRole('cell', { name: file, exact: true }) });
+    await expect(row('inventory.sqlite').getByRole('cell').last()).toHaveText(yes);
+    for (const file of ['auth.sqlite', 'report-presets.json', 'ai-settings.json', 'cloud-backup.json', 'cloud-backup-credentials.json']) {
+      await expect(row(file).getByRole('cell').last()).toHaveText(no);
+    }
+    const troubleshooting = section('quick-troubleshooting').getByRole('row').filter({ has: page.getByRole('cell', { name: symptom, exact: true }) });
+    await expect(troubleshooting.getByRole('cell')).toHaveCount(2);
+    await expect(troubleshooting.getByRole('cell').last()).toHaveText(remedy);
+  });
+}
+
 test('tables and code blocks scroll inside their own box on a phone, never the page', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.emulateMedia({ reducedMotion: 'reduce' });

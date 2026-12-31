@@ -35,7 +35,7 @@ export const screenshotUrl = (locale, name) => screenshotUrls[`./assets/screensh
 export const hero = [{ name: 'items' }, { name: 'item-phone', phone: true }];
 
 // The facts rail under the hero: the technical identity of the product in a term and one short line.
-export const facts = ['selfHosted', 'sqlite', 'docker', 'proxmox', 'noAccounts', 'localFirst'];
+export const facts = ['selfHosted', 'sqlite', 'docker', 'proxmox', 'accessControl', 'localFirst'];
 
 // The showcase story: each section is numbered in order (01 / Organize) and named by one verb.
 export const sections = [
