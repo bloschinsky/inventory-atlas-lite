@@ -292,9 +292,12 @@ test('every language has the same guide sections under the same stable ids', () 
   }
 });
 
+// The guide text for tests that edit it by line: a Windows checkout may hold the Markdown with CRLF.
+const editableGuide = locale => readGuideSource(locale).replaceAll('\r\n', '\n');
+
 test('a translation that drifts from the canonical guide structure fails the guide build', () => {
-  const english = readGuideSource('en');
-  const ukrainian = readGuideSource('uk');
+  const english = editableGuide('en');
+  const ukrainian = editableGuide('uk');
   const build = edit => () => buildGuide('uk', locale => (locale === 'uk' ? edit(ukrainian) : english));
 
   assert.throws(build(text => text.replace(/\n### Дублювати предмет\n[\s\S]*?(?=\n### )/, '\n')), /docs\/HOW-TO\.uk\.md has \d+ sections, docs\/HOW-TO\.md has \d+/);
@@ -309,7 +312,7 @@ test('a translation that drifts from the canonical guide structure fails the gui
 });
 
 test('the guide renders Markdown safely and sends repository links to GitHub', () => {
-  const english = readGuideSource('en');
+  const english = editableGuide('en');
   const guide = buildGuide('en', () => english.replace('## 2. Before you start\n', '## 2. Before you start\n\n<script>alert(1)</script> <img src=x onerror=alert(1)>\n'));
   const html = guide.sections[1].html;
   assert.ok(!html.includes('<script>') && !html.includes('<img'), 'raw HTML stays text');
