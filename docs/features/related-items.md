@@ -138,8 +138,10 @@ Every route accepts the item by numeric id or UUID, like the other item routes. 
   `POST /api/items/:id/relation-set/lookup` (`{ uuids }`, at most 400) the summaries its review shows.
 - **Batch Add from JSON** does not represent relations: a document that names them is refused as an
   unsupported property (`IMPORT_ITEM_UNSUPPORTED_PROPERTY`). It creates items, so it has no existing
-  relation to keep, and it has no reviewed way to name other items; this import path is not supported.
-  Duplicate and templates never copy relations.
+  relation to keep, and it has no reviewed way to name other items; this import path is not supported
+  yet. Relating new batch items to existing items by UUID, with a review, is planned in
+  [#166](https://github.com/bloschinsky/inventory-atlas-lite/issues/166). Duplicate and templates
+  never copy relations.
 - The Hierarchy, its Tree and Graph, and the browsing API stay grouped by physical location and
   category only. The paged relations endpoint is the bounded read contract for a future relationship
   graph.
