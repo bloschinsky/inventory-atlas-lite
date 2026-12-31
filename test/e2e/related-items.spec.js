@@ -280,3 +280,118 @@ test('Edit as JSON reviews relation changes by UUID, saves them with the item, a
   await expect(page.getByText('The item changed elsewhere after you opened it')).toBeVisible();
   expect(await relatedNames(camera)).toEqual([spare.name, tripod.name]);
 });
+
+// The first item API request that matches is held until the test releases it, to reproduce a slow
+// answer at a chosen moment; every other request goes on as usual.
+async function hold(page, matches) {
+  let release;
+  let seen;
+  const released = new Promise(resolve => { release = resolve; });
+  const started = new Promise(resolve => { seen = resolve; });
+  let held = false;
+  await page.route('**/api/items/**', async route => {
+    const request = route.request();
+    if (held || !matches(new URL(request.url()), request.method())) return route.fallback();
+    held = true;
+    seen();
+    await released;
+    await route.continue();
+  });
+  return { release, started };
+}
+
+const focusInPicker = page => page.evaluate(() => Boolean(document.activeElement?.closest('[aria-labelledby="relation-picker-title"]')));
+
+test('over the Items list the picker owns Tab and Escape, and closing it gives the focus back to Add relation', async ({ page, request }) => {
+  const { cameras, lighting, create } = await setup(request, 'Layer');
+  const camera = await create('Camera body');
+  await create('Flash', { category_id: lighting.id });
+  const overlay = page.locator('.app-item-overlay');
+
+  await page.goto(`/items?categoryId=${cameras.id}`);
+  await page.mouse.move(600, 400);
+  await page.locator('tbody tr').filter({ hasText: camera.name }).getByRole('link', { name: camera.name, exact: true }).first().click();
+  await expect(overlay.getByRole('heading', { level: 1, name: camera.name })).toBeVisible();
+  const add = card(overlay).getByRole('button', { name: 'Add relation' });
+  await add.click();
+  const picker = page.getByRole('dialog', { name: `Add related items to “${camera.name}”` });
+  await expect(picker.getByLabel('Search items')).toBeFocused();
+  // The item underneath is inert while the picker is open, and Tab never leaves the picker.
+  await expect(overlay).toHaveAttribute('inert', '');
+  for (let index = 0; index < 12; index += 1) {
+    await page.keyboard.press('Tab');
+    expect(await focusInPicker(page), `Tab ${index + 1} left the picker`).toBe(true);
+  }
+  for (let index = 0; index < 12; index += 1) {
+    await page.keyboard.press('Shift+Tab');
+    expect(await focusInPicker(page), `Shift+Tab ${index + 1} left the picker`).toBe(true);
+  }
+  // Escape closes the picker only; the item dialog stays, and the focus returns to Add relation.
+  await picker.getByLabel('Search items').focus();
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveCount(0);
+  await expect(overlay.getByRole('heading', { level: 1, name: camera.name })).toBeVisible();
+  await expect(add).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(overlay).toHaveCount(0);
+});
+
+test('Load more and Remove never overlap, so a slow page cannot hide a relation or restore an old count', async ({ page, request }) => {
+  const { create } = await setup(request, 'Serial');
+  const hub = await create('Hub');
+  const others = [];
+  for (let index = 0; index < 21; index += 1) others.push(await create(`Part ${String(index).padStart(2, '0')}`));
+  await relate(request, hub, others);
+  const pagePath = `/api/items/${hub.id}/relations`;
+  const nextPage = await hold(page, (url, method) => method === 'GET' && url.pathname === pagePath && url.searchParams.get('offset') === '20');
+
+  await openItem(page, hub);
+  await expect(card(page).getByRole('listitem')).toHaveCount(20);
+  await card(page).getByRole('button', { name: 'Load more' }).click();
+  await nextPage.started;
+  // While the next page is on its way, no row can be removed.
+  const removes = card(page).getByRole('button', { name: /^Remove the relation to / });
+  await expect(removes.first()).toBeDisabled();
+  await expect(removes.last()).toBeDisabled();
+  nextPage.release();
+  await expect(card(page).getByRole('listitem')).toHaveCount(21);
+
+  const firstName = await card(page).getByRole('listitem').first().getByRole('link').textContent();
+  const deletion = await hold(page, (url, method) => method === 'DELETE' && url.pathname.startsWith(`${pagePath}/`));
+  await card(page).getByRole('button', { name: `Remove the relation to ${firstName.trim()}` }).click();
+  await deletion.started;
+  // While a removal is on its way, no other row can be removed.
+  await expect(removes.last()).toBeDisabled();
+  deletion.release();
+  await expect(card(page).getByRole('status')).toContainText(`The relation to “${firstName.trim()}” was removed.`);
+  await expect(card(page).getByRole('listitem')).toHaveCount(20);
+  await expect(card(page).getByRole('heading')).toContainText('20');
+  await expect(card(page).getByRole('button', { name: 'Load more' })).toHaveCount(0);
+  expect((await (await request.get(pagePath)).json()).total).toBe(20);
+});
+
+test('a removal that answers after the page moved to another item leaves that item\'s card alone', async ({ page, request }) => {
+  const { create } = await setup(request, 'Moved');
+  const camera = await create('Camera');
+  const flash = await create('Flash');
+  const lens = await create('Lens');
+  await relate(request, camera, [flash]);
+  await relate(request, flash, [lens]);
+  const deletion = await hold(page, (url, method) => method === 'DELETE' && url.pathname === `/api/items/${camera.id}/relations/${flash.id}`);
+
+  await openItem(page, camera);
+  await card(page).getByRole('button', { name: `Remove the relation to ${flash.name}` }).click();
+  await deletion.started;
+  // The related link still works while the removal waits; Item details reuses its page for the next item.
+  await card(page).getByRole('link', { name: flash.name }).click();
+  await expect(page.getByRole('heading', { level: 1, name: flash.name })).toBeVisible();
+  await expect(card(page).getByRole('listitem')).toHaveCount(2);
+  const answered = page.waitForResponse(response => response.request().method() === 'DELETE');
+  deletion.release();
+  await answered;
+  // The late answer belongs to the camera: no notice, count, or row of the flash changes, and Remove stays usable.
+  await expect(card(page).getByRole('status')).toHaveCount(0);
+  await expect(card(page).getByRole('heading')).toContainText('2');
+  await expect(card(page).getByRole('listitem')).toHaveCount(2);
+  await expect(card(page).getByRole('button', { name: `Remove the relation to ${lens.name}` })).toBeEnabled();
+});

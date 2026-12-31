@@ -6,6 +6,7 @@ import { api } from '../api.js';
 import { can } from '../auth.js';
 import { PERMISSIONS } from '../../../shared/permissions.js';
 import { placementText } from '../itemColumns.js';
+import ItemDialogLayer from './ItemDialogLayer.vue';
 import ItemLifecycleBadge from './ItemLifecycleBadge.vue';
 import ItemQuantityBadge from './ItemQuantityBadge.vue';
 import ItemThumbnail from './ItemThumbnail.vue';
@@ -16,6 +17,11 @@ import RelatedItemPickerDialog from './RelatedItemPickerDialog.vue';
   its physical Contents. It reads them page by page (Load more), never the neighbours' own relations.
   Writers add relations through the picker and remove one association at a time; removing never
   changes either item. Every visit reads the relations again, so both sides always agree.
+
+  Reads and removals never overlap: Load more is the next page at the offset of the rows shown, which
+  is only right while no removal changes the list under it, so Remove waits for a page and Load more
+  for a removal. Every answer belongs to the item and generation it was asked for; one for an item
+  the page no longer shows, or for an older reload, is dropped and never touches the card.
 */
 const props = defineProps({
   item: { type: Object, required: true }
@@ -33,12 +39,13 @@ const notice = ref('');
 const removing = ref(null);
 const pickerOpen = ref(false);
 const heading = ref(null);
-// A page answer for an item the page no longer shows, or for an older reload, is dropped.
+const addButton = ref(null);
 let generation = 0;
 
 const placement = row => placementText(row.effective_location, row.effective_location_detail);
 
 async function loadPage(reset = false) {
+  if (!reset && (loading.value || removing.value !== null)) return;
   if (reset) {
     generation += 1;
     rows.value = []; loaded.value = false; hasMore.value = false;
@@ -61,26 +68,43 @@ async function loadPage(reset = false) {
 }
 
 async function remove(row) {
+  if (loading.value || removing.value !== null) return;
+  const current = generation;
   removing.value = row.id; error.value = ''; notice.value = '';
   try {
     const result = await api(`/api/items/${props.item.id}/relations/${row.id}`, { method: 'DELETE' });
+    if (current !== generation) return;
+    // The server's list lost this row too, so the rows shown stay the offset of the next page.
     rows.value = rows.value.filter(entry => entry.id !== row.id);
     total.value = result.total;
+    hasMore.value = rows.value.length < result.total;
     notice.value = t('relations.removed', { name: row.name });
     // The removed row took the focus with it; the card heading keeps the keyboard in place.
     await nextTick();
     heading.value?.focus();
-  } catch (e) { error.value = e.message; } finally { removing.value = null; }
+  } catch (e) {
+    if (current === generation) error.value = e.message;
+  } finally {
+    if (current === generation) removing.value = null;
+  }
+}
+
+// Closing the picker gives the focus back to Add relation, also on a standalone page.
+async function closePicker() {
+  pickerOpen.value = false;
+  await nextTick();
+  if (document.activeElement === document.body) addButton.value?.focus({ preventScroll: true });
 }
 
 async function added(result) {
-  pickerOpen.value = false;
   notice.value = t('relations.added', { n: result.added_count }, result.added_count);
+  await closePicker();
   await loadPage(true);
 }
 
 watch(() => props.item.id, () => {
-  pickerOpen.value = false; notice.value = '';
+  pickerOpen.value = false; notice.value = ''; error.value = '';
+  removing.value = null;
   total.value = props.item.related_count ?? 0;
   loadPage(true);
 });
@@ -107,6 +131,7 @@ onMounted(() => loadPage(true));
         class="card-actions"
       >
         <button
+          ref="addButton"
           type="button"
           class="btn btn-sm"
           @click="notice = ''; pickerOpen = true"
@@ -205,7 +230,7 @@ onMounted(() => loadPage(true));
           class="btn btn-sm btn-ghost-danger flex-shrink-0"
           :aria-label="$t('relations.removeLabel', { name: row.name })"
           :title="$t('relations.removeLabel', { name: row.name })"
-          :disabled="removing !== null"
+          :disabled="removing !== null || loading"
           @click="remove(row)"
         >
           <IconUnlink
@@ -223,17 +248,20 @@ onMounted(() => loadPage(true));
       <button
         type="button"
         class="btn btn-sm"
-        :disabled="loading"
+        :disabled="loading || removing !== null"
         @click="loadPage()"
       >
         {{ loading ? $t('relations.loading') : $t('relations.loadMore') }}
       </button>
     </div>
-    <RelatedItemPickerDialog
-      v-if="pickerOpen"
-      :item="item"
-      @close="pickerOpen = false"
-      @added="added"
-    />
+    <!-- In the contextual item view the layer moves the picker out of it, keeps Tab and Escape in the
+         picker, makes the item underneath inert, and gives the focus back to Add relation. -->
+    <ItemDialogLayer v-if="pickerOpen">
+      <RelatedItemPickerDialog
+        :item="item"
+        @close="closePicker"
+        @added="added"
+      />
+    </ItemDialogLayer>
   </section>
 </template>

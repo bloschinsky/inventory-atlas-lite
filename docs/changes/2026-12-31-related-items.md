@@ -60,6 +60,12 @@ fits, a lens and every body it suits. See [Related Items](../features/related-it
 - **Batch Add from JSON** still refuses a relation property: it creates items and has no reviewed
   way to name others, so this import path is documented as unsupported. Duplicate and templates
   never copy relations.
+- **Review fixes.** The picker now uses `ItemDialogLayer`, so over the Items list it owns Tab, focus,
+  and Escape, the item dialog underneath is inert, and the focus returns to **Add relation**. The
+  card no longer lets **Load more** and **Remove** overlap, and it drops a removal answer for an item
+  or reload it no longer shows, so a slow answer cannot hide a relation, restore an old count, or
+  show a message on another item. Three Playwright regressions hold the answers to reproduce each
+  case; all three failed on the previous card and pass now.
 - **Unchanged.** The Hierarchy, its Tree and Graph, the browsing API, the Items list, and nesting rules.
 - **Rebase.** The branch was rebased onto `master` at 0.87.0. The schema version became 17, the
   release 0.88.0, and every test that asserts the current schema version now expects 17, including the
@@ -90,4 +96,8 @@ After the rebase onto 0.87.0 and the integrations above, on Windows:
 - After the Edit as JSON relations were added, the build was repeated and `related-items.spec.js`,
   `edit-json.spec.js`, `landing.spec.js`, `item-overlay.spec.js`, `condition-grading.spec.js`, and
   `location-detail.spec.js` were run again: 83 passed, including the 7 Related Items workflows.
+- After the review fixes, the build was repeated, `npm run lint` passed, and
+  `related-items.spec.js`, `item-overlay.spec.js`, and `edit-json.spec.js` passed 48 of 48, including
+  the 10 Related Items workflows; `test/item-relations.test.js`, `test/docs.test.js`, and
+  `test/i18n.test.js` passed 26 of 26.
 - `npm run mcp:test` — 87 passed.

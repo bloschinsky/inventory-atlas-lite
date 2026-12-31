@@ -98,6 +98,13 @@ Every route accepts the item by numeric id or UUID, like the other item routes. 
   visit reads the relations again, so both sides agree after any write. Over the Items list (the
   contextual item dialog) a related item's link opens that item in the same dialog, Back returns to
   the previous one, and Close goes straight back to the list.
+- Reads and removals of the card never overlap. **Load more** asks for the next page at the offset of
+  the rows shown, which is right only while nothing is removed under it, so **Remove** is disabled
+  while a page loads and **Load more** while a removal is pending; after a removal the card keeps its
+  rows, takes the server's new total, and offers **Load more** only while rows are still missing.
+  Every answer is tied to the item and reload it was asked for: one that arrives after the page moved
+  to another item (Item details reuses its page) or reloaded is dropped and changes no row, count, or
+  message.
 - Writers (`items:write`) get **Add relation** and, per row, **Remove** (an unlink icon with an
   accessible name *Remove the relation to …*; the word is hidden on phones). Removing announces
   *The relation to … was removed. Both items are unchanged.* and returns the focus to the card heading.
@@ -108,7 +115,10 @@ Every route accepts the item by numeric id or UUID, like the other item routes. 
   lifecycle badge, ×N, category, placement, serial number, and the start of its UUID, so same-name items
   stay apart. **Review** lists the chosen items (each removable, **Back** to the search), and **Add**
   sends them in one request; a refusal keeps the dialog and the selection. The dialog is full-screen
-  on phones, works with the keyboard, and closes with Escape.
+  on phones, works with the keyboard, and closes with Escape. Like the other dialogs of Item details
+  it is wrapped in `ItemDialogLayer`: over the Items list it moves out of the item dialog, which
+  becomes inert, keeps Tab and Shift+Tab inside, takes Escape for itself only, and gives the focus back
+  to **Add relation** when it closes (also on a standalone page).
 - Every text is in `relations.*` and the new error codes in both locales.
 
 ## Integrations
@@ -165,5 +175,8 @@ Every route accepts the item by numeric id or UUID, like the other item routes. 
 - `test/e2e/related-items.spec.js`: the desktop picker workflow across categories with same-name
   candidates, the review, both sides, exclusion of linked items, and unlinking without changing the
   item; retired related items and Load more; the full-screen phone picker by keyboard; a viewer; the
-  item dialog over the Items list with the quantity mark; the Related items report field; and Edit
-  as JSON with relation changes reviewed, saved with the item, an unknown UUID, and a changed set.
+  item dialog over the Items list with the quantity mark; the picker over the Items list (Tab and
+  Shift+Tab kept inside, Escape closing only the picker, the focus back on Add relation); held answers
+  that show Load more and Remove never overlap and that a late removal leaves the next item's card
+  alone; the Related items report field; and Edit as JSON with relation changes reviewed, saved with
+  the item, an unknown UUID, and a changed set.
