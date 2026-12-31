@@ -98,9 +98,11 @@ Every route accepts the item by numeric id or UUID, like the other item routes. 
   visit reads the relations again, so both sides agree after any write. Over the Items list (the
   contextual item dialog) a related item's link opens that item in the same dialog, Back returns to
   the previous one, and Close goes straight back to the list.
-- Reads and removals of the card never overlap. **Load more** asks for the next page at the offset of
-  the rows shown, which is right only while nothing is removed under it, so **Remove** is disabled
-  while a page loads and **Load more** while a removal is pending; after a removal the card keeps its
+- Reads, removals, and adding on the card never overlap. **Load more** asks for the next page at the
+  offset of the rows shown, which is right only while nothing is removed under it, so **Remove** is
+  disabled while a page loads and **Load more** while a removal is pending. **Add relation**, whose
+  success reloads the card, is disabled while either is on its way, and nothing else of the card can
+  start while the picker is open; after a removal the card keeps its
   rows, takes the server's new total, and offers **Load more** only while rows are still missing.
   Every answer is tied to the item and reload it was asked for: one that arrives after the page moved
   to another item (Item details reuses its page) or reloaded is dropped and changes no row, count, or
@@ -177,6 +179,6 @@ Every route accepts the item by numeric id or UUID, like the other item routes. 
   item; retired related items and Load more; the full-screen phone picker by keyboard; a viewer; the
   item dialog over the Items list with the quantity mark; the picker over the Items list (Tab and
   Shift+Tab kept inside, Escape closing only the picker, the focus back on Add relation); held answers
-  that show Load more and Remove never overlap and that a late removal leaves the next item's card
-  alone; the Related items report field; and Edit as JSON with relation changes reviewed, saved with
+  that show Load more, Remove, and Add relation never overlap, that adding after a removal leaves the
+  card consistent and usable, and that a late removal leaves the next item's card alone; the Related items report field; and Edit as JSON with relation changes reviewed, saved with
   the item, an unknown UUID, and a changed set.

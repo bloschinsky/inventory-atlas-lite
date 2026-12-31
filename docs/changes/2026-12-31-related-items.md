@@ -65,7 +65,9 @@ fits, a lens and every body it suits. See [Related Items](../features/related-it
   card no longer lets **Load more** and **Remove** overlap, and it drops a removal answer for an item
   or reload it no longer shows, so a slow answer cannot hide a relation, restore an old count, or
   show a message on another item. Three Playwright regressions hold the answers to reproduce each
-  case; all three failed on the previous card and pass now.
+  case; all three failed on the previous card and pass now. The re-review found that **Add relation**
+  stayed open during a removal, and its reload could leave Remove and Load more disabled; Add now
+  waits for pending reads and removals too, with a fourth regression that failed before the fix.
 - **Unchanged.** The Hierarchy, its Tree and Graph, the browsing API, the Items list, and nesting rules.
 - **Rebase.** The branch was rebased onto `master` at 0.87.0. The schema version became 17, the
   release 0.88.0, and every test that asserts the current schema version now expects 17, including the
@@ -100,4 +102,6 @@ After the rebase onto 0.87.0 and the integrations above, on Windows:
   `related-items.spec.js`, `item-overlay.spec.js`, and `edit-json.spec.js` passed 48 of 48, including
   the 10 Related Items workflows; `test/item-relations.test.js`, `test/docs.test.js`, and
   `test/i18n.test.js` passed 26 of 26.
+- After the re-review fix, the build was repeated, `npm run lint` passed, and the same three specs
+  passed 49 of 49, including the 11 Related Items workflows.
 - `npm run mcp:test` — 87 passed.

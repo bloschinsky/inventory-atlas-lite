@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { IconLinkPlus, IconUnlink } from '@tabler/icons-vue';
 import { api } from '../api.js';
@@ -18,9 +18,10 @@ import RelatedItemPickerDialog from './RelatedItemPickerDialog.vue';
   Writers add relations through the picker and remove one association at a time; removing never
   changes either item. Every visit reads the relations again, so both sides always agree.
 
-  Reads and removals never overlap: Load more is the next page at the offset of the rows shown, which
-  is only right while no removal changes the list under it, so Remove waits for a page and Load more
-  for a removal. Every answer belongs to the item and generation it was asked for; one for an item
+  Reads, removals, and adding never overlap: Load more is the next page at the offset of the rows
+  shown, which is only right while no removal changes the list under it, so Remove waits for a page
+  and Load more for a removal, and Add relation (whose success reloads the card) waits for both; while
+  the picker is open, nothing else of the card can start. Every answer belongs to the item and generation it was asked for; one for an item
   the page no longer shows, or for an older reload, is dropped and never touches the card.
 */
 const props = defineProps({
@@ -42,10 +43,13 @@ const heading = ref(null);
 const addButton = ref(null);
 let generation = 0;
 
+// A page read or a removal is on its way.
+const busy = computed(() => loading.value || removing.value !== null);
+
 const placement = row => placementText(row.effective_location, row.effective_location_detail);
 
 async function loadPage(reset = false) {
-  if (!reset && (loading.value || removing.value !== null)) return;
+  if (!reset && busy.value) return;
   if (reset) {
     generation += 1;
     rows.value = []; loaded.value = false; hasMore.value = false;
@@ -68,7 +72,7 @@ async function loadPage(reset = false) {
 }
 
 async function remove(row) {
-  if (loading.value || removing.value !== null) return;
+  if (busy.value || pickerOpen.value) return;
   const current = generation;
   removing.value = row.id; error.value = ''; notice.value = '';
   try {
@@ -87,6 +91,12 @@ async function remove(row) {
   } finally {
     if (current === generation) removing.value = null;
   }
+}
+
+function openPicker() {
+  if (busy.value) return;
+  notice.value = '';
+  pickerOpen.value = true;
 }
 
 // Closing the picker gives the focus back to Add relation, also on a standalone page.
@@ -134,7 +144,8 @@ onMounted(() => loadPage(true));
           ref="addButton"
           type="button"
           class="btn btn-sm"
-          @click="notice = ''; pickerOpen = true"
+          :disabled="busy"
+          @click="openPicker"
         >
           <IconLinkPlus
             :size="16"
@@ -230,7 +241,7 @@ onMounted(() => loadPage(true));
           class="btn btn-sm btn-ghost-danger flex-shrink-0"
           :aria-label="$t('relations.removeLabel', { name: row.name })"
           :title="$t('relations.removeLabel', { name: row.name })"
-          :disabled="removing !== null || loading"
+          :disabled="busy"
           @click="remove(row)"
         >
           <IconUnlink
@@ -248,7 +259,7 @@ onMounted(() => loadPage(true));
       <button
         type="button"
         class="btn btn-sm"
-        :disabled="loading || removing !== null"
+        :disabled="busy"
         @click="loadPage()"
       >
         {{ loading ? $t('relations.loading') : $t('relations.loadMore') }}

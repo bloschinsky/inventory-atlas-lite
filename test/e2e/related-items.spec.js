@@ -395,3 +395,42 @@ test('a removal that answers after the page moved to another item leaves that it
   await expect(card(page).getByRole('listitem')).toHaveCount(2);
   await expect(card(page).getByRole('button', { name: `Remove the relation to ${lens.name}` })).toBeEnabled();
 });
+
+test('Add relation waits for a pending removal, and adding afterwards leaves the card consistent and usable', async ({ page, request }) => {
+  const { token, create } = await setup(request, 'Queue');
+  const camera = await create('Camera');
+  const flash = await create('Flash');
+  const lens = await create('Lens');
+  const strap = await create('Strap');
+  await relate(request, camera, [flash, lens]);
+  const deletion = await hold(page, (url, method) => method === 'DELETE' && url.pathname === `/api/items/${camera.id}/relations/${flash.id}`);
+
+  await openItem(page, camera);
+  await expect(card(page).getByRole('listitem')).toHaveCount(2);
+  const add = card(page).getByRole('button', { name: 'Add relation' });
+  await card(page).getByRole('button', { name: `Remove the relation to ${flash.name}` }).click();
+  await deletion.started;
+  // While the removal is on its way, the picker cannot open, so no reload can overtake it.
+  await expect(add).toBeDisabled();
+  await expect(card(page).getByRole('button', { name: `Remove the relation to ${lens.name}` })).toBeDisabled();
+  deletion.release();
+  await expect(card(page).getByRole('status')).toContainText(`The relation to “${flash.name}” was removed.`);
+  await expect(add).toBeEnabled();
+  await expect(card(page).getByRole('button', { name: `Remove the relation to ${lens.name}` })).toBeEnabled();
+
+  await add.click();
+  const picker = page.getByRole('dialog', { name: `Add related items to “${camera.name}”` });
+  await picker.getByLabel('Search items').fill(token);
+  await picker.getByRole('checkbox', { name: strap.name }).check();
+  await picker.getByRole('button', { name: 'Review 1 item' }).click();
+  await picker.getByRole('button', { name: 'Add 1 relation' }).click();
+  await expect(picker).toHaveCount(0);
+  await expect(card(page).getByRole('heading')).toContainText('2');
+  await expect(card(page).getByRole('listitem')).toHaveCount(2);
+  await expect(card(page).getByRole('link', { name: strap.name })).toBeVisible();
+  await expect(card(page).getByRole('link', { name: flash.name })).toHaveCount(0);
+  await expect(add).toBeEnabled();
+  await expect(card(page).getByRole('button', { name: /^Remove the relation to / })).toHaveCount(2);
+  for (const button of await card(page).getByRole('button', { name: /^Remove the relation to / }).all()) await expect(button).toBeEnabled();
+  expect((await (await request.get(`/api/items/${camera.id}/relations`)).json()).total).toBe(2);
+});
