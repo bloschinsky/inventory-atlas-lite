@@ -30,7 +30,7 @@ export const AUTHORIZE_RATE_LIMIT = 30;
 
 const rpcError = (res, status, code, message) => res.status(status).json({ jsonrpc: '2.0', error: { code, message }, id: null });
 
-// One MCP server per session, with the six tools bound to the shared Atlas client.
+// One MCP server per session, with the seven tools bound to the shared Atlas client.
 export function createMcpServer({ atlas, logger }) {
   const server = new McpServer(SERVER_INFO, { instructions: INSTRUCTIONS, capabilities: { tools: { listChanged: false } } });
   registerTools(server, { atlas, logger });

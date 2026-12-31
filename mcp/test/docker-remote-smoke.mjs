@@ -111,7 +111,7 @@ try {
 
   const expected = {
     anonymous: 401,
-    tools: ['get_inventory_summary', 'get_item', 'get_item_history', 'get_item_location', 'list_categories', 'search_items'],
+    tools: ['get_inventory_summary', 'get_item', 'get_item_history', 'get_item_location', 'list_categories', 'list_related_items', 'search_items'],
     found: ['Docker remote smoke item'],
     edge: { atlasApi: 404, readyz: 404, atlasDirect: false, adapterDirect: false }
   };
