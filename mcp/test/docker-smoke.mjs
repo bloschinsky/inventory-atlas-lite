@@ -78,7 +78,7 @@ try {
   const read = () => JSON.parse(docker(['run', '--rm', '--interactive', '--network', names.network, '--workdir', '/app', '--entrypoint', 'node',
     names.image, '--input-type=module', '-', `http://${names.mcp}:3100`], { input: clientScript }));
   const expected = {
-    tools: ['get_inventory_summary', 'get_item', 'get_item_history', 'get_item_location', 'list_categories', 'search_items'],
+    tools: ['get_inventory_summary', 'get_item', 'get_item_history', 'get_item_location', 'list_categories', 'list_related_items', 'search_items'],
     found: ['Docker MCP smoke item'], activeItems: 1
   };
   assert.deepEqual(read(), expected, 'reads through the adapter on the private network');
