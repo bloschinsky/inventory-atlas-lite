@@ -129,6 +129,8 @@ checksum verification and prints a warning; do not use it for a production insta
 | `/var/lib/inventory-atlas-lite/cloud-backup-credentials.json` | Dropbox and Google Drive refresh tokens and app credentials for **Settings → Cloud Backup**, readable only by the service user |
 | `/var/lib/inventory-atlas-lite/cloud-backup.json` | Cloud backup schedule, retention, and recent results |
 | `/var/lib/inventory-atlas-lite/auth.sqlite` | Accounts, password hashes, sessions, API token hashes, and the security audit trail, readable only by the service user and never part of an inventory backup |
+| `/var/lib/inventory-atlas-lite/ai-settings.json` | AI provider settings and API key, never part of an inventory backup |
+| `/var/lib/inventory-atlas-lite/report-presets.json` | Shared report presets, never part of an inventory backup |
 | `/usr/local/sbin/inventory-atlas-auth` | The root-only account command: `init`, `recover <username>`, `users` |
 | `/var/lib/inventory-atlas-lite/update-status.json` | Progress of the last update, written by the updater |
 | `/var/lib/inventory-atlas-lite/update-requested` | The marker the application creates to ask for an update |
@@ -339,7 +341,8 @@ so make sure the container has the space described above before it.
 Proxmox backups (`vzdump`) protect the whole container, including the LXC configuration. The
 application's **Data / Backup** page downloads a portable SQLite snapshot that can be restored into
 another Inventory Atlas Lite installation, which is what you want when moving the inventory
-elsewhere. The updater stores the same kind of snapshot before every update, and a restore or an
+elsewhere. The snapshot holds the inventory only: accounts, API tokens, report presets, and the AI and
+cloud backup settings are the other files listed under [Where things live](#where-things-live). The updater stores the same kind of snapshot before every update, and a restore or an
 inventory reset from **Data / Backup** writes one to `pre-restore-backups` or `pre-reset-backups`
 first. Pre-reset copies are never pruned; delete the ones you no longer need yourself.
 

@@ -37,7 +37,8 @@ external services (AI providers, cloud storage, GitHub, product pages), reached 
 requests or the backup scheduler.
 
 **Out of scope.** Multi-factor authentication, SSO/LDAP, public registration, teams and per-category
-permissions, an MCP server or OAuth authorization server, LAN pairing of the planned Windows desktop
+permissions, an MCP server or OAuth authorization server inside Atlas (the optional
+[MCP adapter](mcp-read-only-adapter.md) is a separate service with its own boundary), LAN pairing of the planned Windows desktop
 build ([#85](https://github.com/bloschinsky/inventory-atlas-lite/issues/85)), protection against someone with shell or file
 access to the server, and denial of service by request volume.
 
@@ -48,11 +49,11 @@ principal may not do:
 
 | Permission | Covers |
 | --- | --- |
-| `inventory:read` | Items, photos, categories, fields, hierarchy, Dashboard, history, templates, checklists and runs, label data |
+| `inventory:read` | Items, photos, categories, fields, hierarchy, Dashboard, history, templates, checklists and runs, label data, reports, using report presets |
 | `items:write` | Creating, editing, moving, retiring, lending, and deleting items and their photos, Bulk Move, Bulk Replace, Batch Add |
 | `inventory:manage` | Categories, custom fields, templates, checklists, checklist runs, container audits |
 | `tools:use` | AI calls, Smart URL import and its images, background removal |
-| `settings:manage` | AI provider settings, cloud backup, the database name and Preferred Content Language |
+| `settings:manage` | AI provider settings, cloud backup, managing report presets, the database name and Preferred Content Language |
 | `maintenance:manage` | Backup download, restore, reset, update check and update |
 | `security:manage` | Accounts and API tokens (and every route without a policy entry) |
 

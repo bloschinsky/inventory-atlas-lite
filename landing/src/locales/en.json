@@ -47,7 +47,7 @@
       "sqlite": { "term": "SQLite", "text": "Items and photos in one file" },
       "docker": { "term": "Docker", "text": "Ready-made container image" },
       "proxmox": { "term": "Proxmox", "text": "One-command LXC install" },
-      "noAccounts": { "term": "No accounts", "text": "Made for a trusted LAN or VPN" },
+      "accessControl": { "term": "Access control", "text": "Accounts, roles & API tokens" },
       "localFirst": { "term": "Local-first", "text": "AI and cloud backup are optional" }
     }
   },
@@ -68,7 +68,7 @@
       "title": "Categories with fields that fit",
       "text": "Every category gets its own fields, so a drill can record its power source and a camera its lens mount, next to the details every item shares.",
       "points": [
-        "Text, number, date, and yes/no custom fields per category.",
+        "Text, number, date, yes/no, and color custom fields per category.",
         "Condition grades, New or Used, purchase date and price, serial numbers.",
         "Templates, Duplicate, and Batch Add from JSON for quick data entry.",
         "Choose and sort the columns of the Items list, including custom fields."
@@ -88,7 +88,7 @@
     "find": {
       "verb": "Find",
       "title": "Find it fast, check it off",
-      "text": "Search names, descriptions, serial numbers, and custom field values, then filter by category and condition. Checklists make packing and audits routine.",
+      "text": "Search names, descriptions, serial numbers, recipients, specific locations, and text custom fields, then filter by category and condition. Checklists make packing and audits routine.",
       "points": [
         "Instant search and filters across the whole inventory.",
         "Packing and Verification checklists with a phone-first run page.",
@@ -146,7 +146,7 @@
     "eyebrow": "Install",
     "title": "Choose how to run it",
     "text": "Inventory Atlas Lite is self-hosted software, not a hosted service. Pick the path that fits your setup; the repository documentation has the full instructions.",
-    "note": "There are no user accounts: keep Inventory Atlas Lite on a trusted home network or reach it through a VPN such as Tailscale.",
+    "note": "Everyone signs in. A one-time code generated on your server creates the first administrator, who then adds other accounts; there is no public registration and no default password. Keep Atlas on a private network or a VPN such as Tailscale, use HTTPS from other devices, and never expose it directly to the public Internet.",
     "options": {
       "release": { "title": "GitHub Release", "text": "Every stable version is published with release notes, a checksummed source archive, and a Docker image.", "label": "Browse releases" },
       "docker": { "title": "Docker", "text": "Run the image from GitHub Container Registry with your data on a named volume.", "label": "Docker instructions" },
@@ -196,11 +196,11 @@
         ]
       },
       "backup": {
-        "title": "One file holds everything",
+        "title": "What an inventory backup holds",
         "steps": [
-          { "term": "Inventory and photos", "text": "Items, fields, templates, checklists, and the original photo bytes" },
-          { "term": "SQLite database", "text": "A single database file on your server" },
-          { "term": "Download backup", "text": "A consistent snapshot you can restore or move" }
+          { "term": "Inventory and photos", "text": "Items, fields, templates, checklists, history, and original photos" },
+          { "term": "SQLite database", "text": "One inventory file on your server" },
+          { "term": "Download backup", "text": "A snapshot of that file, without accounts, API tokens, report presets, or settings files" }
         ]
       }
     }

@@ -39,7 +39,7 @@ through to the guide, the public demo, its sample data, its guided tour, and the
 - **Facts rail:** the dark hero band continues into a compact rail of six technical facts, each an
   uppercase term over one short line under a hairline with an accent tick: *Self-hosted* (runs on your
   own hardware), *SQLite* (items and photos in one file), *Docker* (ready-made container image),
-  *Proxmox* (one-command LXC install), *No accounts* (made for a trusted LAN or VPN), and
+  *Proxmox* (one-command LXC install), *Access control* (accounts, roles & API tokens), and
   *Local-first* (AI and cloud backup are optional). It is one row of six on wide screens, three
   columns on tablets and laptops, and two on phones; it replaced the earlier four benefit cards.
 - **Showcase sections**, each with a short story, four points, and real screenshots, told as a
@@ -66,8 +66,12 @@ through to the guide, the public demo, its sample data, its guided tour, and the
   full-size file, so a modified click (new tab, new window) or a page without its script opens the
   image itself.
 - **Install:** four cards — GitHub Release, Docker, Proxmox VE, Node.js — each linking to the existing
-  README or `docs/proxmox.md` instructions instead of repeating them, and a note that there are no
-  user accounts, so the application belongs on a trusted network or VPN.
+  README or `docs/proxmox.md` instructions instead of repeating them, and a note on access: everyone
+  signs in, a one-time code generated on the server creates the first administrator, there is no public
+  registration or default password, and the application belongs on a private network or VPN, with HTTPS
+  from other devices and never directly on the public Internet. The commands and the trusted-network HTTP
+  exception stay in the setup documentation. Only the [public demo](public-demo.md) needs no sign-up: it
+  has no accounts, and its copy says so.
 - **Final call to action** with Get Inventory Atlas Lite, View on GitHub, and **Read the user guide**,
   which opens the site's [public user guide](public-user-guide.md) page, and a footer with the version
   and release links. The navigation links Features, **Guide**, and Install on wide screens.
@@ -271,7 +275,8 @@ local build without the variable renders no Try Demo button.
   an entry, an empty history), that no landing source repeats the current version, the site address
   normalization, and that every README anchor and document the page links to exists; that every
   landing language defines the same messages and each compiles; that Ukrainian translates everything
-  but the proper names; and that every language has its whole, web-optimized screenshot set.
+  but the proper names; that every language has its whole, web-optimized screenshot set; and that no
+  production copy denies the accounts, while the demo copy still promises no sign-up.
 - `test/e2e/landing.spec.js` runs against a production build served under the `/pages-base-test/`
   base path (an extra web server in `playwright.config.js` that also builds the demo into it): the Get Inventory Atlas Lite, View on
   GitHub, and install links, the Try Demo link to the demo built into the same site with its new-tab

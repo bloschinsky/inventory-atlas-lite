@@ -110,6 +110,25 @@ test('the Ukrainian landing translates its copy and keeps the product and techni
   }
 });
 
+test('the landing describes sign-in truthfully, and only the demo copy promises no sign-up', () => {
+  const denied = /no (?:user )?accounts|без акаунтів|(?:облікових записів|акаунтів) немає/i;
+  const expected = {
+    en: { fact: /accounts, roles.*API tokens/i, note: [/one-time code/, /first administrator/, /no public registration/, /no default password/, /VPN/, /HTTPS/, /never expose it directly to the public Internet/], demo: /no sign-up/i },
+    uk: { fact: /акаунти, ролі.*API-токени/i, note: [/одноразовим кодом/, /першого адміністратора/i, /публічної реєстрації/, /типового пароля немає/, /VPN/, /HTTPS/, /ніколи не відкривайте його напряму в публічний Інтернет/], demo: /без встановлення й реєстрації/i }
+  };
+  assert.deepEqual(Object.keys(expected).sort(), Object.keys(landingMessages).sort());
+  for (const [code, { fact, note, demo }] of Object.entries(expected)) {
+    const { meta, social, ...page } = landingMessages[code];
+    // The demo really has no accounts, so its own copy is left out of the check.
+    const production = { ...page, meta: { ...meta, demo: undefined }, social: { ...social, demo: undefined } };
+    assert.doesNotMatch(JSON.stringify(production), denied, `${code} production copy`);
+    assert.equal(Object.keys(page.facts.items).length, 6);
+    assert.match(page.facts.items.accessControl.text, fact);
+    for (const statement of note) assert.match(page.install.note, statement, `${code} install note`);
+    for (const text of [meta.demo.description, meta.demo.ogDescription, social.demo.text]) assert.match(text, demo, `${code} demo copy`);
+  }
+});
+
 test('every landing language has its whole, optimized screenshot set', () => {
   // The screenshot captions and descriptions name exactly the captured screenshots.
   assert.deepEqual(Object.keys(landingMessages.en.screenshots).sort(), [...screenshotNames].sort());
@@ -311,6 +330,62 @@ test('the guide renders Markdown safely and sends repository links to GitHub', (
   assert.equal(githubSlug('Switch between light and dark mode'), 'switch-between-light-and-dark-mode');
   assert.equal(githubSlug('Змінити мову інтерфейсу'), 'змінити-мову-інтерфейсу');
   assert.equal(githubSlug("What's New after an update"), 'whats-new-after-an-update');
+});
+
+// A rendered section or subsection of the guide, by its canonical id.
+const guideHtml = (code, id) => guides[code].sections.flatMap(section => [section, ...section.subsections]).find(section => section.id === id).html;
+const tableRows = html => [...html.matchAll(/<tr>([\s\S]*?)<\/tr>/g)]
+  .map(([, row]) => [...row.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)].map(([, cell]) => cell.replace(/<[^>]+>/g, '').trim()));
+
+test('every guide table row fills exactly the columns of its header', () => {
+  // Markdown silently drops the cells beyond the header, so the source rows are counted.
+  const columns = line => line.trim().replaceAll('\\|', '').split('|').length;
+  for (const { code } of SUPPORTED_LOCALES) {
+    let header = 0;
+    for (const line of read(guideSourceFile(code)).split('\n')) {
+      if (!line.trim().startsWith('|')) { header = 0; continue; }
+      header ||= columns(line);
+      assert.equal(columns(line), header, `${code}: ${line.trim().slice(0, 100)}`);
+    }
+    for (const [symptom, remedy, ...rest] of tableRows(guideHtml(code, 'quick-troubleshooting'))) {
+      assert.ok(symptom && remedy && !rest.length, `${code}: "${symptom}" has a remedy`);
+    }
+  }
+  const remedy = (code, symptom) => tableRows(guideHtml(code, 'quick-troubleshooting')).find(([cell]) => cell === symptom)?.[1];
+  assert.match(remedy('en', 'Enable AI features cannot be ticked'), /need an API key/);
+  assert.match(remedy('uk', 'Не вдається позначити «Увімкнути функції AI»'), /потребують API-ключа/);
+  assert.match(remedy('uk', 'Немає «Додати предмет з AI»'), /Функції AI вимкнено/);
+});
+
+test('the guide separates an inventory backup from the installation files in every language', () => {
+  const files = ['inventory.sqlite', 'auth.sqlite', 'report-presets.json', 'ai-settings.json', 'cloud-backup.json', 'cloud-backup-credentials.json'];
+  const answers = { en: ['Yes', 'No'], uk: ['Так', 'Ні'] };
+  for (const { code } of SUPPORTED_LOCALES) {
+    const html = guideHtml(code, 'backup-and-data-safety');
+    const [yes, no] = answers[code];
+    assert.deepEqual(tableRows(html).filter(row => files.includes(row[1])).map(row => row.slice(1)),
+      files.map(file => [file, file === 'inventory.sqlite' ? yes : no]), `${code} backup table`);
+    assert.ok(html.includes(`href="${repositoryUrl}/blob/master/README.md#accounts-sign-in-and-https"`), `${code} links the recovery guidance`);
+    assert.doesNotMatch(html, /contains everything|містить\s+усе/);
+    assert.doesNotMatch(JSON.stringify(landingMessages[code].guide.diagrams.backup), /everything|містить усе/);
+  }
+});
+
+test('the guide and the landing name what search and Location suggestions really cover', () => {
+  const words = {
+    en: { search: [/Specific\s+location/i, /text(?:<\/strong>)? custom fields/], landing: /specific locations, and text custom fields/, suggested: /suggest earlier values for[^.]*<strong>Location<\/strong>[^.]* only/ },
+    uk: { search: [/точн\S+\s+місц/i, /текстов\S+\s+власн/], landing: /точними місцями й текстовими власними полями/, suggested: /підказують попередні значення[^.]*<strong>Місця<\/strong>[^.]*, а не/ }
+  };
+  for (const [code, { search, landing, suggested }] of Object.entries(words)) {
+    const limitations = guideHtml(code, 'limitations-and-security');
+    const troubleshooting = guideHtml(code, 'quick-troubleshooting');
+    for (const field of search) {
+      assert.match(limitations, field, `${code} limitations`);
+      assert.match(troubleshooting, field, `${code} troubleshooting`);
+    }
+    assert.match(limitations, suggested, `${code} Location suggestions`);
+    assert.match(landingMessages[code].sections.find.text, landing);
+  }
 });
 
 test('the guide presentation metadata names real sections, screenshots, diagrams, and demo pages', () => {

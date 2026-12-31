@@ -36,7 +36,7 @@ const story = [
   { id: 'find', marker: '04 / Find', captions: ['Items · Search and filters', 'Checklist run · Phone'] },
   { id: 'dashboard', marker: '05 / Understand', captions: ['Dashboard · Inventory overview'] }
 ];
-const facts = ['Self-hosted', 'SQLite', 'Docker', 'Proxmox', 'No accounts', 'Local-first'];
+const facts = ['Self-hosted', 'SQLite', 'Docker', 'Proxmox', 'Access control', 'Local-first'];
 
 const sidewaysOverflow = page => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
@@ -189,6 +189,13 @@ test('a facts rail and a numbered story with captioned screenshots carry the pro
   await expect(rail).toHaveAttribute('data-bs-theme', 'dark');
   await expect(rail.getByRole('term')).toHaveText(facts);
   await expect(rail.getByRole('definition')).toHaveCount(facts.length);
+  await expect(rail.getByRole('definition').nth(4)).toHaveText('Accounts, roles & API tokens');
+
+  // The install note explains the production sign-in; nothing on the page denies the accounts.
+  const install = page.locator('#install');
+  await expect(install.getByText(/one-time code generated on your server creates the first administrator/)).toBeVisible();
+  await expect(install.getByText(/no public registration and no default password.*VPN.*HTTPS.*never expose it directly to the public Internet/)).toBeVisible();
+  await expect(page.getByText(/no (user )?accounts/i)).toHaveCount(0);
 
   for (const section of story) {
     const element = page.locator(`#${section.id}`);
@@ -392,6 +399,9 @@ test.describe('in every language', () => {
     }
     await expect(page.locator('#hierarchy .landing-eyebrow')).toHaveText(`01 / ${uk.sections.hierarchy.verb}`);
     await expect(page.getByRole('region', { name: uk.facts.title }).getByRole('term')).toHaveText(Object.values(uk.facts.items).map(fact => fact.term));
+    await expect(page.getByRole('region', { name: uk.facts.title }).getByRole('definition').nth(4)).toHaveText('Акаунти, ролі та API-токени');
+    await expect(page.locator('#install').getByText(/Першого адміністратора створюють за одноразовим кодом.*публічної реєстрації й типового пароля немає.*VPN.*HTTPS/)).toBeVisible();
+    await expect(page.getByText(/без акаунтів|облікових записів немає/i)).toHaveCount(0);
     await expect(page.locator('header').getByRole('link', { name: uk.hero.get })).toHaveAttribute('href', links.get);
     await expect(page.getByTestId('release')).toContainText(`${uk.hero.release} v${release.version}`);
     await expect(page.getByRole('link', { name: uk.install.options.docker.label })).toHaveAttribute('href', links.docker);
