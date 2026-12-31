@@ -5,10 +5,12 @@
   each language, made by landing/scripts/capture-screenshots.mjs.
 */
 import {
-  IconBrandDocker, IconCategory, IconChartPie, IconChecklist, IconDownload, IconQrcode, IconServer2, IconSitemap, IconTerminal2
+  IconBrandDocker, IconCategory, IconChartPie, IconChecklist, IconDownload, IconHistory, IconKey, IconPlugConnected, IconQrcode,
+  IconServer2, IconSitemap, IconTerminal2, IconUsers, IconWand
 } from '@tabler/icons-vue';
 import { publicPagePath } from '../publicPages.js';
-import { links } from '../site.js';
+import { accessGuide, sectionGuide } from '../guideLinks.js';
+import { links, mcpPlaybookUrl } from '../site.js';
 import { pageLocale } from './i18n.js';
 
 export const info = __LANDING_INFO__;
@@ -37,13 +39,28 @@ export const hero = [{ name: 'items' }, { name: 'item-phone', phone: true }];
 // The facts rail under the hero: the technical identity of the product in a term and one short line.
 export const facts = ['selfHosted', 'sqlite', 'docker', 'proxmox', 'accessControl', 'localFirst'];
 
-// The showcase story: each section is numbered in order (01 / Organize) and named by one verb.
+/*
+  The showcase story: each section is numbered in order (01 / Organize) and named by one verb. Its id
+  is a public anchor. The guide sections it links to are in ../guideLinks.js, in the order of the link
+  texts in `sections.<id>.links`.
+*/
 export const sections = [
   { id: 'hierarchy', icon: IconSitemap, media: [{ name: 'hierarchy' }] },
   { id: 'items', icon: IconCategory, media: [{ name: 'item-details' }] },
   { id: 'photos-qr', icon: IconQrcode, media: [{ name: 'labels' }] },
   { id: 'find', icon: IconChecklist, media: [{ name: 'items-search' }, { name: 'checklist-run-phone', phone: true }] },
-  { id: 'dashboard', icon: IconChartPie, media: [{ name: 'dashboard' }] }
+  { id: 'dashboard', icon: IconChartPie, media: [{ name: 'dashboard' }, { name: 'report' }] },
+  { id: 'track', icon: IconHistory, media: [{ name: 'item-history' }] },
+  { id: 'automate', icon: IconWand, media: [{ name: 'json-review' }] }
+];
+const guideLinks = ids => ids.map(id => `${guideUrl}#${id}`);
+export const sectionLinks = id => guideLinks(sectionGuide[id]);
+
+// Access & Integrations: three unnumbered cards, their links in the order of `access.cards.<id>.links`.
+export const accessCards = [
+  { id: 'accounts', icon: IconUsers, links: guideLinks(accessGuide.accounts) },
+  { id: 'tokens', icon: IconKey, links: guideLinks(accessGuide.tokens) },
+  { id: 'mcp', icon: IconPlugConnected, links: [links.mcp, mcpPlaybookUrl(pageLocale)] }
 ];
 
 export const installOptions = [

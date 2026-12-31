@@ -2,7 +2,7 @@
   "meta": {
     "landing": {
       "title": "Inventory Atlas Lite — self-hosted inventory for physical items",
-      "description": "Inventory Atlas Lite is a small self-hosted inventory app: know what you own and where it is, with locations, containers, custom fields, photos, QR labels, checklists, and a dashboard — on your own server.",
+      "description": "Inventory Atlas Lite is a small self-hosted inventory app: know what you own, where it is, and how it changed, with containers, custom fields, photos, QR labels, checklists, reports, and activity history — on your own server.",
       "ogTitle": "Inventory Atlas Lite — know what you own and where it is",
       "ogDescription": "A small self-hosted inventory app for physical items. Your server, your data.",
       "ogImageAlt": "Inventory Atlas Lite: “Know what you own. Know where it is.” next to the Items list and an item page on a phone."
@@ -51,6 +51,7 @@
       "localFirst": { "term": "Local-first", "text": "AI and cloud backup are optional" }
     }
   },
+  "guideLinks": "In the guide",
   "sections": {
     "hierarchy": {
       "verb": "Organize",
@@ -59,9 +60,10 @@
       "points": [
         "Location → container → item, nested as deep as you need.",
         "Contained items show the location of their outermost container.",
-        "Browse a searchable tree or an interactive graph, by location or by category.",
-        "Move a whole selection into another container in one step."
-      ]
+        "Explore a searchable tree or an interactive graph, grouped by location, by category, or by both in either order.",
+        "The Hierarchy is for browsing. To move things, select them on the Items page and put them into another container in one step."
+      ],
+      "links": ["Browsing the hierarchy", "Moving a selection"]
     },
     "items": {
       "verb": "Describe",
@@ -70,9 +72,10 @@
       "points": [
         "Text, number, date, yes/no, and color custom fields per category.",
         "Condition grades, New or Used, purchase date and price, serial numbers.",
-        "Templates, Duplicate, and Batch Add from JSON for quick data entry.",
-        "Choose and sort the columns of the Items list, including custom fields."
-      ]
+        "Quantity keeps identical units stored together, such as five film rolls, in one record.",
+        "Templates, Duplicate, and Batch Add from JSON with photos for quick data entry."
+      ],
+      "links": ["Custom fields", "Adding several items at once"]
     },
     "photos-qr": {
       "verb": "Label",
@@ -83,29 +86,80 @@
         "QR labels on A4 sheets in three layouts, with the details you pick.",
         "The in-app scanner reads labels with the camera or from an image, locally.",
         "Optional local background removal for clean product photos."
-      ]
+      ],
+      "links": ["Printing QR labels", "Scanning a label"]
     },
     "find": {
       "verb": "Find",
       "title": "Find it fast, check it off",
       "text": "Search names, descriptions, serial numbers, recipients, specific locations, and text custom fields, then filter by category and condition. Checklists make packing and audits routine.",
       "points": [
-        "Instant search and filters across the whole inventory.",
+        "Instant search and filters, with the columns and the sorting you choose.",
+        "Open an item over the list and close it again: the search, page, and selection are still there.",
         "Packing and Verification checklists with a phone-first run page.",
-        "Audit a container to confirm everything inside is still there.",
-        "Completed checks record when each item was last verified."
-      ]
+        "Audit a container to confirm its contents and record when each item was last verified."
+      ],
+      "links": ["Search and filters", "Packing and verification checklists"]
     },
     "dashboard": {
       "verb": "Understand",
-      "title": "A dashboard for your stuff — and optional AI",
-      "text": "See how big the inventory is, how well it is documented, and where things are. When you want help, AI can draft items and fields for you to review.",
+      "title": "See the whole picture, then share it",
+      "text": "The Dashboard shows how big the inventory is, how well it is documented, and where things are. A report turns the items you filtered into text you can send, print, or keep.",
       "points": [
-        "Totals, photo coverage, placement status, and recent additions.",
-        "Breakdowns by category, condition, and location.",
-        "AI Add Item drafts an item from a photo or a description — optional, off by default.",
-        "Works with OpenAI, OpenRouter, or a local Ollama or LM Studio model."
-      ]
+        "Item records and physical units are counted separately: five film rolls in one record are one item and five units.",
+        "Photo coverage, placement, recent additions, and breakdowns by category, condition, and location.",
+        "Report every item that matches your search and filters, as plain text or Markdown.",
+        "Choose the fields and their order. Administrators can save the setup as a preset for everyone to reuse."
+      ],
+      "links": ["Reading the Dashboard", "Creating a report"]
+    },
+    "track": {
+      "verb": "Track",
+      "title": "Every item keeps its story",
+      "text": "The activity history shows what happened to an item and when. This Camping Box moved from Home / Storage to Travel gear, was lent to Volodia, came back three days later, and got a condition grade.",
+      "points": [
+        "Location and container changes, including the moves an item makes together with its box.",
+        "Loans with the recipient, the expected return, and how long the item was away.",
+        "Condition, New or Used, and quantity changes, with the value before and after.",
+        "Retire an item you sold or gave away, and its history stays."
+      ],
+      "links": ["Item history", "Lending and returns"]
+    },
+    "automate": {
+      "verb": "Automate",
+      "title": "Less typing, and you have the last word",
+      "text": "Let Atlas prepare the data, then review it before you save. AI is optional and off by default, and the rest works without it.",
+      "points": [
+        "Optional AI drafts an item from a photo or a description, and translates the text fields you select.",
+        "Read product details from a public web page without AI. Ask AI to add to them only if you want to.",
+        "Export your categories and fields as a JSON schema, so an assistant can prepare a batch of items for you to check.",
+        "Edit one item as JSON, compare every change with the current value, and apply only the ones you tick."
+      ],
+      "note": "AI works with OpenAI, OpenRouter, or a local Ollama or LM Studio model. AI features and reading web pages need your own installation; the online demo does not include them.",
+      "links": ["Drafting an item with AI", "Filling an item from a web page", "Editing an item as JSON"]
+    }
+  },
+  "access": {
+    "eyebrow": "Access & Integrations",
+    "title": "Share it on your terms",
+    "text": "Decide who can look, who can change things, and which programs may read your inventory.",
+    "note": "These belong to your own installation; the online demo needs no sign-up and leaves them out. Keep Atlas itself on a trusted local network or VPN, even when you open the MCP adapter to a remote assistant.",
+    "cards": {
+      "accounts": {
+        "title": "Accounts and roles",
+        "text": "Give someone Viewer access to browse the inventory without changing it. A setup code from your own server creates the first administrator, and administrators add everyone else.",
+        "links": ["Adding people and roles"]
+      },
+      "tokens": {
+        "title": "API tokens",
+        "text": "Give each script its own named token that reads the inventory, or reads and changes items. No token reaches security, settings, or maintenance, and you can revoke it at any time.",
+        "links": ["Using API tokens"]
+      },
+      "mcp": {
+        "title": "Optional MCP adapter",
+        "text": "A separate, read-only service lets compatible assistants look up items, without photos. It stays on your machine or private network unless you set up remote access over HTTPS with OAuth.",
+        "links": ["Local setup", "Remote access playbook"]
+      }
     }
   },
   "screenshots": {
@@ -115,15 +169,15 @@
     },
     "item-phone": {
       "caption": "Item details · Phone",
-      "alt": "An item page on a phone, showing the photo of a Nikon F65 film camera and the Edit, Duplicate, and QR Code actions."
+      "alt": "An item page on a phone, showing the photo of a Nikon F65 film camera, the Edit, QR Code, and More buttons, and the first details."
     },
     "hierarchy": {
       "caption": "Hierarchy · Grouped by location",
-      "alt": "The Hierarchy tree grouped by location: Home / Office, Home / Storage, Workshop, and Travel gear, with the containers and the items inside them."
+      "alt": "The Hierarchy tree grouped by location: Home / Office is open, with the Camera Bag, the film camera gear inside it, and the Electronics Drawer."
     },
     "item-details": {
       "caption": "Item details · Custom fields",
-      "alt": "An item page for a cordless drill with its photo, condition, purchase details, serial number, the Tools category fields, and the Tool Cabinet it is stored in."
+      "alt": "An item page for a cordless drill with its photo, quantity, condition, the location inherited from its container, purchase details, serial number, and the first Tools category fields."
     },
     "labels": {
       "caption": "Print Labels · A4 QR sheet",
@@ -131,7 +185,7 @@
     },
     "items-search": {
       "caption": "Items · Search and filters",
-      "alt": "The Items list filtered by the search “Nikon”, showing the Nikon F65 camera, its Nikkor lens, and the flash."
+      "alt": "The Items list filtered by the search “Nikon”: three matches, starting with the Nikkor lens and the Nikon F65 camera in the Camera Bag."
     },
     "checklist-run-phone": {
       "caption": "Checklist run · Phone",
@@ -139,7 +193,19 @@
     },
     "dashboard": {
       "caption": "Dashboard · Inventory overview",
-      "alt": "The Dashboard with total items, photo coverage, placement status, items added in the last 30 days, items by category, and the condition breakdown."
+      "alt": "The Dashboard with total items and physical units, photo coverage, placement status, items added in the last 30 days, items by category, and the condition breakdown."
+    },
+    "report": {
+      "caption": "Report Generator · Preview",
+      "alt": "The Report Generator over the Items list: a plain-text table of the four Photography items with their category, condition, and New or Used status, next to the preset, record, format, and layout choices."
+    },
+    "item-history": {
+      "caption": "Item History · Camping Box",
+      "alt": "The Item History of the Camping Box, newest first: condition changed from Not set to Good, returned from Volodia after 3 days, lent to Volodia, and moved from Home / Storage to Travel gear."
+    },
+    "json-review": {
+      "caption": "Edit as JSON · Review changes",
+      "alt": "The review of an item edited as JSON: current and proposed values side by side, with the new weight ticked, and the new condition and the cleared notes left for the user to choose."
     }
   },
   "install": {

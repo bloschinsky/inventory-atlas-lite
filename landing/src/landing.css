@@ -114,6 +114,7 @@ a:focus-visible, .btn:focus-visible {
 .landing-dark .landing-shot { border-color: rgba(255, 255, 255, .14); box-shadow: 0 2rem 4rem -1.5rem rgba(0, 0, 0, .7); }
 .landing-dark .landing-shot-phone { border-color: #020617; }
 .landing-media { display: flex; align-items: flex-end; gap: 1.5rem; }
+.landing-media-stacked { flex-direction: column; align-items: stretch; }
 
 /* A screenshot opens the viewer: a zoom cursor and a slight lift are its only hints. */
 .landing-shot-link { display: block; border-radius: var(--tblr-border-radius-lg); cursor: zoom-in; }
@@ -155,11 +156,18 @@ a:focus-visible, .btn:focus-visible {
 .landing-points li { position: relative; margin-bottom: .75rem; padding-left: 1.75rem; line-height: 1.55; }
 .landing-points li::before { content: ''; position: absolute; left: .25rem; top: .5em; width: .625rem; height: .625rem; border-radius: 50%; background: var(--tblr-primary); }
 
+.landing-section-note { max-width: 36rem; margin: 1.25rem 0 0; color: var(--tblr-secondary); font-size: .9375rem; line-height: 1.55; }
+/* Links to the guide and the setup documents: they wrap, and each is tall enough to tap. */
+.landing-links { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin: 1.25rem 0 0; }
+.landing-links a, .landing-links-label { padding-block: .25rem; }
+.landing-links-label { color: var(--tblr-secondary); }
+
 /* The numbered story of the showcase: "01 / Organize" in the section label. */
 .landing-story-number { color: var(--tblr-body-color); font-variant-numeric: tabular-nums; }
 .landing-story [aria-hidden] { color: var(--tblr-secondary); font-weight: 500; }
 
-.landing-install { background: var(--landing-band); }
+/* The two bands after the seven sections keep alternating the surfaces. */
+.landing-access { background: var(--landing-band); }
 .landing-note { margin: 2rem 0 0; color: var(--tblr-secondary); }
 .landing-final {
   position: relative;

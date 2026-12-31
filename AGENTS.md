@@ -344,7 +344,8 @@ The project stays small and readable. Do not add:
   per-locale files), `guideSource.js` (renders `docs/HOW-TO.md` and `docs/HOW-TO.<locale>.md` with
   markdown-it at build time into sections with stable ids, checks their structural parity, and reads
   the demo's routes), `guidePresentation.js` (the guide's presentation layer by section id:
-  screenshot, diagrams, demo route, self-hosted note — never guide text), `src/` (`content.js` holds
+  screenshot, diagrams, demo route, self-hosted note — never guide text), `guideLinks.js` (the guide
+  section ids the product page's sections and access cards link to), `src/` (`content.js` holds
   the landing's language-neutral structure — section ids, icons, screenshot names, links, the page
   addresses, and the demo address with `?lang=` and a route — and `locales/en.json` and `uk.json` all
   the copy of both pages, loaded by `i18n.js` over the application's `client/src/i18n/core.js`;
@@ -357,7 +358,8 @@ The project stays small and readable. Do not add:
   (`capture-screenshots.mjs`, which photographs the built public demo in every locale, and
   `render-social-images.mjs`, `npm run landing:social`, which renders and checks the social preview images).
 - `test/landing.test.js` — landing release resolution, site address, documentation links, landing
-  message parity and compilation, the screenshot set and sizes of every locale, the social preview
+  message parity and compilation, the approved sections, access cards, and guide links with the stated
+  limits of roles, tokens, MCP, AI, and the demo, the screenshot set and sizes of every locale, the social preview
   images, the page addresses and shell metadata of every page and locale, and the user guide:
   its sources, the same section ids in every language, structural drift that fails the build, safe
   Markdown rendering and links, valid presentation metadata and demo routes, and no guide text copied

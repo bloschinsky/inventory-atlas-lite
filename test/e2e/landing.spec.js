@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { expect, test } from './fixtures.js';
-import { landingRelease, links, repositoryUrl } from '../../landing/site.js';
+import { accessGuide, sectionGuide } from '../../landing/guideLinks.js';
+import { landingRelease, links, mcpPlaybookUrl, repositoryUrl } from '../../landing/site.js';
 import { socialImagePath, socialPages } from '../../landing/socialImages.js';
 import { baseURL, demoURL, landingURL } from './environment.js';
 
@@ -13,7 +14,10 @@ const sectionTitles = [
   'Categories with fields that fit',
   'See it, label it, scan it',
   'Find it fast, check it off',
-  'A dashboard for your stuff — and optional AI',
+  'See the whole picture, then share it',
+  'Every item keeps its story',
+  'Less typing, and you have the last word',
+  'Share it on your terms',
   'Choose how to run it'
 ];
 
@@ -34,7 +38,9 @@ const story = [
   { id: 'items', marker: '02 / Describe', captions: ['Item details · Custom fields'] },
   { id: 'photos-qr', marker: '03 / Label', captions: ['Print Labels · A4 QR sheet'] },
   { id: 'find', marker: '04 / Find', captions: ['Items · Search and filters', 'Checklist run · Phone'] },
-  { id: 'dashboard', marker: '05 / Understand', captions: ['Dashboard · Inventory overview'] }
+  { id: 'dashboard', marker: '05 / Understand', captions: ['Dashboard · Inventory overview', 'Report Generator · Preview'] },
+  { id: 'track', marker: '06 / Track', captions: ['Item History · Camping Box'] },
+  { id: 'automate', marker: '07 / Automate', captions: ['Edit as JSON · Review changes'] }
 ];
 const facts = ['Self-hosted', 'SQLite', 'Docker', 'Proxmox', 'Access control', 'Local-first'];
 
@@ -89,7 +95,7 @@ test('assets, icons, and sharing metadata respect the Pages base path', async ({
 
   // Every screenshot loads from the base path and describes what it shows.
   const images = page.locator('main img');
-  await expect(images).toHaveCount(8);
+  await expect(images).toHaveCount(11);
   for (const image of await images.all()) {
     await image.scrollIntoViewIfNeeded();
     expect((await image.getAttribute('alt')).length).toBeGreaterThan(20);
@@ -208,6 +214,46 @@ test('a facts rail and a numbered story with captioned screenshots carry the pro
       await expect(figures.nth(index).getByRole('img')).toHaveCount(1);
     }
   }
+});
+
+test('every section links to its part of the guide, and the access cards to their setup documents', async ({ page }) => {
+  await page.goto(landingURL);
+  const hrefs = locator => locator.evaluateAll(anchors => anchors.map(anchor => anchor.href));
+  const guide = ids => ids.map(id => `${landingURL}guide/#${id}`);
+  for (const { id } of story) expect(await hrefs(page.locator(`#${id} .landing-links a`))).toEqual(guide(sectionGuide[id]));
+
+  // Access & Integrations stands outside the numbered story: three text cards without screenshots.
+  const access = page.getByRole('region', { name: 'Share it on your terms' });
+  await expect(access.locator('.landing-eyebrow')).toHaveText('Access & Integrations');
+  await expect(access.getByRole('heading', { level: 3 })).toHaveText(['Accounts and roles', 'API tokens', 'Optional MCP adapter']);
+  await expect(access.getByRole('img')).toHaveCount(0);
+  expect(await hrefs(access.getByRole('link'))).toEqual([...guide(accessGuide.accounts), ...guide(accessGuide.tokens), links.mcp, mcpPlaybookUrl('en')]);
+  await expect(page.locator('#install').getByRole('heading', { level: 3 })).toHaveText(['GitHub Release', 'Docker', 'Proxmox VE', 'Node.js']);
+
+  // A link opens the guide at that section.
+  await page.locator('#track').getByRole('link', { name: 'Item history', exact: true }).click();
+  await expect(page).toHaveURL(`${landingURL}guide/#see-the-history-of-an-item`);
+  await expect(page.locator('#see-the-history-of-an-item')).toBeInViewport();
+});
+
+test('two desktop screenshots of a section stand below each other and step in the viewer', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(landingURL);
+  const figures = page.locator('#dashboard').getByRole('figure');
+  const [first, second] = [await figures.nth(0).boundingBox(), await figures.nth(1).boundingBox()];
+  expect(second.y).toBeGreaterThan(first.y + first.height);
+  expect(second.width).toBe(first.width);
+
+  const report = page.locator('#dashboard').getByRole('link', { name: /The Report Generator over the Items list/ });
+  await report.click();
+  const viewer = page.getByRole('dialog');
+  await expect(viewer).toHaveAccessibleName('Report Generator · Preview');
+  await expect(viewer).toContainText('2 / 2');
+  await viewer.getByRole('button', { name: 'Next screenshot' }).click();
+  await expect(viewer).toHaveAccessibleName('Dashboard · Inventory overview');
+  await page.keyboard.press('Escape');
+  await expect(viewer).toBeHidden();
+  await expect(report).toBeFocused();
 });
 
 test('a screenshot opens in the in-page viewer and closes back onto its link', async ({ page }) => {
@@ -394,7 +440,7 @@ test.describe('in every language', () => {
     await expect(languageButton(page)).toHaveAccessibleName('Мова: Українська');
     await expect(page.getByRole('navigation', { name: 'Головна' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 1, name: 'Inventory Atlas Lite' })).toBeVisible();
-    for (const id of ['hierarchy', 'items', 'photos-qr', 'find', 'dashboard']) {
+    for (const id of ['hierarchy', 'items', 'photos-qr', 'find', 'dashboard', 'track', 'automate']) {
       await expect(page.getByRole('heading', { level: 2, name: uk.sections[id].title })).toBeAttached();
     }
     await expect(page.locator('#hierarchy .landing-eyebrow')).toHaveText(`01 / ${uk.sections.hierarchy.verb}`);
@@ -439,6 +485,25 @@ test.describe('in every language', () => {
     await expect(page).toHaveURL(`${landingURL}#install`);
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
     await expect(page.getByRole('heading', { level: 2, name: 'Everything has a place' })).toBeAttached();
+  });
+
+  test('the new anchors open directly and keep their place in the other language', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    for (const id of ['track', 'automate', 'access']) {
+      await page.goto('about:blank');
+      await page.goto(`${landingURL}#${id}`);
+      await expect(page.locator(`#${id} h2`)).toBeInViewport();
+      await languageButton(page).click();
+      await menu(page).getByRole('menuitemradio', { name: 'Українська' }).click();
+      await expect(page).toHaveURL(`${landingURL}uk/#${id}`);
+      await expect(page.locator(`#${id} h2`)).toHaveText(id === 'access' ? uk.access.title : uk.sections[id].title);
+      await expect(page.locator(`#${id} h2`)).toBeInViewport();
+    }
+    // The Ukrainian cards lead to the Ukrainian guide and the Ukrainian playbook.
+    const hrefs = await page.locator('#access').getByRole('link').evaluateAll(anchors => anchors.map(anchor => anchor.href));
+    expect(hrefs).toEqual([
+      ...[...accessGuide.accounts, ...accessGuide.tokens].map(id => `${landingURL}uk/guide/#${id}`), links.mcp, mcpPlaybookUrl('uk')
+    ]);
   });
 
   test('the Ukrainian screenshot viewer has Ukrainian captions, descriptions, and controls', async ({ page }) => {
@@ -501,7 +566,7 @@ test.describe('in every language', () => {
       await expect(menu(page).getByRole('menuitemradio', { name: 'Українська' })).toHaveAttribute('aria-checked', 'true');
       await page.mouse.click(10, viewport.height - 10);
       await expect(menu(page)).toBeHidden();
-      for (const id of ['hierarchy', 'find', 'install']) {
+      for (const id of ['hierarchy', 'find', 'track', 'automate', 'access', 'install']) {
         const heading = page.locator(`#${id} h2`);
         await heading.scrollIntoViewIfNeeded();
         await expect(heading).toBeVisible();

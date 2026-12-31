@@ -16,8 +16,13 @@ export const links = {
   releases: `${repositoryUrl}/releases`,
   docker: `${repositoryUrl}#docker`,
   proxmox: `${repositoryUrl}/blob/master/docs/proxmox.md`,
-  manual: `${repositoryUrl}#manual-production-run`
+  manual: `${repositoryUrl}#manual-production-run`,
+  mcp: `${repositoryUrl}#optional-read-only-mcp-adapter`
 };
+
+// The step-by-step guide to remote MCP access, which has its own text in every language.
+export const mcpPlaybookFile = locale => `docs/features/mcp-operator-playbook${locale === 'en' ? '' : `.${locale}`}.md`;
+export const mcpPlaybookUrl = locale => `${repositoryUrl}/blob/master/${mcpPlaybookFile(locale)}`;
 
 /*
   The user guide in every language: docs/HOW-TO.md is the canonical English guide, and every other
