@@ -76,7 +76,7 @@ export function createDemoServices(SQL) {
     checklistService: new ChecklistService({ checklistRepository, checklistRunRepository, itemRepository }),
     checklistRunService: new ChecklistRunService({ checklistRepository, checklistRunRepository, itemRepository }),
     photoService: new PhotoService({ itemRepository, itemPhotoRepository }),
-    reportService: new ReportService({ itemRepository, customFieldRepository, categoryRepository, itemService }),
+    reportService: new ReportService({ itemRepository, customFieldRepository, categoryRepository, itemService, itemRelationRepository }),
     reportPresetService: new ReportPresetService({
       store: { read: () => reportPresets, write: value => { reportPresets = value; } },
       customFieldRepository, categoryRepository

@@ -8,7 +8,7 @@ import { readFieldValues, readItemDetails, requiredText, validateIsNew, validate
 import { isConditionGrade } from '../../../shared/conditionGrades.js';
 import { COLOR_KEYS } from '../../../shared/colors.js';
 import { LIFECYCLE_FILTERS } from '../../../shared/itemLifecycle.js';
-import { itemEditRevision, itemEditSchema } from '../../../shared/itemEdit.js';
+import { MAX_ITEM_EDIT_RELATIONS, itemEditRevision, itemEditSchema } from '../../../shared/itemEdit.js';
 
 const RETIREMENT_COLUMNS = ['retired_at', 'retired_reason', 'retired_recipient', 'retired_note', 'retired_location_snapshot',
   'retired_location_detail_snapshot', 'retired_parent_uuid_snapshot', 'retired_parent_name_snapshot'];
@@ -269,9 +269,10 @@ export class ItemService {
     item.descendant_count = item.children.length ? this.items.listSubtreeIds([item.id]).filter(id => id !== item.id).length : 0;
     item.open_transfer = this.history.openTransfer(item.id);
     // Only the count: the related items themselves are read page by page from /api/items/:id/relations.
-    item.related_count = this.relations ? this.relations.count(item.id) : 0;
+    const relations = this.relationState(item.id);
+    item.related_count = relations.count;
     // The persisted revision and field schema that Edit as JSON exports and a conditional save checks.
-    item.edit_revision = itemEditRevision(item, item.fields);
+    item.edit_revision = itemEditRevision(item, item.fields, relations);
     item.edit_schema = itemEditSchema(item.category_id, item.category_name, item.fields);
     return this.present(item);
   }
@@ -498,10 +499,14 @@ export class ItemService {
     reviewed its changes against. It is compared inside the update's transaction, so a newer write,
     a changed field definition, or another item at this address refuses the save as a whole.
   */
+  relationState(itemId) {
+    return this.relations ? this.relations.revisionState(itemId) : { count: 0, last: null };
+  }
+
   assertRevision(current, expected) {
     if (expected === undefined) return;
     if (typeof expected !== 'string') throw httpError(400, 'ITEM_EDIT_METADATA_INVALID', { property: 'expected_revision' });
-    if (itemEditRevision(current, this.items.listFieldValues(current.id, current.category_id)) !== expected) {
+    if (itemEditRevision(current, this.items.listFieldValues(current.id, current.category_id), this.relationState(current.id)) !== expected) {
       throw httpError(409, 'ITEM_EDIT_CONFLICT');
     }
   }
@@ -512,17 +517,53 @@ export class ItemService {
       this.assertRevision(current, body?.expected_revision);
       const { values, attributes } = this.readAttributes(body, current);
       // History compares the item and everything inside it before and after the save.
+      const relationChanges = this.readRelationChanges(current, body);
       this.history.track('item_update', [current.id], () => {
         this.items.update(current.id, attributes);
         for (const [fieldId, value] of values) this.items.saveFieldValue(current.id, fieldId, value);
       });
+      // Relations are not item values and record no history; they are written in the same transaction.
+      if (relationChanges) {
+        this.relations.insertPairs(current.id, relationChanges.add);
+        for (const relatedId of relationChanges.remove) this.relations.deletePair(current.id, relatedId);
+      }
       // The revision this save committed, read in the same transaction: a client that goes on
       // editing (such as after a failed photo upload) checks its next save against this one.
       const item = this.items.findDetailed(current.id);
-      item.edit_revision = itemEditRevision(item, this.items.listFieldValues(item.id, item.category_id));
+      item.edit_revision = itemEditRevision(item, this.items.listFieldValues(item.id, item.category_id), this.relationState(item.id));
       return item;
     });
     return this.present(updated);
+  }
+
+  /*
+    The Related Items changes that Edit as JSON reviewed: `related_items` is { add, remove }, each a
+    list of UUIDs. They are accepted only with `expected_revision`, which covers the relation set, so
+    they apply to exactly the set the user reviewed. An added item must exist and cannot be the item
+    itself; the whole save is refused otherwise. A removal of a relation that is already gone changes
+    nothing. Returns item ids to link and unlink, or null without changes.
+  */
+  readRelationChanges(item, body) {
+    const changes = body?.related_items;
+    if (changes === undefined || changes === null) return null;
+    if (body.expected_revision === undefined) throw httpError(400, 'ITEM_EDIT_METADATA_INVALID', { property: 'expected_revision' });
+    const invalid = () => httpError(400, 'ITEM_RELATION_CHANGES_INVALID', { max: MAX_ITEM_EDIT_RELATIONS });
+    if (!changes || typeof changes !== 'object' || Array.isArray(changes) || Object.keys(changes).some(key => !['add', 'remove'].includes(key))) throw invalid();
+    const read = list => {
+      if (list === undefined) return [];
+      if (!Array.isArray(list) || list.length > MAX_ITEM_EDIT_RELATIONS
+        || list.some(uuid => typeof uuid !== 'string' || !/^[0-9a-f-]{36}$/i.test(uuid.trim()))) throw invalid();
+      return [...new Set(list.map(uuid => uuid.trim().toLowerCase()))];
+    };
+    const add = read(changes.add);
+    const remove = read(changes.remove);
+    if (add.some(uuid => remove.includes(uuid))) throw invalid();
+    if (add.includes(item.uuid.toLowerCase())) throw httpError(400, 'ITEM_RELATION_SELF');
+    if (!add.length && !remove.length) return null;
+    const ids = new Map(this.items.findRefs({ ids: [], uuids: [...add, ...remove] }).map(row => [row.uuid, row.id]));
+    const missing = add.filter(uuid => !ids.has(uuid)).length;
+    if (missing) throw httpError(404, 'ITEM_RELATION_ITEMS_NOT_FOUND', { count: missing });
+    return { add: add.map(uuid => ids.get(uuid)), remove: remove.filter(uuid => ids.has(uuid)).map(uuid => ids.get(uuid)) };
   }
 
   remove(id) {

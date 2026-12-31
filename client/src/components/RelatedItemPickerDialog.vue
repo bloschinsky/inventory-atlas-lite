@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, jsonOptions } from '../api.js';
 import { placementText } from '../itemColumns.js';
 import ItemLifecycleBadge from './ItemLifecycleBadge.vue';
+import ItemQuantityBadge from './ItemQuantityBadge.vue';
 
 /*
   Add relation: a searchable multi-select of existing items, then a review of the chosen ones before
@@ -185,6 +186,10 @@ onBeforeUnmount(() => {
               <span class="min-w-0 flex-grow-1">
                 <span class="d-block text-break">
                   {{ row.name }}
+                  <ItemQuantityBadge
+                    class="ms-1"
+                    :quantity="row.quantity"
+                  />
                   <ItemLifecycleBadge
                     class="ms-1"
                     :status="row.lifecycle_status"
@@ -240,6 +245,10 @@ onBeforeUnmount(() => {
               <span class="min-w-0 flex-grow-1">
                 <span class="d-block text-break">
                   {{ row.name }}
+                  <ItemQuantityBadge
+                    class="ms-1"
+                    :quantity="row.quantity"
+                  />
                   <ItemLifecycleBadge
                     class="ms-1"
                     :status="row.lifecycle_status"

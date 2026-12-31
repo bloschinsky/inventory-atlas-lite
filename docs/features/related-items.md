@@ -57,10 +57,12 @@ Every route accepts the item by numeric id or UUID, like the other item routes. 
 | GET | `/api/items/:id/relation-candidates?search=&limit=&offset=` | `inventory:read` | `{ limit, offset, has_more, items }`: items that could be related. |
 | POST | `/api/items/:id/relations` | `items:write` | Body `{ item_ids: [id or UUID, …] }`; answers `{ added_count, already_related_count, total }`. |
 | DELETE | `/api/items/:id/relations/:relatedId` | `items:write` | Answers `{ removed, total }`. |
+| GET | `/api/items/:id/relation-set` | `inventory:read` | `{ total, max, complete, items }`: every related item for Edit as JSON (up to 200). |
+| POST | `/api/items/:id/relation-set/lookup` | `items:write` | Body `{ uuids: [UUID, …] }` (at most 400); answers `{ items, missing }` without linking anything. |
 
 - `limit` is 1–50 (default 20) and `offset` 0 or more; out-of-range values are clamped as in the
   Items list.
-- Each summary is lightweight and never recursive: `id`, `uuid`, `name`, `category_id`,
+- Each summary is lightweight and never recursive: `id`, `uuid`, `name`, `quantity`, `category_id`,
   `category_name`, `lifecycle_status`, `serial_number`, `effective_location`,
   `effective_location_detail`, `effective_location_source`, and `thumbnail_id`. The effective location
   is the outermost container's, as everywhere else; the container chain is walked upwards only from
@@ -89,10 +91,13 @@ Every route accepts the item by numeric id or UUID, like the other item routes. 
 
 - `client/src/components/ItemRelatedItems.vue` is the **Related items** card of Item details, below
   the Storage card and separate from **Contents**: the count, then each related item's thumbnail,
-  name (a link to it), Retired badge, category, and effective location and Specific location. It reads
+  name (a link to it), the ×N of an item with several units (as in the Items list), Retired badge,
+  category, and effective location and Specific location. It reads
   20 at a time, in a stable order, with **Load more** and *Showing n of total*; a loading state, an
   empty state, and an error with **Retry**. It never expands the neighbours' own relations. Every
-  visit reads the relations again, so both sides agree after any write.
+  visit reads the relations again, so both sides agree after any write. Over the Items list (the
+  contextual item dialog) a related item's link opens that item in the same dialog, Back returns to
+  the previous one, and Close goes straight back to the list.
 - Writers (`items:write`) get **Add relation** and, per row, **Remove** (an unlink icon with an
   accessible name *Remove the relation to …*; the word is hidden on phones). Removing announces
   *The relation to … was removed. Both items are unchanged.* and returns the focus to the card heading.
@@ -100,7 +105,7 @@ Every route accepts the item by numeric id or UUID, like the other item routes. 
 - `client/src/components/RelatedItemPickerDialog.vue` is **Add relation**: a debounced server search
   (250 ms, stale answers dropped) over bounded candidate pages with **Load more**, check boxes for a
   multi-selection that survives new searches, and the selected count. Each candidate shows its
-  lifecycle badge, category, placement, serial number, and the start of its UUID, so same-name items
+  lifecycle badge, ×N, category, placement, serial number, and the start of its UUID, so same-name items
   stay apart. **Review** lists the chosen items (each removable, **Back** to the search), and **Add**
   sends them in one request; a refusal keeps the dialog and the selection. The dialog is full-screen
   on phones, works with the keyboard, and closes with Escape.
@@ -108,35 +113,55 @@ Every route accepts the item by numeric id or UUID, like the other item routes. 
 
 ## Integrations
 
+- **Reports**: the Report Generator, saved report presets, and `POST /api/items/report` offer the core
+  field `core:relatedItems` (*Related items*), never part of Quick or Standard. Its cell lists the
+  record's direct related items by name in the card's order, separated by `; `, a retired one
+  followed by *(Retired)* in the report's language; a record without relations shows the missing
+  dash. The names of a whole batch are read with one statement (`listNamesFor()`), never one per
+  record, and the report measures them in UTF-8 bytes before it reads a row
+  (`relatedNamesLengthSql()`, with an allowance for each separator and retired label), so the usual
+  size limit refuses an oversized report instead of cutting it. Like Name, the field is not
+  sensitive.
 - **MCP**: `get_item` returns `related_count`, and the new read-only tool `list_related_items` (item,
-  `page`, `page_size` ≤ 25) reads one page of direct relations through
+  `page`, `page_size` ≤ 25) reads one page of direct relations, with each item's `quantity`, through
   `GET /api/items/:id/relations` and maps it to compact, sanitized rows within the result budget
   (`mcp/src/tools.js`, `relatedItemsResult()` in `mcp/src/mapping.js`).
 - **Public demo**: the demo builds the same repository and service over sql.js, registers the route
   table, and seeds the fixture's `relations` (pairs of item keys in `client/src/demo/fixture.js`) through
   the service, so the demo's items show and edit relations like the application.
-- **Edit as JSON** (version 1) and **Batch Add from JSON** do not represent relations. A document that
-  names them is refused as an unsupported property (`ITEM_EDIT_ITEM_UNSUPPORTED_PROPERTY`,
-  `IMPORT_ITEM_UNSUPPORTED_PROPERTY`), so no link is ever made from JSON by name or reference, and an
-  ordinary save, including one after Edit as JSON, never removes relations. A UUID-based, reviewed
-  relation round trip would be a new document version and is not implemented.
+- **Edit as JSON** (version 1) carries the item's complete set of direct relations as
+  `item.relatedItems`, a list of UUIDs, and round-trips it with a review; see
+  [Edit as JSON](item-edit-json.md#related-items). An omitted `relatedItems` keeps every relation, a
+  name is never a reference, an unknown UUID refuses the document, and reviewed changes are saved
+  with the item under its expected revision, which covers the relation set. `GET
+  /api/items/:id/relation-set` is the set it exports (up to 200, `complete: false` above that) and
+  `POST /api/items/:id/relation-set/lookup` (`{ uuids }`, at most 400) the summaries its review shows.
+- **Batch Add from JSON** does not represent relations: a document that names them is refused as an
+  unsupported property (`IMPORT_ITEM_UNSUPPORTED_PROPERTY`). It creates items, so it has no existing
+  relation to keep, and it has no reviewed way to name other items; this import path is not supported.
+  Duplicate and templates never copy relations.
 - The Hierarchy, its Tree and Graph, and the browsing API stay grouped by physical location and
   category only. The paged relations endpoint is the bounded read contract for a future relationship
-  graph. There is no report system yet to integrate with.
+  graph.
 
 ## Verification
 
 - `test/item-relations.test.js`: the schema constraints, the migration of an older database, a version
-  14 database, and a staged legacy backup; symmetry, idempotence in both directions, cycles, and
+  16 database, and a staged legacy backup; symmetry, idempotence in both directions, cycles, and
   cross-category relations; summaries and effective locations; refused selections and an atomic
   rollback after a late failure; bounded, complete paging and candidate exclusion and search;
   same-name candidates; unchanged items, history, and loans; idempotent unlinking and cascading
-  deletion; retire and restore; JSON documents that never link, copy, or clear relations; and the HTTP
-  contract with a viewer who can only read.
+  deletion; retire and restore; Batch Add documents that never link and duplicates without relations; the HTTP
+  contract with a viewer who can only read; the Edit as JSON relation set, its refusals, lookup, and
+  the revision that covers it; reviewed relation changes saved atomically and conditionally with the
+  item; and the report field: values from both sides, the retired
+  label in English and Ukrainian, its byte measurement, and one statement per batch of 500 records.
 - `test/demo.test.js` checks the seeded demo relations on both sides; `test/reset.test.js` seeds one
   and sees it in the pre-reset backup and gone after the reset.
 - `mcp/test/tools.test.js`, `integration.test.js`, `acceptance.test.js`, `oauth.test.js`, and
   `remote.test.js` cover the seventh tool and `related_count` against a fake and a real Atlas.
 - `test/e2e/related-items.spec.js`: the desktop picker workflow across categories with same-name
   candidates, the review, both sides, exclusion of linked items, and unlinking without changing the
-  item; retired related items and Load more; the full-screen phone picker by keyboard; and a viewer.
+  item; retired related items and Load more; the full-screen phone picker by keyboard; a viewer; the
+  item dialog over the Items list with the quantity mark; the Related items report field; and Edit
+  as JSON with relation changes reviewed, saved with the item, an unknown UUID, and a changed set.

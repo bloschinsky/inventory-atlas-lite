@@ -73,6 +73,8 @@ export const ROUTE_POLICY = [
   ['GET', '/api/items/:id', R],
   ['GET', '/api/items/:id/history', R],
   ['GET', '/api/items/:id/relations', R],
+  ['GET', '/api/items/:id/relation-set', R],
+  ['POST', '/api/items/:id/relation-set/lookup', W],
   ['GET', '/api/items/:id/relation-candidates', R],
   ['GET', '/api/photos/:id', R],
   // Label sheets only read the chosen items; POST carries the selection.

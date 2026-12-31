@@ -1,5 +1,6 @@
 import { httpError } from '../httpError.js';
 import { presentLocation } from './itemService.js';
+import { MAX_ITEM_EDIT_RELATIONS } from '../../../shared/itemEdit.js';
 
 // The most related items or candidates one page returns, and the most items one request may link.
 export const MAX_RELATION_PAGE = 50;
@@ -16,6 +17,7 @@ const summary = row => ({
   id: row.id,
   uuid: row.uuid,
   name: row.name,
+  quantity: row.quantity,
   category_id: row.category_id,
   category_name: row.category_name,
   lifecycle_status: row.lifecycle_status,
@@ -98,6 +100,38 @@ export class ItemRelationService {
       const added = this.relations.insertPairs(item.id, targets);
       return { added_count: added, already_related_count: targets.length - added, total: this.relations.count(item.id) };
     });
+  }
+
+  /*
+    The complete relation set Edit as JSON exports, read in one snapshot: every related item by name,
+    unless the item has more than a document carries (`complete` false, no items).
+  */
+  set(id) {
+    return this.relations.transaction(() => {
+      const item = this.requireItem(id);
+      const total = this.relations.count(item.id);
+      const complete = total <= MAX_ITEM_EDIT_RELATIONS;
+      const items = complete ? this.relations.listPage(item.id, { limit: MAX_ITEM_EDIT_RELATIONS, offset: 0 }).map(summary) : [];
+      return { total, max: MAX_ITEM_EDIT_RELATIONS, complete, items };
+    });
+  }
+
+  /*
+    The summaries of the items a reviewed document names, by UUID, in the order asked, and the UUIDs
+    that name no item. Nothing is linked: the review shows what each change would do.
+  */
+  lookup(id, body) {
+    this.requireItem(id);
+    const uuids = body?.uuids;
+    if (!Array.isArray(uuids) || uuids.some(uuid => typeof uuid !== 'string' || !/^[0-9a-f-]{36}$/i.test(uuid.trim()))) {
+      throw httpError(400, 'ITEM_RELATION_INVALID_ITEMS');
+    }
+    const requested = [...new Set(uuids.map(uuid => uuid.trim().toLowerCase()))];
+    if (requested.length > 2 * MAX_ITEM_EDIT_RELATIONS) {
+      throw httpError(400, 'ITEM_RELATION_TOO_MANY', { max: 2 * MAX_ITEM_EDIT_RELATIONS, count: requested.length });
+    }
+    const found = new Map(this.relations.listByUuids(requested).map(row => [row.uuid, summary(row)]));
+    return { items: requested.filter(uuid => found.has(uuid)).map(uuid => found.get(uuid)), missing: requested.filter(uuid => !found.has(uuid)) };
   }
 
   // Removes only the association; both items stay exactly as they are. Removing it twice is not an error.

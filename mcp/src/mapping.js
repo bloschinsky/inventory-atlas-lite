@@ -232,6 +232,7 @@ export function relatedItemsResult(response, request) {
       id: id(item.id),
       uuid: uuid(item.uuid),
       name: cleanText(item.name, LIMITS.name),
+      quantity: quantity(item.quantity),
       category: category(item),
       lifecycle_status: item.lifecycle_status === 'retired' ? 'retired' : 'active',
       effective_location: cleanText(item.effective_location),

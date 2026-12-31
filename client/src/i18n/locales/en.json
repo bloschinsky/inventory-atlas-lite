@@ -1017,7 +1017,17 @@
     "back": "Back to JSON",
     "apply": "Apply {n} change | Apply {n} changes",
     "formChanged": "The form changed after the preview. Preview the JSON again.",
-    "appliedNotice": "{n} change applied to the form. Save item to keep it. | {n} changes applied to the form. Save item to keep them."
+    "appliedNotice": "{n} change applied to the form. Save item to keep it. | {n} changes applied to the form. Save item to keep them.",
+    "relations": {
+      "group": "Related items",
+      "add": "Relate to {name}",
+      "remove": "Remove the relation to {name}",
+      "adding": "The relation is saved with the item. It never moves either item.",
+      "removing": "Only the relation is removed; both items stay as they are.",
+      "leftOut": "This item has {total} related items, more than the {max} a document can carry, so the document leaves them out. Change them on the item page.",
+      "pendingTitle": "{n} relation change waits for Save item | {n} relation changes wait for Save item",
+      "pendingHelp": "They are saved together with the item, or not at all if it changed meanwhile."
+    }
   },
   "fieldTypes": {
     "text": "Text",
@@ -2666,7 +2676,15 @@
     "ITEM_RELATION_TOO_MANY": "Relate at most {max} items at once; {count} were chosen.",
     "ITEM_RELATION_ITEMS_NOT_FOUND": "{count} chosen item no longer exists. Nothing was related; search and choose again. | {count} chosen items no longer exist. Nothing was related; search and choose again.",
     "ITEM_RELATION_SELF": "An item cannot be related to itself.",
-    "RELATED_ITEM_NOT_FOUND": "The related item no longer exists, so its relation is already gone."
+    "RELATED_ITEM_NOT_FOUND": "The related item no longer exists, so its relation is already gone.",
+    "ITEM_EDIT_RELATED_ITEMS_UNAVAILABLE": "This document cannot change Related items: the item has more than {max} of them. Remove \"relatedItems\" and change relations on the item page.",
+    "ITEM_EDIT_RELATED_ITEMS_NOT_ARRAY": "\"relatedItems\" must be a list of item UUIDs.",
+    "ITEM_EDIT_RELATED_ITEMS_TOO_MANY": "\"relatedItems\" lists {count} items; at most {max} are allowed.",
+    "ITEM_EDIT_RELATED_ITEM_INVALID": "Entry {position} of \"relatedItems\" is not an item UUID.",
+    "ITEM_EDIT_RELATED_ITEM_SELF": "\"relatedItems\" names this item itself. An item cannot be related to itself.",
+    "ITEM_EDIT_RELATED_ITEM_DUPLICATE": "\"relatedItems\" names {uuid} more than once.",
+    "ITEM_EDIT_RELATED_ITEM_NOT_FOUND": "\"relatedItems\" names {uuid}, but no item has this UUID. Nothing was related; check the UUID.",
+    "ITEM_RELATION_CHANGES_INVALID": "The relation changes are not valid: give at most {max} distinct item UUIDs to add and to remove, never the same one in both."
   },
   "notices": {
     "AI_CONNECTED": "Connected to {provider}. {count} model is available. | Connected to {provider}. {count} models are available.",

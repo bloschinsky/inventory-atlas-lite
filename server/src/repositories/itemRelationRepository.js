@@ -25,7 +25,7 @@ const summarySql = pageSql => `
     FROM items p JOIN chain ON p.id = chain.parent_item_id WHERE chain.depth < 100
   ),
   tops AS (SELECT item_id, id AS root_id, MAX(depth) AS depth FROM chain GROUP BY item_id)
-  SELECT i.id, i.uuid, i.name, i.lifecycle_status, i.serial_number, c.id AS category_id, c.name AS category_name,
+  SELECT i.id, i.uuid, i.name, i.quantity, i.lifecycle_status, i.serial_number, c.id AS category_id, c.name AS category_name,
     root.id AS root_id, root.uuid AS root_uuid, root.name AS root_name,
     root.location AS root_location, root.location_detail AS root_location_detail,
     ${coverPhotoIdSql('i.id')} AS thumbnail_id
@@ -41,6 +41,22 @@ export class ItemRelationRepository {
 
   transaction(work) {
     return this.db.transaction(work)();
+  }
+
+  /*
+    How many relations the item has and the greatest relation id: together they change with every
+    added or removed relation, so the Edit as JSON revision covers the set without reading it.
+  */
+  revisionState(itemId) {
+    return this.db.prepare(`
+      SELECT COUNT(*) AS count, MAX(id) AS last FROM item_relations WHERE item_a_id = @itemId OR item_b_id = @itemId
+    `).get({ itemId });
+  }
+
+  // Summaries of the items with these lowercase UUIDs, of any category and lifecycle.
+  listByUuids(uuids) {
+    return this.db.prepare(summarySql('SELECT id FROM items WHERE uuid IN (SELECT value FROM json_each(@uuids))'))
+      .all({ uuids: JSON.stringify(uuids) });
   }
 
   count(itemId) {
@@ -97,4 +113,37 @@ export class ItemRelationRepository {
     return this.db.prepare('DELETE FROM item_relations WHERE item_a_id = @a AND item_b_id = @b')
       .run({ a: Math.min(itemId, relatedId), b: Math.max(itemId, relatedId) }).changes;
   }
+
+  /*
+    The direct related items of a whole report batch in one statement, never one per item: for each
+    of `ids`, the name and lifecycle of every item related to it, by name and then id, as the card
+    lists them. Each endpoint is looked up through its own index.
+  */
+  listNamesFor(ids) {
+    return this.db.prepare(`
+      SELECT r.item_id, o.name, o.lifecycle_status FROM (
+        SELECT item_a_id AS item_id, item_b_id AS other_id FROM item_relations WHERE item_a_id IN (SELECT value FROM json_each(@ids))
+        UNION ALL
+        SELECT item_b_id, item_a_id FROM item_relations WHERE item_b_id IN (SELECT value FROM json_each(@ids))
+      ) r JOIN items o ON o.id = r.other_id
+      ORDER BY r.item_id, o.name COLLATE NOCASE, o.id
+    `).all({ ids: JSON.stringify(ids) });
+  }
 }
+
+/*
+  What a report prints for the Related Items of one item (see listNamesFor and the report model):
+  every related name, a separator, and the retired label of a retired one. The sum is an upper bound
+  in UTF-8 bytes, measured in SQL before anything is read: RELATED_ITEM_EXTRA_BYTES covers the
+  separator, and RELATED_RETIRED_BYTES at least the longest translated " (Retired)".
+*/
+export const RELATED_ITEM_SEPARATOR = '; ';
+export const RELATED_ITEM_EXTRA_BYTES = 2;
+export const RELATED_RETIRED_BYTES = 32;
+export const relatedNamesLengthSql = item => `COALESCE((
+  SELECT SUM(LENGTH(CAST(o.name AS BLOB)) + ${RELATED_ITEM_EXTRA_BYTES}
+    + CASE WHEN o.lifecycle_status = 'retired' THEN ${RELATED_RETIRED_BYTES} ELSE 0 END)
+  FROM (SELECT item_b_id AS other_id FROM item_relations WHERE item_a_id = ${item}
+    UNION ALL SELECT item_a_id FROM item_relations WHERE item_b_id = ${item}) r
+  JOIN items o ON o.id = r.other_id
+), 0)`;

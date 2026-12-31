@@ -157,3 +157,126 @@ test.describe('signed in as a viewer', () => {
     await expect(card(page).getByRole('link', { name: camera.name })).toBeVisible();
   });
 });
+
+test('over the Items list a related item opens in the same dialog, and Close returns to the list in one step', async ({ page, request }) => {
+  const { cameras, lighting, create } = await setup(request, 'Overlay');
+  const camera = await create('Camera body');
+  const flash = await create('Flash', { category_id: lighting.id, quantity: 4 });
+  await relate(request, camera, [flash]);
+  const overlay = page.locator('.app-item-overlay');
+
+  await page.goto(`/items?categoryId=${cameras.id}`);
+  await page.mouse.move(600, 400);
+  await page.locator('tbody tr').filter({ hasText: camera.name }).getByRole('link', { name: camera.name, exact: true }).first().click();
+  await expect(overlay.getByRole('heading', { level: 1, name: camera.name })).toBeVisible();
+  // The related item's quantity is shown as in the Items list.
+  await expect(card(overlay).getByRole('listitem').filter({ hasText: flash.name })).toContainText('×4');
+  await card(overlay).getByRole('link', { name: flash.name }).click();
+  await expect(overlay.getByRole('heading', { level: 1, name: flash.name })).toBeVisible();
+  await expect(card(overlay).getByRole('link', { name: camera.name })).toBeVisible();
+  await page.goBack();
+  await expect(overlay.getByRole('heading', { level: 1, name: camera.name })).toBeVisible();
+  await card(overlay).getByRole('link', { name: flash.name }).click();
+  await overlay.getByRole('button', { name: 'Close item' }).click();
+  await expect(overlay).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/items\\?categoryId=${cameras.id}$`));
+});
+
+test('the Report Generator can list the Related items of every record, a retired one labeled', async ({ page, request }) => {
+  const { cameras, lighting, create } = await setup(request, 'Report');
+  const camera = await create('Camera');
+  const flash = await create('Flash', { category_id: lighting.id });
+  const old = await create('Old lens');
+  const tripod = await create('Tripod');
+  await relate(request, camera, [flash, old]);
+  const retired = await request.patch(`/api/items/${old.id}/lifecycle`, { data: { status: 'retired', reason: 'sold' } });
+  expect(retired.ok(), `retiring returned ${retired.status()}`).toBeTruthy();
+
+  await page.goto(`/items?categoryId=${cameras.id}`);
+  await page.mouse.move(600, 400);
+  await page.getByRole('button', { name: 'Report', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Report Generator' });
+  await dialog.getByText('Custom', { exact: true }).click();
+  await dialog.getByLabel(/^Related items/).check();
+  await dialog.getByLabel('Format').selectOption('md');
+  const preview = dialog.getByTestId('report-preview');
+  // Related items is the last column of each record's row; a record without relations is missing.
+  await expect(preview).toContainText(`${flash.name}; ${old.name} (Retired) |`);
+  const lines = (await preview.textContent()).split('\n');
+  expect(lines.find(line => line.startsWith(`| ${camera.name} |`))).toMatch(new RegExp(`\\| ${flash.name}; ${old.name} \\(Retired\\) \\|$`));
+  expect(lines.find(line => line.startsWith(`| ${tripod.name} |`))).toMatch(/\| — \|$/);
+  expect(lines.find(line => line.startsWith('| Name'))).toMatch(/\| Related items \|$/);
+});
+
+test('Edit as JSON reviews relation changes by UUID, saves them with the item, and refuses an unknown item or a changed set', async ({ page, request }) => {
+  const { create } = await setup(request, 'Json');
+  const camera = await create('Camera');
+  const flash = await create('Flash');
+  const tripod = await create('Tripod');
+  const lens = await create('Lens');
+  const spare = await create('Spare battery');
+  await relate(request, camera, [flash]);
+  const editor = dialog => dialog.getByLabel('Item JSON');
+  const relatedNames = async item => (await (await request.get(`/api/items/${item.id}/relations`)).json()).items.map(row => row.name);
+  async function openJson() {
+    await page.getByRole('button', { name: 'Edit as JSON' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit item as JSON' });
+    await expect(editor(dialog)).not.toHaveValue('');
+    return dialog;
+  }
+  async function revise(dialog, relatedItems) {
+    const document = JSON.parse(await editor(dialog).inputValue());
+    document.item = { relatedItems };
+    await editor(dialog).fill(JSON.stringify(document, null, 2));
+    await dialog.getByRole('button', { name: 'Preview changes' }).click();
+  }
+
+  await page.goto(`/items/${camera.id}/edit`);
+  await page.mouse.move(600, 400);
+  let dialog = await openJson();
+  expect(JSON.parse(await editor(dialog).inputValue()).item.relatedItems).toEqual([flash.uuid]);
+
+  // An unknown UUID refuses the document; nothing is linked.
+  await revise(dialog, [flash.uuid, '00000000-0000-4000-8000-000000000000']);
+  await expect(dialog.getByRole('alert')).toContainText('no item has this UUID');
+
+  // The whole set: two new items are proposed, and the left-out flash is a removal that waits to be chosen.
+  await revise(dialog, [tripod.uuid.toUpperCase(), lens.uuid]);
+  const section = dialog.getByRole('region', { name: /^Related items/ });
+  await expect(section).toContainText('Related items (3)');
+  await expect(section.getByRole('checkbox', { name: `Relate to ${tripod.name}` })).toBeChecked();
+  await expect(section.getByRole('checkbox', { name: `Relate to ${lens.name}` })).toBeChecked();
+  const removal = section.getByRole('checkbox', { name: `Remove the relation to ${flash.name}` });
+  await expect(removal).not.toBeChecked();
+  await section.getByRole('checkbox', { name: `Relate to ${lens.name}` }).uncheck();
+  await removal.check();
+  await dialog.getByRole('button', { name: 'Apply 2 changes' }).click();
+  await expect(dialog).toBeHidden();
+
+  // Nothing is stored before Save item; the form lists what waits.
+  const pending = page.getByRole('region', { name: '2 relation changes wait for Save item' });
+  await expect(pending).toContainText(`Relate to ${tripod.name}`);
+  await expect(pending).toContainText(`Remove the relation to ${flash.name}`);
+  expect(await relatedNames(camera)).toEqual([flash.name]);
+  // The next export already shows the set as it will be saved.
+  dialog = await openJson();
+  expect(JSON.parse(await editor(dialog).inputValue()).item.relatedItems).toEqual([tripod.uuid]);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  await page.getByRole('button', { name: 'Save item' }).click();
+  await expect(page).toHaveURL(new RegExp(`/items/${camera.id}$`));
+  await expect(card(page).getByRole('link', { name: tripod.name })).toBeVisible();
+  await expect(card(page).getByRole('link', { name: flash.name })).toHaveCount(0);
+  expect(await relatedNames(flash)).toEqual([]);
+
+  // A relation changed elsewhere after the review refuses the save as a whole.
+  await page.goto(`/items/${camera.id}/edit`);
+  await page.mouse.move(600, 400);
+  dialog = await openJson();
+  await revise(dialog, [tripod.uuid, lens.uuid]);
+  await dialog.getByRole('button', { name: 'Apply 1 change' }).click();
+  await relate(request, spare, [camera]);
+  await page.getByRole('button', { name: 'Save item' }).click();
+  await expect(page.getByText('The item changed elsewhere after you opened it')).toBeVisible();
+  expect(await relatedNames(camera)).toEqual([spare.name, tripod.name]);
+});

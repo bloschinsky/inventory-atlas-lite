@@ -7,6 +7,7 @@ import { can } from '../auth.js';
 import { PERMISSIONS } from '../../../shared/permissions.js';
 import { placementText } from '../itemColumns.js';
 import ItemLifecycleBadge from './ItemLifecycleBadge.vue';
+import ItemQuantityBadge from './ItemQuantityBadge.vue';
 import ItemThumbnail from './ItemThumbnail.vue';
 import RelatedItemPickerDialog from './RelatedItemPickerDialog.vue';
 
@@ -184,6 +185,10 @@ onMounted(() => loadPage(true));
           >
             {{ row.name }}
           </RouterLink>
+          <ItemQuantityBadge
+            class="ms-2"
+            :quantity="row.quantity"
+          />
           <ItemLifecycleBadge
             class="ms-2"
             :status="row.lifecycle_status"

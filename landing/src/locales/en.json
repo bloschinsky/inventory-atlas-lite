@@ -58,12 +58,12 @@
       "title": "Everything has a place",
       "text": "Model your home the way it really is. Items sit in locations, inside containers, inside other containers — and the Hierarchy shows the whole picture.",
       "points": [
-        "Location → container → item, nested as deep as you need.",
-        "Contained items show the location of their outermost container.",
+        "Location → container → item, nested as deep as you need; contained items show the location of their outermost container.",
+        "Related items link things that belong together without storing one in the other, such as a flash and the cameras it fits.",
         "Explore a searchable tree or an interactive graph, grouped by location, by category, or by both in either order.",
         "The Hierarchy is for browsing. To move things, select them on the Items page and put them into another container in one step."
       ],
-      "links": ["Browsing the hierarchy", "Moving a selection"]
+      "links": ["Browsing the hierarchy", "Moving a selection", "Relating items"]
     },
     "items": {
       "verb": "Describe",

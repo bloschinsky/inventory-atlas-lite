@@ -120,7 +120,7 @@ test('list_related_items reads one bounded page of direct relations, and get_ite
     'items/1': { id: 1, uuid: UUID, name: 'Camera', related_count: 3 },
     [`items/${UUID}/relations`]: {
       total: 3, limit: 2, offset: 2, has_more: false,
-      items: [{ id: 4, uuid: UUID, name: 'Flash\u202e', category_id: 2, category_name: 'Lighting', lifecycle_status: 'retired',
+      items: [{ id: 4, uuid: UUID, name: 'Flash\u202e', quantity: 2, category_id: 2, category_name: 'Lighting', lifecycle_status: 'retired',
         effective_location: 'Desk', effective_location_detail: null, thumbnail_id: 9, serial_number: 'hidden' }]
     }
   });
@@ -132,7 +132,7 @@ test('list_related_items reads one bounded page of direct relations, and get_ite
     const page = result.structuredContent;
     assert.deepEqual([page.page, page.page_size, page.total, page.pages, page.has_more], [2, 2, 3, 2, false]);
     assert.deepEqual(page.items[0], {
-      id: 4, uuid: UUID, name: 'Flash', category: { id: 2, name: 'Lighting' }, lifecycle_status: 'retired',
+      id: 4, uuid: UUID, name: 'Flash', quantity: 2, category: { id: 2, name: 'Lighting' }, lifecycle_status: 'retired',
       effective_location: 'Desk', effective_location_detail: null, has_photo: true
     });
     const refused = await client.callTool({ name: 'list_related_items', arguments: { item: 1, page_size: MAX_PAGE_SIZE + 1 } });

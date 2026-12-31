@@ -43,7 +43,8 @@ not a backup format, an item creation flow, or a second update API.
     "purchasePrice": { "amount": 550, "currency": "UAH" },
     "serialNumber": "",
     "sourceUrl": "",
-    "customFields": { "Author": "", "Pages": null, "Signed": false, "Cover": null }
+    "customFields": { "Author": "", "Pages": null, "Signed": false, "Cover": null },
+    "relatedItems": ["2b6f…"]
   }
 }
 ```
@@ -60,6 +61,8 @@ not a backup format, an item creation flow, or a second update API.
   included: text as `""`, dates and the grade as `null`, a yes/no field as `true`/`false`, a number as a
   JSON number when it reads back unchanged (otherwise as its exact text, such as `"12.50"`), and a
   color as `{ "key", "hex" }`. The price amount follows the same number rule.
+- `relatedItems` is the item's complete set of direct [Related Items](related-items.md) by UUID (see
+  [Related Items](#related-items) below).
 - Nothing else is exported: no photos, ids, container, children, effective location, loans, lifecycle,
   timestamps, history, QR payload, or server addresses. The same serialization (`serializeItemEdit()`)
   feeds the editor, **Copy JSON**, **Download JSON** (`item-<uuid>-edit.json`), and **Copy for AI**.
@@ -104,6 +107,44 @@ order, with an `AppError` code each:
 - Value problems (an unknown grade, an impossible date, a bad price, color, or address) are not
   document errors: they appear on their review row, with the canonical codes of
   `shared/itemValidation.js`, so they can be corrected there.
+
+## Related Items
+
+- The edit form reads the item's relation set with `GET /api/items/:id/relation-set` when it opens
+  and keeps it; the export lists it as `relatedItems` (lowercase UUIDs, by name). An item with more
+  than `MAX_ITEM_EDIT_RELATIONS` (200) relations is exported without the property, the dialog says
+  so, and a document that names it is refused with `ITEM_EDIT_RELATED_ITEMS_UNAVAILABLE`: a partial
+  list would read as removing the rest.
+- `relatedItems` is the whole set, not a list of changes: a UUID that is not related yet adds a
+  relation, and a related one that is left out removes it. Omitting the property changes nothing.
+  UUIDs are compared without case and surrounding spaces; order does not matter.
+- Refused as a whole: not an array (`ITEM_EDIT_RELATED_ITEMS_NOT_ARRAY`), more than 200 entries
+  (`ITEM_EDIT_RELATED_ITEMS_TOO_MANY`), an entry that is not a UUID string, such as a name
+  (`ITEM_EDIT_RELATED_ITEM_INVALID` with its position), the item itself (`ITEM_EDIT_RELATED_ITEM_SELF`),
+  a repeated UUID (`ITEM_EDIT_RELATED_ITEM_DUPLICATE`), and, after **Preview changes** has looked the
+  new UUIDs up with `POST /api/items/:id/relation-set/lookup`, a UUID that no item has
+  (`ITEM_EDIT_RELATED_ITEM_NOT_FOUND`). Nothing is ever linked by name.
+- The review lists each change under **Related items** with the other item's name, lifecycle badge,
+  category, placement, and the start of its UUID (`itemEditRelationDiff()` and `itemEditRelationRows()`).
+  A new relation starts ticked like an ordinary added value; a removal is a clearing and starts
+  unticked. **Select all** and **Select none** include them, and the summary counts them as added and
+  cleared.
+- Applied relation changes are not form values: the form keeps them as pending changes, lists them
+  above the form (*N relation changes wait for Save item*), counts them as unsaved work, and exports
+  the set as it will be after the save. **Save item** sends them as `related_items: { add, remove }`
+  with `expected_revision` in the same `PUT /api/items/:id`.
+- `ItemService.update()` applies them in the item's transaction after the revision check: at most 200
+  distinct UUIDs in each list and none in both (`ITEM_RELATION_CHANGES_INVALID`), never the item
+  itself (`ITEM_RELATION_SELF`), and every added item must exist (`404 ITEM_RELATION_ITEMS_NOT_FOUND`);
+  otherwise nothing of the save is written. `related_items` without `expected_revision` is refused
+  with `ITEM_EDIT_METADATA_INVALID`. Adding is idempotent (`ON CONFLICT DO NOTHING`), and a removal
+  of a relation that is already gone changes nothing. Relations record no history.
+- The revision covers the relation set through its count and greatest relation id
+  (`ItemRelationRepository.revisionState()`): a new relation id is always above every id ever used,
+  so two states with the same pair have the same set. A relation added or removed from either side
+  after the export makes the document stale and the conditional save `409 ITEM_EDIT_CONFLICT`.
+- **Copy for AI** tells the tool to remove a UUID only to remove that relation and to add only the UUID
+  of an existing item the user named, never an invented one.
 
 ## Review and apply
 
@@ -180,5 +221,5 @@ field for manual copying.
 
 ## Out of scope
 
-Batch editing from JSON, category or relationship changes, photos and media, AI provider integration,
+Batch editing from JSON, category changes, relations of Batch Add, photos and media, AI provider integration,
 automatic retrieval from addresses, JSON Patch, and automatic merging of conflicts.
