@@ -9,8 +9,8 @@ const PHOTO_TYPE = 'image/webp';
   afterwards: the fixed UUIDs and the dates. Returns the item ids by item key.
 */
 export function seedDemoInventory(services, photos, locale) {
-  const { db, categoryService, customFieldService, itemService, itemTransferService, photoService, itemTemplateService, checklistService,
-    checklistRunService, databaseMetadataService } = services;
+  const { db, categoryService, customFieldService, itemService, itemTransferService, itemRelationService, photoService, itemTemplateService,
+    checklistService, checklistRunService, databaseMetadataService } = services;
   const fixture = createDemoFixture(locale);
   databaseMetadataService.rename({ name: fixture.databaseName });
 
@@ -75,6 +75,8 @@ export function seedDemoInventory(services, photos, locale) {
     itemTransferService.markReturned(id, transfer.id, { returned_at: daysAgo(loan.returnedDaysAgo).toISOString() });
     db.prepare(`UPDATE items SET updated_at = datetime('now', ?) WHERE id = ?`).run(`-${loan.returnedDaysAgo} days`, id);
   }
+
+  for (const [key, related] of fixture.relations) itemRelationService.add(ids.get(key), { item_ids: [ids.get(related)] });
 
   for (const { category: categoryKey, fields, ...attributes } of fixture.templates) {
     const category = categories.get(categoryKey);

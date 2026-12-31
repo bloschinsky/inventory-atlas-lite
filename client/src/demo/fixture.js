@@ -245,6 +245,19 @@ const checklists = [
   }
 ];
 
+/*
+  Related Items, as pairs of item keys: compatible gear kept in different places. Each pair is stored
+  once and shown on both items; the flash and the lens relate to the camera, the charger to the power
+  bank and the SSD, and the flashlight across categories to the power bank that charges it.
+*/
+const relations = [
+  ['nikon-f65', 'speedlight'],
+  ['nikon-f65', 'nikkor-50mm'],
+  ['usb-c-charger', 'power-bank'],
+  ['usb-c-charger', 'portable-ssd'],
+  ['flashlight', 'power-bank']
+];
+
 // Temporary loans, lent and returned through the transfer service, so a History shows a closed loan.
 const loans = [
   { item: 'cordless-drill', recipient: { en: 'Volodia', uk: 'Володя' }, daysAgo: 10, expectedReturnDaysAgo: 3, returnedDaysAgo: 4 }
@@ -311,6 +324,7 @@ export function createDemoFixture(requested = DEFAULT_LOCALE) {
       }),
       fields: values(item.fields, `item ${item.key}`)
     })),
+    relations: relations.map(pair => [...pair]),
     loans: loans.map(loan => ({ ...loan, recipient: text(loan.recipient, `the loan of ${loan.item}`) })),
     templates: templates.map(template => ({ ...texts(template, `template ${template.key}`), fields: values(template.fields, `template ${template.key}`) })),
     checklists: checklists.map(checklist => texts(checklist, `checklist ${checklist.key}`)),

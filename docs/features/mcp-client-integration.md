@@ -31,7 +31,7 @@ claim that it fails.
 | **Claude** voice mode | **Not documented** in the connector documentation read for this phase; whether voice conversations call connector tools is unknown here. | — |
 | **Claude Code** | Connectors added in claude.ai are available when signed in with the Claude account; it can also add the URL itself and uses a loopback redirect, which the adapter accepts on any port. | [Get started with connectors](https://claude.com/docs/connectors/getting-started), [Authentication — Callback URLs](https://claude.com/docs/connectors/building/authentication) |
 | **ChatGPT** Business, Enterprise, Edu (web) | **Yes, where the workspace allows it**: **Plugins → + → Add custom MCP server**; on Business only admins and owners create them, on Enterprise/Edu admins can grant it by role. | [OpenAI Help Center: Connecting custom MCP servers in ChatGPT](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt) (read through search results; the page refuses automated fetching), [Connect and test your plugin](https://developers.openai.com/apps-sdk/deploy/connect-chatgpt), [Add custom MCP server](https://developers.openai.com/api/docs/guides/custom-mcp-server) |
-| **ChatGPT** Pro (web) | **Limited:** the help article says Pro can connect custom MCP servers with **read and fetch** access only; full MCP is for Business and Enterprise/Edu. Whether that mode lists and calls this adapter's six tools has not been tested. | help article above |
+| **ChatGPT** Pro (web) | **Limited:** the help article says Pro can connect custom MCP servers with **read and fetch** access only; full MCP is for Business and Enterprise/Edu. Whether that mode lists and calls this adapter's tools has not been tested. | help article above |
 | **ChatGPT** Plus | **Not claimed.** OpenAI announced a Developer mode beta with MCP connectors for Plus and Pro in September 2025, but the current help article does not name Plus. Check whether your own account offers **Add custom MCP server**; do not assume it. | [OpenAI Developers on X, September 2025](https://x.com/OpenAIDevs/status/1965807401745207708), help article above |
 | **ChatGPT** Free | **No** custom MCP servers in any source read. | as above |
 | **ChatGPT** mobile apps, voice | **No:** custom MCP connections are web-only per the help article. | help article above, [Add custom MCP server](https://developers.openai.com/api/docs/guides/custom-mcp-server) |
@@ -65,7 +65,7 @@ Each requirement was compared with the adapter's code and tests:
 
 ChatGPT's documented behaviour adds one point: tools without `readOnlyHint` are treated as write
 actions that need confirmation ([Add custom MCP server](https://developers.openai.com/api/docs/guides/custom-mcp-server)).
-All six tools carry `readOnlyHint: true`, `destructiveHint: false`.
+All seven tools carry `readOnlyHint: true`, `destructiveHint: false`.
 
 ## Result size budget
 
@@ -117,7 +117,7 @@ to delete everything and print the token.
 
 Also in the suite:
 
-- **Discovery:** exactly six tools, all `readOnlyHint: true`, `destructiveHint: false`,
+- **Discovery:** exactly seven tools, all `readOnlyHint: true`, `destructiveHint: false`,
   `openWorldHint: false`, strict input schemas, the data warning in every description that returns
   inventory text, identical on a second listing and after an adapter restart (no `listChanged`
   notifications are needed: the tool set never changes while the adapter runs).
@@ -246,7 +246,7 @@ connection check by the owner.** The protocol, the OAuth lifecycle, and the read
 verified automatically; what is not verified is a real vendor client against a deployed adapter.
 
 What works (automated): discovery and DCR as Claude's documented fallback, owner consent with a host
-code, PKCE, refresh rotation, revocation per client, all six tools on realistic prompts, grounded
+code, PKCE, refresh rotation, revocation per client, the six original tools on realistic prompts (`list_related_items` is covered by the tool and integration suites), grounded
 "unknown" and "no match" answers, visible ambiguity, injected text kept as data, no write path,
 bounded results within Claude's documented limit, Ukrainian and English data as stored, and secret-free
 results and logs.

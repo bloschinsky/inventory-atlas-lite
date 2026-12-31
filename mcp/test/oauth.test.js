@@ -280,7 +280,7 @@ test('tools need a valid access token of this server; Atlas tokens and arbitrary
   const { tokens } = await authorize(base, enrollment(), { client: clients.main });
   const id = await session(tokens.access_token);
   const listed = await mcpCall(base, tokens.access_token, id, 'tools/list');
-  assert.equal(listed.json.result.tools.length, 6);
+  assert.equal(listed.json.result.tools.length, 7);
   const searched = await mcpCall(base, tokens.access_token, id, 'tools/call', { name: 'search_items', arguments: {} });
   assert.equal(searched.json.result.structuredContent.total, 0);
 

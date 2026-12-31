@@ -92,7 +92,7 @@ test('an official MCP client authorizes over HTTPS through the proxy and reads A
   await client.connect(transport);
   try {
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 6);
+    assert.equal(tools.length, 7);
     assert.ok(tools.every(tool => tool.annotations.readOnlyHint === true));
     const found = await client.callTool({ name: 'search_items', arguments: { query: 'tripod' } });
     assert.deepEqual(found.structuredContent.items.map(item => [item.name, item.effective_location]), [['Synthetic tripod', 'Hall closet']]);

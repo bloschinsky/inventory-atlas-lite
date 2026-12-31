@@ -105,14 +105,14 @@ const version15Database = db => {
 };
 
 test('version 16 gives every existing item quantity 1, is repeatable, and makes up no history', async () => {
-  assert.equal(SCHEMA_VERSION, 16);
+  assert.equal(SCHEMA_VERSION, 17);
   assert.ok(CURRENT_SCHEMA.items.includes('quantity') && CURRENT_SCHEMA.item_templates.includes('quantity'));
   const db = version15Database(new Database(':memory:'));
   const eventsBefore = db.prepare('SELECT * FROM item_events').all();
   assert.deepEqual(eventsBefore.map(event => [event.event_type, event.from_value, event.to_value]), [['location_changed', 'Attic', 'Garage']]);
   applySchema(db);
   applySchema(db);
-  assert.equal(Number(db.pragma('user_version', { simple: true })), 16);
+  assert.equal(Number(db.pragma('user_version', { simple: true })), 17);
   assert.deepEqual(db.prepare('SELECT name, quantity FROM items').all(), [{ name: 'Old lamp', quantity: 1 }]);
   assert.deepEqual(db.prepare('SELECT * FROM item_events').all(), eventsBefore, 'the rebuild keeps every event with its id and values, and adds none');
   // What an older run expected was never recorded, so it stays unknown.
@@ -130,7 +130,7 @@ test('version 16 gives every existing item quantity 1, is repeatable, and makes 
   const file = path.join(dir, 'backup.sqlite');
   version15Database(new Database(file)).close();
   const summary = validateStagedDatabase(file);
-  assert.deepEqual([summary.migratedFrom, summary.schemaVersion], [15, 16]);
+  assert.deepEqual([summary.migratedFrom, summary.schemaVersion], [15, 17]);
   const restored = new Database(file, { readonly: true });
   assert.equal(restored.prepare('SELECT quantity FROM items').get().quantity, 1);
   assert.equal(restored.prepare('SELECT COUNT(*) AS count FROM item_events').get().count, 1);

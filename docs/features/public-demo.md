@@ -106,6 +106,10 @@ name, value, and serial number is invented.
   days ago, and the Cordless drill was lent to Volodia 10 days ago and returned 4 days ago. The seed
   performs these through the services (`previously` on a fixture item, `loans`) and only sets the
   move dates back afterwards. See [Item activity history](item-activity-history.md).
+- **Related Items:** the Nikon F65 is related to the Speedlight flash and the Nikkor lens, the USB-C
+  charger to the power bank and the portable SSD, and the compact flashlight to the power bank
+  (`relations`, pairs of item keys, added through the relation service). See
+  [Related Items](related-items.md).
 - Items have the fixed UUIDs `d3e00000-0000-4000-8000-000000000001` … `…000000000022` in fixture
   order, and the seed always creates the same numeric ids, so links, tests, and a guided tour can rely
   on them. Their creation dates are set relative to the visit (`addedDaysAgo`), so the Dashboard's
@@ -136,7 +140,7 @@ The demo reuses the server code instead of imitating it:
 - `client/src/demo/backend.js` composes the backend: it loads sql.js (SQLite compiled to
   WebAssembly) and the demo photos, builds the services, seeds the fixture, and dispatches each
   request to the real route tables from `server/src/routes/` (capabilities, categories, Dashboard,
-  database metadata, fields, items, templates, checklists, photos). Errors are mapped by the server's
+  database metadata, fields, items, Related Items, templates, checklists, photos). Errors are mapped by the server's
   own `errorResponse()`. Any other `/api` path answers `501 DEMO_UNAVAILABLE`.
 - `client/src/demo/express.js` is the small part of Express those route tables use (`Router()` with
   `get`/`post`/`put`/`patch`/`delete`, and the response methods); the demo build aliases `express`
